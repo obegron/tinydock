@@ -132,10 +132,11 @@ NIC, so MTU stays 1500.
 
 ## Limits
 
-- The emulated CPU is baseline x86-64: no SSSE3, SSE4, POPCNT or AVX. Images
-  built for x86-64-v2 or later fail with "CPU ISA level is lower than
-  required" (e.g. RHEL/UBI 9 family, glibc `busybox`). Alpine, Debian and
-  Ubuntu images work.
+- The emulated CPU has SSE4.2, AVX2 and AVX-512, but doesn't report CMPXCHG16B
+  (`cx16`). glibc requires it for x86-64-v2, so glibc programs built for
+  x86-64-v2 or later fail with "CPU ISA level is lower than required" (e.g. the
+  glibc `busybox` image, RHEL/UBI 9 family). Alpine (musl), Debian and Ubuntu
+  images work.
 - Guest RAM is at most about 1.75 GiB, the emulator's wasm heap limit.
 - It's an emulator: CPU-heavy work runs hundreds of times slower than native
   (sha256 at about 2 MB/s, gzip at about 0.5 MB/s).
