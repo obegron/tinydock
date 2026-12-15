@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+// tinydock: boot Alpine + Docker in Bellard's JSLinux x86_64 emulator, headless,
+// and expose its Docker API on the host.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { Relay, freePort } from "../lib/relay.mjs";
+import { VM } from "../lib/vm.mjs";
+import { startDockerProxy } from "../lib/docker-proxy.mjs";
+import { AutoForward } from "../lib/autoforward.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const HELP = `usage: tinydock [options]
+
+  --disk FILE           persistent data disk image (Docker images, containers, volumes);
+                        created sparse if missing. Without it, Docker data lives in RAM.
+  --disk-size SIZE      size for a new disk image (default 20G)
+  --mem MIB             guest RAM in MiB (default 1536, max 1792)
+  --docker-port PORT    host port for the Docker API (default 2375)
+  --docker-host ADDR    host address for the Docker API and forwarded ports (default 127.0.0.1)
+  --port-range A-B      guest ephemeral range Docker picks published ports from (default 20000-29999)
+  --no-fast-pull        pull images inside the VM instead of on the host
+  --no-autoforward      do not forward published container ports to the host
+  --no-console          do not attach the VM console (log it to ~/.tinydock/console.log)
+  --relay-env K=V       extra rootlessRelay setting (repeatable)
+  --dist DIR            image directory (default: <package>/dist)
+  -v, --verbose         log proxy/forwarding activity
+  -h, --help
+
+Console: exit, Ctrl-D or Ctrl-] shuts the VM down cleanly.`;
+
+const { values: opt } = parseArgs({
+  options: {
+    disk: { type: "string" },
+    "disk-size": { type: "string", default: "20G" },
+    mem: { type: "string", default: "1536" },
+    "docker-port": { type: "string", default: "2375" },
+    "docker-host": { type: "string", default: "127.0.0.1" },
+    "port-range": { type: "string", default: "20000-29999" },
+    "no-fast-pull": { type: "boolean", default: false },
+    "no-autoforward": { type: "boolean", default: false },
+    "no-console": { type: "boolean", default: false },
+    "relay-env": { type: "string", multiple: true, default: [] },
+    dist: { type: "string", default: path.join(root, "dist") },
+    verbose: { type: "boolean", short: "v", default: false },
+    help: { type: "boolean", short: "h", default: false },
+  },
+});
+if (opt.help) {
+  console.log(HELP);
+  process.exit(0);
+}
+
+const stateDir = path.join(os.homedir(), ".tinydock");
+const cacheDir = path.join(os.homedir(), ".cache", "tinydock", "layers");
+fs.mkdirSync(stateDir, { recursive: true });
+
+const attach = !opt["no-console"];
+const tty = attach && process.stdin.isTTY;
+// Status lines go to stderr; with a raw console they need \r\n.
+const say = (msg) => process.stderr.write(`\r\x1b[2m[tinydock]\x1b[0m ${msg}\r\n`);
+const log = opt.verbose ? say : () => {};
+
+function parseSize(s) {
+  const m = /^(\d+(?:\.\d+)?)([KMGT]?)i?B?$/i.exec(s.trim());
+  if (!m) throw new Error(`bad size: ${s}`);
+  return Math.floor(Number(m[1]) * 1024 ** " KMGT".indexOf((m[2] || " ").toUpperCase()));
+}
+
+for (const f of ["tinydock.cfg", "kernel-tinydock.bin", "rootfs/head", "x86_64emu-wasm.js", "x86_64emu-wasm.wasm"]) {
+  if (!fs.existsSync(path.join(opt.dist, f))) {
+    console.error(`tinydock: ${path.join(opt.dist, f)} missing; run ./build.sh first`);
+    process.exit(1);
+  }
+}
+
+const mem = Math.min(Number(opt.mem) || 1536, 1792);
+let disk = null;
+if (opt.disk) {
+  const p = path.resolve(opt.disk);
+  if (!fs.existsSync(p)) {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, "");
+    fs.truncateSync(p, parseSize(opt["disk-size"]));
+    say(`created ${p} (${opt["disk-size"]}, sparse)`);
+  }
+  const size = fs.statSync(p).size;
+  disk = { path: p, size: size - (size % 4096) };
+}
+
+const relayEnv = Object.fromEntries(opt["relay-env"].map((kv) => kv.split(/=(.*)/s).slice(0, 2)));
+const relay = await new Relay({ env: relayEnv, logFile: path.join(stateDir, "relay.log") }).start();
+
+const portRange = opt["port-range"].replace(/[^0-9-]/g, "");
+const cmdline = [
+  "TD_AGENT=1",
+  `TD_PORTRANGE=${portRange}`,
+  disk ? `TD_DISK_SIZE=${disk.size}` : "",
+].filter(Boolean).join(" ");
+
+const vm = new VM({ distDir: opt.dist, mem, cmdline, netUrl: relay.wsUrl, disk }).start();
+const consoleLog = attach ? null : fs.createWriteStream(path.join(stateDir, "console.log"));
+vm.on("console", (d) => (attach ? process.stdout.write(d) : consoleLog.write(d)));
+vm.on("log", (m) => log(m));
+vm.on("halt", () => shutdown(0)); // console shell exited
+vm.on("error", (e) => { say(`emulator error: ${e.stack || e}`); shutdown(1); });
+
+let shuttingDown = false;
+let proxy, autoforward;
+async function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (tty) process.stdin.setRawMode(false);
+  say("shutting down...");
+  await autoforward?.stop().catch(() => {});
+  proxy?.close();
+  if (vm.info) {
+    const done = vm.run("td-shutdown").then((r) => log(`guest shutdown (rc ${r.rc}): ${r.output.trim().replace(/\n/g, "; ")}`));
+    await Promise.race([done, new Promise((r) => setTimeout(r, 120000))]);
+  }
+  if (disk) await vm.closeDisk();
+  await vm.terminate();
+  relay.stop();
+  process.exit(code);
+}
+
+if (attach) {
+  if (tty) process.stdin.setRawMode(true);
+  process.stdin.on("data", (d) => {
+    if (d.includes(0x1d)) return shutdown(0); // Ctrl-]
+    vm.write(d);
+  });
+  if (process.stdout.isTTY) {
+    const resize = () => vm.resize(process.stdout.columns, process.stdout.rows);
+    process.stdout.on("resize", resize);
+    resize();
+  }
+}
+process.on("SIGINT", () => shutdown(0));
+process.on("SIGTERM", () => shutdown(0));
+
+say(`booting (mem ${mem} MiB, ${disk ? `disk ${disk.path}` : "Docker data in RAM"})${attach ? "; exit or Ctrl-] to stop" : ""}`);
+const t0 = Date.now();
+const info = await vm.ready;
+const upstreamPort = await freePort();
+await relay.forward(info.ip, 2375, upstreamPort);
+
+const dockerPort = Number(opt["docker-port"]);
+try {
+  proxy = await startDockerProxy({
+    listenPort: dockerPort, listenHost: opt["docker-host"], upstreamPort, vm,
+    fastPullEnabled: !opt["no-fast-pull"], cacheDir, log,
+  });
+} catch (e) {
+  say(`cannot listen on ${opt["docker-host"]}:${dockerPort}: ${e.message} (use --docker-port)`);
+  await shutdown(1);
+}
+if (!opt["no-autoforward"]) {
+  autoforward = new AutoForward({ relay, vmIp: info.ip, upstreamPort, bind: opt["docker-host"], log });
+  await autoforward.start();
+}
+say(`ready in ${((Date.now() - t0) / 1000).toFixed(1)}s: Docker ${info.docker}, data on ${info.data}, VM ${info.ip}`);
+say(`export DOCKER_HOST=tcp://${opt["docker-host"]}:${dockerPort}`);

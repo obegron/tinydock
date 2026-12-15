@@ -1,0 +1,23 @@
+#!/bin/sh
+# Clean shutdown of Docker and the data disk (called by the launcher, or by hand).
+docker ps -q 2>/dev/null | xargs -r docker stop -t 5 >/dev/null 2>&1
+pkill -TERM -x dockerd
+i=0; while pgrep -x dockerd >/dev/null && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
+pkill -TERM -x containerd
+i=0; while pgrep -x containerd >/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
+pkill -KILL -f containerd-shim 2>/dev/null
+sync
+if mountpoint -q /mnt/data; then
+    umount /var/lib/docker/overlay2/*/merged 2>/dev/null
+    umount /var/lib/docker /var/lib/containerd 2>/dev/null
+    if umount /mnt/data; then
+        echo "data disk unmounted"
+    else
+        # Never lazy-unmount: freeze it read-only so the journal is clean.
+        mount -o remount,ro /mnt/data && echo "data disk remounted read-only"
+        fuser -m /mnt/data 2>/dev/null
+    fi
+fi
+sync
+pkill -TERM -x tdio
+echo tinydock-shutdown-complete

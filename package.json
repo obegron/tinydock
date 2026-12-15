@@ -1,0 +1,38 @@
+{
+  "name": "tinydock",
+  "version": "0.1.0",
+  "description": "Docker Engine in an emulated x86_64 PC (Bellard's JSLinux wasm emulator), run headless from Node: no root, no KVM, no host kernel features",
+  "keywords": [
+    "docker",
+    "wasm",
+    "emulator",
+    "jslinux",
+    "testcontainers",
+    "rootless",
+    "userland"
+  ],
+  "homepage": "https://github.com/obegron/tinydock",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/obegron/tinydock.git"
+  },
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "tinydock": "bin/tinydock.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "rootlessrelay": "^0.6.2"
+  },
+  "scripts": {
+    "build": "./build.sh",
+    "start": "node bin/tinydock.mjs"
+  }
+}

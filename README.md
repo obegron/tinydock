@@ -1,0 +1,148 @@
+# tinydock
+
+A Docker engine in an emulated PC. Alpine Linux x86_64 with dockerd boots inside
+Fabrice Bellard's [JSLinux](https://bellard.org/jslinux/) x86_64 wasm emulator,
+run headless from Node. Your normal `docker` CLI, or Testcontainers, talks to it
+through `DOCKER_HOST`.
+
+```sh
+npm install && ./build.sh
+node bin/tinydock.mjs --disk ~/.tinydock/data.img      # boots to a shell
+# in another terminal:
+export DOCKER_HOST=tcp://127.0.0.1:2375
+docker run -d -p 8080:80 nginx:alpine && curl 127.0.0.1:8080
+```
+
+## How it works
+
+```
+docker CLI / Testcontainers
+   │ tcp 127.0.0.1:2375
+   ▼
+launcher (Node)
+ ├─ Docker API proxy ── POST /images/create → fast pull on the host
+ ├─ auto-forward ────── container start/die events → relay port rules
+ ├─ rootlessRelay child (npm dependency, unmodified): DHCP, NAT, TCP, port forwards
+ └─ emulator worker thread (x86_64emu-wasm)
+      ├─ virtio-net ⇄ relay WebSocket (Docker API, container networking)
+      └─ 9p ".fscmd" xhr channel ⇄ launcher (in-process, no network):
+           /dist/…   root filesystem and kernel
+           /disk     data disk, served to the guest as /dev/nbd0 by `tdio nbd`
+           /file/…   image archives for `docker load`
+           /agent/…  guest job queue (fast pull, shutdown)
+```
+
+The guest network path is CPU-bound in the emulated kernel at about 1.2 MiB/s,
+whatever the relay settings. Bulk data goes another way. The emulator's 9p
+server has a command file (`/.fscmd`) that makes the emulator itself issue an
+HTTP request and store the reply in a guest file. In Node, the launcher answers
+those requests in-process, which gives a host↔guest pipe of about 30 MB/s.
+`rootfs/tdio.c` uses it for the data disk (a kernel NBD device with no network
+involved), for streaming pulled images in, and for the agent's job queue.
+
+## Usage
+
+```
+node bin/tinydock.mjs [options]       (or `npx tinydock` once installed)
+
+  --disk FILE           persistent data disk (images, containers, volumes); created sparse.
+                        Without it, Docker data lives in RAM and is lost on exit.
+  --disk-size SIZE      size for a new disk image (default 20G)
+  --mem MIB             guest RAM (default 1536, max 1792: wasm32 memory cap)
+  --docker-port PORT    host port for the Docker API (default 2375)
+  --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
+  --port-range A-B      ports Docker picks for -P / random publishes (default 20000-29999)
+  --no-fast-pull        pull inside the VM instead of on the host
+  --no-autoforward      don't forward published ports to the host
+  --no-console          don't attach the VM console (logged to ~/.tinydock/console.log)
+  --relay-env K=V       extra rootlessRelay setting (repeatable)
+  -v, --verbose         log API requests, pulls and forwards
+```
+
+The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
+the data disk cleanly, and exits.
+
+### Testcontainers
+
+Set `DOCKER_HOST=tcp://127.0.0.1:2375`; nothing else is needed. Published ports
+(including Ryuk's) are forwarded on the same port number on 127.0.0.1 as soon as
+a container starts, and removed when it stops. Tested with the Node
+`testcontainers` package (Redis, `PING` → `PONG`).
+
+### Fast pull
+
+The proxy answers `POST /images/create` itself:
+
+1. It resolves the linux/amd64 manifest. It uses the client's `X-Registry-Auth` credentials or anonymous tokens.
+2. It downloads layers in parallel and verifies their digests.
+3. It decompresses gzip/zstd natively into `~/.cache/tinydock/layers` (keyed by diff ID).
+4. It writes a `docker save` archive, and the guest runs `tdio cat … | docker load`.
+
+If the image is already in the VM, the pull just re-tags it. If anything fails,
+the pull falls back to a normal pull inside the VM. Pulls by digest also use the
+in-VM path, because `docker load` can't record repo digests.
+
+## Numbers
+
+Desktop Linux host, Node 26, headless:
+
+| | |
+|---|---|
+| boot to Docker API ready | 30–40 s (fresh disk: format; later boots: journal check) |
+| `docker pull alpine:3.23` | 10.7 s (in-VM, old setup: 28 s) |
+| `docker pull nginx:alpine`, cold host cache | 70 s |
+| `docker pull nginx:alpine`, warm host cache | 60 s (remaining time is the guest's `docker load`) |
+| `docker pull nginx:alpine`, in-VM (`--no-fast-pull`) | 159 s |
+| re-pull of a present image | 1.3 s |
+| `docker run -d` nginx | ~10 s |
+| data disk (ext4 on `/dev/nbd0`) write / read | ~10 MB/s |
+| guest network through the relay | ~1.2 MiB/s down, ~3 MiB/s up |
+| guest CPU: sha256 / gzip | ~2 MB/s / ~0.5 MB/s |
+
+Relay tuning (see `lib/relay.mjs`). The rate cap is lifted, the window is 65535,
+and pacing is fixed at 16 segments every 5 ms. Jumbo frames stall the emulated
+NIC, so MTU stays 1500.
+
+## Build
+
+Needs Docker (for the rootfs), a kernel toolchain (gcc, make, flex, bison, bc,
+libelf, lz4), Python 3 and Node ≥ 22.
+
+```sh
+./build.sh          # kernel (first time), rootfs, emulator files -> ./dist
+./build.sh rootfs   # root filesystem only
+./build.sh kernel   # kernel only
+```
+
+- `kernel/tinydock.config`: config fragment on top of `allnoconfig`.
+  `kernel/config-6.19.3-tinydock` is the resolved config.
+- `rootfs/`: Dockerfile, `init` (PID 1), `tdio.c`, `td-agent`,
+  `td-shutdown`, and the dockerd/containerd configs.
+- `tools/tar2vfsync.py`: converts `docker export` output to TinyEMU's 9p file layout.
+- `dist/x86_64emu-wasm.{js,wasm}` are Bellard's emulator, downloaded from
+  bellard.org by `build.sh` and not redistributed.
+
+## Emulator notes
+
+- **Kernel**: Linux 6.19.3, matching Bellard's own. It's built for the
+  emulator (virtio-pci, 9p root, hvc console, no ACPI/SMP/modules). It adds the
+  BPF syscall, seccomp, veth, bridge, netfilter and NBD.
+- **No 9p ACLs**: the emulator's 9p server has no xattrs. With
+  `CONFIG_9P_FS_POSIX_ACL`, every exec fails with `-ENOTSUPP` (-524).
+- **Clock**: the emulated TSC counts instructions, so the cfg boots with
+  `tsc=unstable` (jiffies), and init resyncs from the RTC every 2 minutes.
+- **NBD**: `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
+  it read-only. A read-write holder blocks mounting, because `BLK_DEV_WRITE_MOUNTED` is off.
+- **`.fscmd`**: reads fail with ENODATA until the request completes; `tdio` polls.
+- **API proxy**: `docker run` waits for the headers of its `/wait` call before
+  starting the container, so the proxy flushes response headers immediately. It
+  also forwards the body of hijacked requests (`exec start`), which Node parses
+  separately from the upgraded socket.
+
+## License
+
+MIT (see `LICENSE`) for the code in this repository. Not covered and not
+distributed here: Bellard's emulator (`x86_64emu-wasm.*`, fetched from
+bellard.org at build time) and the built kernel and root filesystem, which
+contain GPL software (Linux, BusyBox, e2fsprogs) and Apache-2.0 software
+(Docker, containerd, runc) under their own licenses.

@@ -1,0 +1,117 @@
+#!/bin/sh
+# PID 1 for the tinydock JSLinux image.
+#
+# Kernel cmdline variables (all optional, set by the tinydock launcher):
+#   TD_DISK_SIZE=<bytes>   data disk via `tdio nbd` -> ext4 on /mnt/data, holding
+#                           /var/lib/docker and /var/lib/containerd (else tmpfs)
+#   TD_PORTRANGE=a-b       ephemeral port range (Docker picks published ports from it)
+#   TD_AGENT=1             run the launcher's job agent (fast pull, shutdown)
+#   DOCKER_ARGS="..."       extra dockerd flags; NODOCKER=1 skips containerd/dockerd
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+export TERM=linux
+
+mnt() { mountpoint -q "$3" 2>/dev/null || { mkdir -p "$3"; mount -t "$1" -o "$4" "$2" "$3"; }; }
+
+mnt proc     proc     /proc            nosuid,nodev,noexec
+mnt sysfs    sysfs    /sys             nosuid,nodev,noexec
+mnt devtmpfs devtmpfs /dev             mode=0755,nosuid
+mount -o remount,rw / 2>/dev/null
+mnt devpts   devpts   /dev/pts         gid=5,mode=620,ptmxmode=666
+mnt tmpfs    shm      /dev/shm         mode=1777,nosuid,nodev
+mnt tmpfs    run      /run             mode=0755,nosuid,nodev
+mnt tmpfs    tmp      /tmp             mode=1777,nosuid,nodev
+mnt cgroup2  cgroup2  /sys/fs/cgroup   nosuid,nodev,noexec,nsdelegate
+ln -sf /proc/self/fd /dev/fd 2>/dev/null
+ln -sf /proc/self/fd/0 /dev/stdin; ln -sf /proc/self/fd/1 /dev/stdout; ln -sf /proc/self/fd/2 /dev/stderr
+mkdir -p /var/run /var/log /.td
+ln -sfn /run /var/run 2>/dev/null
+
+# docker export captures the build container's hosts/hostname/resolv.conf: rewrite them.
+echo tinydock > /etc/hostname
+printf '127.0.0.1 localhost tinydock\n::1 localhost\n' > /etc/hosts
+: > /etc/resolv.conf
+hostname -F /etc/hostname
+ip link set lo up
+
+# Clock: the emulator's TSC counts instructions, not time, so the cfg boots with
+# tsc=unstable (jiffies clocksource). The emulated RTC follows the host clock;
+# resync from it periodically in case timer ticks get lost under load.
+hwclock -s -u 2>/dev/null
+( while sleep 120; do hwclock -s -u 2>/dev/null; done ) &
+
+# Data disk. tdio serves /dev/nbd0 from the host disk image through /.fscmd.
+DATA=tmpfs
+if [ -n "$TD_DISK_SIZE" ]; then
+    tdio nbd /dev/nbd0 "$TD_DISK_SIZE" 2>>/var/log/tdio.log &
+    i=0
+    while [ "$(cat /sys/block/nbd0/size 2>/dev/null)" = "0" ] && [ $i -lt 100 ]; do usleep 100000; i=$((i+1)); done
+    if [ "$(cat /sys/block/nbd0/size 2>/dev/null)" != "0" ]; then
+        if ! blkid /dev/nbd0 2>/dev/null | grep -q 'TYPE="ext4"'; then
+            echo "tinydock: formatting data disk ($((TD_DISK_SIZE >> 20)) MiB)..."
+            mkfs.ext4 -q -F -L tinydock -E lazy_itable_init=1,lazy_journal_init=1,nodiscard /dev/nbd0
+        else
+            e2fsck -p /dev/nbd0 >/var/log/e2fsck.log 2>&1
+        fi
+        mkdir -p /mnt/data
+        if mount -t ext4 -o noatime /dev/nbd0 /mnt/data; then
+            mkdir -p /mnt/data/docker /mnt/data/containerd /var/lib/docker /var/lib/containerd
+            mount --bind /mnt/data/docker /var/lib/docker
+            mount --bind /mnt/data/containerd /var/lib/containerd
+            DATA=disk
+        fi
+    fi
+    [ "$DATA" = disk ] || echo "tinydock: WARNING: data disk unavailable, using RAM (see /var/log/tdio.log)"
+fi
+if [ "$DATA" = tmpfs ]; then
+    # The root fs is 9p (no xattrs/whiteouts), so overlay2 needs another filesystem.
+    mnt tmpfs docker     /var/lib/docker     mode=0711
+    mnt tmpfs containerd /var/lib/containerd mode=0711
+fi
+
+[ -n "$TD_PORTRANGE" ] && echo "$TD_PORTRANGE" | tr - " " > /proc/sys/net/ipv4/ip_local_port_range
+
+# Network: DHCP from the relay (gateway 10.0.2.2 by default).
+if [ -d /sys/class/net/eth0 ]; then
+    ip link set eth0 up
+    # Foreground until we have a lease (or give up), then keep renewing in the background.
+    udhcpc -i eth0 -t 20 -T 2 -A 3 -b -S -s /usr/share/udhcpc/default.script \
+        -x hostname:"$(hostname)" >/var/log/udhcpc.log 2>&1
+fi
+
+# containerd first (Go binaries load slowly over 9p; dockerd's own wait is too short),
+# then dockerd.
+if [ "$NODOCKER" != "1" ]; then
+    (
+        containerd --config /etc/containerd/config.toml >/var/log/containerd.log 2>&1 &
+        i=0
+        while [ ! -S /run/containerd/containerd.sock ] && [ $i -lt 600 ]; do sleep 1; i=$((i+1)); done
+        exec dockerd \
+            --containerd /run/containerd/containerd.sock \
+            -H unix:///var/run/docker.sock \
+            -H tcp://0.0.0.0:2375 --tls=false \
+            $DOCKER_ARGS >/var/log/docker.log 2>&1
+    ) &
+fi
+
+[ "$TD_AGENT" = "1" ] && setsid td-agent "$DATA" >/var/log/td-agent.log 2>&1 &
+
+ttyname=$(cat /sys/class/tty/console/active 2>/dev/null)
+ttyname=${ttyname##* }
+[ -c "/dev/$ttyname" ] || ttyname=console
+
+cat /etc/motd
+ip -4 -o addr show dev eth0 2>/dev/null | awk '{print "  eth0: " $4}'
+echo "  docker data: $DATA"
+echo
+
+cd "$HOME"
+while true; do
+    setsid sh -c "exec sh -l </dev/$ttyname >/dev/$ttyname 2>&1"
+    # Under the launcher, leaving the console shell (exit / Ctrl-D) stops the VM.
+    if [ "$TD_AGENT" = "1" ] && tdio post agent/halt </dev/null >/dev/null 2>&1; then
+        echo "tinydock: shutting down..." >/dev/$ttyname
+        while true; do sleep 3600; done
+    fi
+done
