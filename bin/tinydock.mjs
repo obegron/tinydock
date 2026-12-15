@@ -163,7 +163,7 @@ if (attach) {
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
-say(`booting (mem ${mem} MiB, ${disk ? `disk ${disk.path}` : "Docker data in RAM"})${attach ? "; exit or Ctrl-] to stop" : ""}`);
+say(`booting (mem ${mem} MiB, ${opt["no-docker"] ? "no Docker" : disk ? `disk ${disk.path}` : "Docker data in RAM"})${attach ? "; exit or Ctrl-] to stop" : ""}`);
 const t0 = Date.now();
 const info = await vm.ready;
 const elapsed = () => ((Date.now() - t0) / 1000).toFixed(1);
