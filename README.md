@@ -77,6 +77,17 @@ node bin/tinydock.mjs [options]
 The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
 the data disk cleanly, and exits.
 
+### Persistent storage
+
+For a new disk, give `--disk` a path that doesn't exist. Tinydock creates a
+sparse file and formats it on first boot. Reuse that path on later boots.
+`--disk-size` only applies when creating a file.
+
+Existing files must have an ext4 header with the extents feature enabled.
+If the requested disk is unavailable, startup fails so you don't accidentally
+run with temporary storage. If first boot was interrupted before formatting,
+use a new path and keep the original file until you've checked its contents.
+
 ### Plain machine and host share
 
 `tinydock --no-docker --share ~/stuff` boots Alpine x86_64 to a shell in about

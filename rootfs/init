@@ -4,6 +4,7 @@
 # Kernel cmdline variables (all optional, set by the tinydock launcher):
 #   TD_DISK_SIZE=<bytes>   data disk via `tdio nbd` -> ext4 on /mnt/data, holding
 #                           /var/lib/docker and /var/lib/containerd (else tmpfs)
+#   TD_DISK_NEW=1          allow formatting only for a newly created disk
 #   TD_PORTRANGE=a-b       ephemeral port range (Docker picks published ports from it)
 #   TD_AGENT=1             run the launcher's job agent (fast pull, shutdown)
 #   TD_SHARE=1             mount the launcher's --share directory at /mnt/host (FUSE)
@@ -49,21 +50,28 @@ if [ -n "$TD_DISK_SIZE" ]; then
     i=0
     while [ "$(cat /sys/block/nbd0/size 2>/dev/null)" = "0" ] && [ $i -lt 100 ]; do usleep 100000; i=$((i+1)); done
     if [ "$(cat /sys/block/nbd0/size 2>/dev/null)" != "0" ]; then
-        if ! blkid /dev/nbd0 2>/dev/null | grep -q 'TYPE="ext4"'; then
+        disk_ok=0
+        if [ "$TD_DISK_NEW" = "1" ]; then
             echo "tinydock: formatting data disk ($((TD_DISK_SIZE >> 20)) MiB)..."
-            mkfs.ext4 -q -F -L tinydock -E lazy_itable_init=1,lazy_journal_init=1,nodiscard /dev/nbd0
+            mkfs.ext4 -q -F -L tinydock -E lazy_itable_init=1,lazy_journal_init=1,nodiscard /dev/nbd0 && disk_ok=1
         else
             e2fsck -p /dev/nbd0 >/var/log/e2fsck.log 2>&1
+            [ "$?" -le 1 ] && disk_ok=1
         fi
         mkdir -p /mnt/data
-        if mount -t ext4 -o noatime /dev/nbd0 /mnt/data; then
+        if [ "$disk_ok" = 1 ] && mount -t ext4 -o noatime /dev/nbd0 /mnt/data; then
             mkdir -p /mnt/data/docker /mnt/data/containerd /var/lib/docker /var/lib/containerd
-            mount --bind /mnt/data/docker /var/lib/docker
-            mount --bind /mnt/data/containerd /var/lib/containerd
-            DATA=disk
+            if mount --bind /mnt/data/docker /var/lib/docker &&
+               mount --bind /mnt/data/containerd /var/lib/containerd; then
+                DATA=disk
+            fi
         fi
     fi
-    [ "$DATA" = disk ] || echo "tinydock: WARNING: data disk unavailable, using RAM (see /var/log/tdio.log)"
+    if [ "$DATA" != disk ]; then
+        echo "tinydock: data disk unavailable (see /var/log/tdio.log and /var/log/e2fsck.log)"
+        # Report failure immediately, without starting Docker on temporary storage.
+        export NODOCKER=1
+    fi
 fi
 if [ "$DATA" = tmpfs ]; then
     # The root fs is 9p (no xattrs/whiteouts), so overlay2 needs another filesystem.

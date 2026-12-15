@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Relay, freePort } from "../lib/relay.mjs";
+import { prepareDisk } from "../lib/disk.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
@@ -69,12 +70,6 @@ const tty = attach && process.stdin.isTTY;
 const say = (msg) => process.stderr.write(`\r\x1b[2m[tinydock]\x1b[0m ${msg}\r\n`);
 const log = opt.verbose ? say : () => {};
 
-function parseSize(s) {
-  const m = /^(\d+(?:\.\d+)?)([KMGT]?)i?B?$/i.exec(s.trim());
-  if (!m) throw new Error(`bad size: ${s}`);
-  return Math.floor(Number(m[1]) * 1024 ** " KMGT".indexOf((m[2] || " ").toUpperCase()));
-}
-
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 let distDir;
 try {
@@ -88,24 +83,22 @@ try {
 }
 
 const mem = Math.min(Number(opt.mem) || 1536, 1792);
-let disk = null;
-if (opt.disk) {
-  const p = path.resolve(opt.disk);
-  if (!fs.existsSync(p)) {
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, "");
-    fs.truncateSync(p, parseSize(opt["disk-size"]));
-    say(`created ${p} (${opt["disk-size"]}, sparse)`);
-  }
-  const size = fs.statSync(p).size;
-  disk = { path: p, size: size - (size % 4096) };
-}
-
 let shareDir = null;
 if (opt.share) {
   shareDir = path.resolve(opt.share);
   if (!fs.statSync(shareDir, { throwIfNoEntry: false })?.isDirectory()) {
     say(`--share: ${shareDir} is not a directory`);
+    process.exit(1);
+  }
+}
+
+let disk = null;
+if (opt.disk) {
+  try {
+    disk = prepareDisk(opt.disk, opt["disk-size"]);
+    if (disk.fresh) say(`created ${disk.path} (${opt["disk-size"]}, sparse)`);
+  } catch (e) {
+    say(`--disk: ${e.message}`);
     process.exit(1);
   }
 }
@@ -118,6 +111,7 @@ const cmdline = [
   "TD_AGENT=1",
   `TD_PORTRANGE=${portRange}`,
   disk ? `TD_DISK_SIZE=${disk.size}` : "",
+  disk?.fresh ? "TD_DISK_NEW=1" : "",
   shareDir ? "TD_SHARE=1" : "",
   opt["no-docker"] ? "NODOCKER=1" : "",
 ].filter(Boolean).join(" ");
@@ -144,6 +138,7 @@ async function shutdown(code = 0) {
   }
   if (disk) await vm.closeDisk();
   await vm.terminate();
+  if (disk) fs.closeSync(disk.fd);
   relay.stop();
   process.exit(code);
 }
@@ -166,6 +161,10 @@ process.on("SIGTERM", () => shutdown(0));
 say(`booting (mem ${mem} MiB, ${opt["no-docker"] ? "no Docker" : disk ? `disk ${disk.path}` : "Docker data in RAM"})${attach ? "; exit or Ctrl-] to stop" : ""}`);
 const t0 = Date.now();
 const info = await vm.ready;
+if (disk && info.data !== "disk") {
+  say(`cannot mount ${disk.path} for persistent storage. Check the disk image or use a new path.`);
+  await shutdown(1);
+}
 const elapsed = () => ((Date.now() - t0) / 1000).toFixed(1);
 if (opt["no-docker"]) {
   say(`ready in ${elapsed()}s: VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
