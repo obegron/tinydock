@@ -33,6 +33,7 @@
   },
   "scripts": {
     "test": "node --test",
+    "smoke": "node tools/smoke.mjs",
     "build": "./build.sh",
     "start": "node bin/tinydock.mjs"
   }

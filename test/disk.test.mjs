@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { prepareDisk } from "../lib/disk.mjs";
+import { prepareDisk, lockDisk } from "../lib/disk.mjs";
 
 function tempDisk(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-"));
@@ -58,4 +58,22 @@ test("recognizes the ext4 header and preserves the existing size", (t) => {
   } finally {
     fs.closeSync(disk.fd);
   }
+});
+
+test("a disk stays locked across hard links until released", async (t) => {
+  const file = tempDisk(t);
+  const disk = prepareDisk(file, "8M");
+  fs.linkSync(file, file + ".link");
+  const alias = { path: file + ".link", fd: fs.openSync(file + ".link", "r+") };
+  t.after(() => {
+    fs.closeSync(disk.fd);
+    fs.closeSync(alias.fd);
+  });
+  const lock = await lockDisk(disk);
+  try {
+    await assert.rejects(lockDisk(alias), /already in use/);
+  } finally {
+    lock.close();
+  }
+  (await lockDisk(alias)).close();
 });

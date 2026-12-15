@@ -88,6 +88,11 @@ If the requested disk is unavailable, startup fails so you don't accidentally
 run with temporary storage. If first boot was interrupted before formatting,
 use a new path and keep the original file until you've checked its contents.
 
+Tinydock locks the image while the VM runs. The lock uses the file's device
+and inode, so a second local launcher also detects hard links. This is a
+local safeguard. Keep images on one host and avoid opening the same image
+from separate containers or network namespaces.
+
 ### Plain machine and host share
 
 `tinydock --no-docker --share ~/stuff` boots Alpine x86_64 to a shell in about
@@ -181,6 +186,16 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 - `tools/tar2vfsync.py`: converts `docker export` output to TinyEMU's 9p file layout.
 - `dist/x86_64emu-wasm.{js,wasm}` are Bellard's emulator, downloaded from
   bellard.org by `build.sh` and not redistributed.
+
+## Tests
+
+Run `npm test` for the disk and worker tests. After building the image,
+run `npm run smoke` to boot Docker, check its API, reboot into Alpine, and
+verify disk persistence and locking. To test a different image, use
+`npm run smoke -- /path/to/dist`. The test uses a temporary disk.
+
+GitHub Actions runs the unit tests on pushes to main and pull requests.
+Starting the **test** workflow manually also builds and boots the VM.
 
 ## Emulator notes
 

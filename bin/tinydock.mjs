@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Relay, freePort } from "../lib/relay.mjs";
-import { prepareDisk } from "../lib/disk.mjs";
+import { prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
@@ -92,10 +92,11 @@ if (opt.share) {
   }
 }
 
-let disk = null;
+let disk = null, diskLock;
 if (opt.disk) {
   try {
     disk = prepareDisk(opt.disk, opt["disk-size"]);
+    diskLock = await lockDisk(disk);
     if (disk.fresh) say(`created ${disk.path} (${opt["disk-size"]}, sparse)`);
   } catch (e) {
     say(`--disk: ${e.message}`);
@@ -132,13 +133,29 @@ async function shutdown(code = 0) {
   say("shutting down...");
   await autoforward?.stop().catch(() => {});
   proxy?.close();
-  if (vm.info) {
+  if (vm.info && !vm.failure) {
     const done = vm.run("td-shutdown").then((r) => log(`guest shutdown (rc ${r.rc}): ${r.output.trim().replace(/\n/g, "; ")}`));
-    await Promise.race([done, new Promise((r) => setTimeout(r, 120000))]);
+    try {
+      await Promise.race([done, new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("guest shutdown timed out")), 120000))]);
+    } catch (e) {
+      say(`guest shutdown failed: ${e.message}`);
+      code = 1;
+    }
   }
-  if (disk) await vm.closeDisk();
   await vm.terminate();
-  if (disk) fs.closeSync(disk.fd);
+  // The launcher owns the fd and can flush it even after a worker crash.
+  if (disk) {
+    try {
+      fs.fsyncSync(disk.fd);
+    } catch (e) {
+      say(`disk flush failed: ${e.message}`);
+      code = 1;
+    } finally {
+      fs.closeSync(disk.fd);
+      diskLock.close();
+    }
+  }
   relay.stop();
   process.exit(code);
 }
@@ -160,32 +177,43 @@ process.on("SIGTERM", () => shutdown(0));
 
 say(`booting (mem ${mem} MiB, ${opt["no-docker"] ? "no Docker" : disk ? `disk ${disk.path}` : "Docker data in RAM"})${attach ? "; exit or Ctrl-] to stop" : ""}`);
 const t0 = Date.now();
-const info = await vm.ready;
-if (disk && info.data !== "disk") {
-  say(`cannot mount ${disk.path} for persistent storage. Check the disk image or use a new path.`);
-  await shutdown(1);
-}
-const elapsed = () => ((Date.now() - t0) / 1000).toFixed(1);
-if (opt["no-docker"]) {
-  say(`ready in ${elapsed()}s: VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
-} else {
-  const upstreamPort = await freePort();
-  await relay.forward(info.ip, 2375, upstreamPort);
-
-  const dockerPort = Number(opt["docker-port"]);
-  try {
-    proxy = await startDockerProxy({
-      listenPort: dockerPort, listenHost: opt["docker-host"], upstreamPort, vm,
-      fastPullEnabled: !opt["no-fast-pull"], cacheDir, log,
-    });
-  } catch (e) {
-    say(`cannot listen on ${opt["docker-host"]}:${dockerPort}: ${e.message} (use --docker-port)`);
+try {
+  const info = await vm.ready;
+  if (!shuttingDown) await onReady(info);
+} catch (e) {
+  if (!shuttingDown) {
+    say(`startup failed: ${e.message}`);
     await shutdown(1);
   }
-  if (!opt["no-autoforward"]) {
-    autoforward = new AutoForward({ relay, vmIp: info.ip, upstreamPort, bind: opt["docker-host"], log });
-    await autoforward.start();
+}
+
+async function onReady(info) {
+  if (disk && info.data !== "disk") {
+    say(`cannot mount ${disk.path} for persistent storage. Check the disk image or use a new path.`);
+    await shutdown(1);
   }
-  say(`ready in ${elapsed()}s: Docker ${info.docker}, data on ${info.data}, VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
-  say(`export DOCKER_HOST=tcp://${opt["docker-host"]}:${dockerPort}`);
+  const elapsed = () => ((Date.now() - t0) / 1000).toFixed(1);
+  if (opt["no-docker"]) {
+    say(`ready in ${elapsed()}s: VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
+  } else {
+    const upstreamPort = await freePort();
+    await relay.forward(info.ip, 2375, upstreamPort);
+
+    const dockerPort = Number(opt["docker-port"]);
+    try {
+      proxy = await startDockerProxy({
+        listenPort: dockerPort, listenHost: opt["docker-host"], upstreamPort, vm,
+        fastPullEnabled: !opt["no-fast-pull"], cacheDir, log,
+      });
+    } catch (e) {
+      say(`cannot listen on ${opt["docker-host"]}:${dockerPort}: ${e.message} (use --docker-port)`);
+      await shutdown(1);
+    }
+    if (!opt["no-autoforward"]) {
+      autoforward = new AutoForward({ relay, vmIp: info.ip, upstreamPort, bind: opt["docker-host"], log });
+      await autoforward.start();
+    }
+    say(`ready in ${elapsed()}s: Docker ${info.docker}, data on ${info.data}, VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
+    say(`export DOCKER_HOST=tcp://${opt["docker-host"]}:${dockerPort}`);
+  }
 }
