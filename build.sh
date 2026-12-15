@@ -110,4 +110,4 @@ case $what in
         ;;
     *) echo "usage: $0 [all|kernel|rootfs|bundle]"; exit 1 ;;
 esac
-echo ">> done: npx tinydock --disk ~/.tinydock/data.img"
+echo ">> done: node bin/tinydock.mjs --disk ~/.tinydock/data.img"

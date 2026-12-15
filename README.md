@@ -10,7 +10,8 @@ The small C helper that runs inside the guest (`rootfs/tdio.c`) is compiled
 when the image is built and ships in the prebuilt image.
 
 ```sh
-npx tinydock --disk ~/.tinydock/data.img      # boots to a shell
+git clone https://github.com/obegron/tinydock && cd tinydock && npm install
+node bin/tinydock.mjs --disk ~/.tinydock/data.img      # boots to a shell
 # in another terminal:
 export DOCKER_HOST=tcp://127.0.0.1:2375
 docker run -d -p 8080:80 nginx:alpine && curl 127.0.0.1:8080
@@ -55,7 +56,7 @@ the share is a FUSE mount over this channel rather than a second 9p device.
 ## Usage
 
 ```
-node bin/tinydock.mjs [options]       (or `npx tinydock` once installed)
+node bin/tinydock.mjs [options]
 
   --disk FILE           persistent data disk (images, containers, volumes); created sparse.
                         Without it, Docker data lives in RAM and is lost on exit.
@@ -115,7 +116,9 @@ Desktop Linux host, Node 26, headless:
 
 | | |
 |---|---|
-| boot to Docker API ready | 30–40 s (fresh disk: format; later boots: journal check) |
+| boot to Docker API ready, with `--disk` | ~42 s (includes the disk check; a new disk is formatted) |
+| boot to Docker API ready, Docker data in RAM | ~26 s |
+| boot to a shell, `--no-docker` | ~4 s |
 | `docker pull alpine:3.23` | 10.7 s (in-VM, old setup: 28 s) |
 | `docker pull nginx:alpine`, cold host cache | 70 s |
 | `docker pull nginx:alpine`, warm host cache | 60 s (remaining time is the guest's `docker load`) |
@@ -123,6 +126,7 @@ Desktop Linux host, Node 26, headless:
 | re-pull of a present image | 1.3 s |
 | `docker run -d` nginx | ~10 s |
 | data disk (ext4 on `/dev/nbd0`) write / read | ~10 MB/s |
+| host share (`/mnt/host`) write | ~3 MB/s |
 | guest network through the relay | ~1.2 MiB/s down, ~3 MiB/s up |
 | guest CPU: sha256 / gzip | ~2 MB/s / ~0.5 MB/s |
 
