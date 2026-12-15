@@ -10,6 +10,7 @@ import { Relay, freePort } from "../lib/relay.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
+import { resolveDist } from "../lib/dist.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HELP = `usage: tinydock [options]
@@ -25,7 +26,8 @@ const HELP = `usage: tinydock [options]
   --no-autoforward      do not forward published container ports to the host
   --no-console          do not attach the VM console (log it to ~/.tinydock/console.log)
   --relay-env K=V       extra rootlessRelay setting (repeatable)
-  --dist DIR            image directory (default: <package>/dist)
+  --dist DIR            VM image directory (default: ./dist of a local build, else the
+                        release image, downloaded once to ~/.cache/tinydock/dist)
   -v, --verbose         log proxy/forwarding activity
   -h, --help
 
@@ -43,7 +45,7 @@ const { values: opt } = parseArgs({
     "no-autoforward": { type: "boolean", default: false },
     "no-console": { type: "boolean", default: false },
     "relay-env": { type: "string", multiple: true, default: [] },
-    dist: { type: "string", default: path.join(root, "dist") },
+    dist: { type: "string" },
     verbose: { type: "boolean", short: "v", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -69,11 +71,16 @@ function parseSize(s) {
   return Math.floor(Number(m[1]) * 1024 ** " KMGT".indexOf((m[2] || " ").toUpperCase()));
 }
 
-for (const f of ["tinydock.cfg", "kernel-tinydock.bin", "rootfs/head", "x86_64emu-wasm.js", "x86_64emu-wasm.wasm"]) {
-  if (!fs.existsSync(path.join(opt.dist, f))) {
-    console.error(`tinydock: ${path.join(opt.dist, f)} missing; run ./build.sh first`);
-    process.exit(1);
-  }
+const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+let distDir;
+try {
+  distDir = await resolveDist({
+    explicit: opt.dist, packageRoot: root, version: pkg.version,
+    cacheBase: path.join(os.homedir(), ".cache", "tinydock", "dist"), say,
+  });
+} catch (e) {
+  say(`cannot get the VM image: ${e.message}`);
+  process.exit(1);
 }
 
 const mem = Math.min(Number(opt.mem) || 1536, 1792);
@@ -100,7 +107,7 @@ const cmdline = [
   disk ? `TD_DISK_SIZE=${disk.size}` : "",
 ].filter(Boolean).join(" ");
 
-const vm = new VM({ distDir: opt.dist, mem, cmdline, netUrl: relay.wsUrl, disk }).start();
+const vm = new VM({ distDir, mem, cmdline, netUrl: relay.wsUrl, disk }).start();
 const consoleLog = attach ? null : fs.createWriteStream(path.join(stateDir, "console.log"));
 vm.on("console", (d) => (attach ? process.stdout.write(d) : consoleLog.write(d)));
 vm.on("log", (m) => log(m));

@@ -5,13 +5,20 @@ Fabrice Bellard's [JSLinux](https://bellard.org/jslinux/) x86_64 wasm emulator,
 run headless from Node. Your normal `docker` CLI, or Testcontainers, talks to it
 through `DOCKER_HOST`.
 
+Only Node.js (≥ 22.15) is needed. No Docker, root, KVM or compiler.
+
 ```sh
-npm install && ./build.sh
-node bin/tinydock.mjs --disk ~/.tinydock/data.img      # boots to a shell
+npx tinydock --disk ~/.tinydock/data.img      # boots to a shell
 # in another terminal:
 export DOCKER_HOST=tcp://127.0.0.1:2375
 docker run -d -p 8080:80 nginx:alpine && curl 127.0.0.1:8080
 ```
+
+On first run, tinydock downloads the prebuilt VM image for its version
+(about 60 MB, from this repository's GitHub releases, verified by sha256) into
+`~/.cache/tinydock/dist`. It also downloads Bellard's emulator from
+bellard.org. A local `./build.sh` output in `dist/`, or `--dist DIR`, takes
+precedence.
 
 ## How it works
 
@@ -103,16 +110,33 @@ Relay tuning (see `lib/relay.mjs`). The rate cap is lifted, the window is 65535,
 and pacing is fixed at 16 segments every 5 ms. Jumbo frames stall the emulated
 NIC, so MTU stays 1500.
 
+## Limits
+
+- The emulated CPU is baseline x86-64: no SSSE3, SSE4, POPCNT or AVX. Images
+  built for x86-64-v2 or later fail with "CPU ISA level is lower than
+  required" (e.g. RHEL/UBI 9 family, glibc `busybox`). Alpine, Debian and
+  Ubuntu images work.
+- Guest RAM is at most about 1.75 GiB, the emulator's wasm heap limit.
+- It's an emulator: CPU-heavy work runs hundreds of times slower than native
+  (sha256 at about 2 MB/s, gzip at about 0.5 MB/s).
+
 ## Build
 
-Needs Docker (for the rootfs), a kernel toolchain (gcc, make, flex, bison, bc,
-libelf, lz4), Python 3 and Node ≥ 22.
+You only need this to change the image. Building needs Docker (for the
+rootfs), a kernel toolchain (gcc, make, flex, bison, bc, libelf, lz4),
+Python 3, zstd and Node ≥ 22.15.
 
 ```sh
 ./build.sh          # kernel (first time), rootfs, emulator files -> ./dist
 ./build.sh rootfs   # root filesystem only
 ./build.sh kernel   # kernel only
+./build.sh bundle   # pack ./dist into out/tinydock-dist-<version>.tar.zst
 ```
+
+Releases: `.github/workflows/release.yml` builds the kernel and rootfs on
+GitHub Actions and attaches the bundle to the release when a `v<version>`
+tag matching `package.json` is pushed. The bundle's `NOTICE` lists the
+third-party sources (Linux, Alpine package versions in `packages.txt`).
 
 - `kernel/tinydock.config`: config fragment on top of `allnoconfig`.
   `kernel/config-6.19.3-tinydock` is the resolved config.
