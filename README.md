@@ -5,7 +5,9 @@ Fabrice Bellard's [JSLinux](https://bellard.org/jslinux/) x86_64 wasm emulator,
 run headless from Node. Your normal `docker` CLI, or Testcontainers, talks to it
 through `DOCKER_HOST`.
 
-Only Node.js (≥ 22.15) is needed. No Docker, root, KVM or compiler.
+Only Node.js (≥ 22.15) is needed to run it: no Docker, root, KVM or compiler.
+The small C helper that runs inside the guest (`rootfs/tdio.c`) is compiled
+when the image is built and ships in the prebuilt image.
 
 ```sh
 npx tinydock --disk ~/.tinydock/data.img      # boots to a shell
@@ -37,6 +39,7 @@ launcher (Node)
            /disk     data disk, served to the guest as /dev/nbd0 by `tdio nbd`
            /file/…   image archives for `docker load`
            /agent/…  guest job queue (fast pull, shutdown)
+           /share    --share directory, FUSE-mounted at /mnt/host by `tdio share`
 ```
 
 The guest network path is CPU-bound in the emulated kernel at about 1.2 MiB/s,
@@ -45,7 +48,9 @@ server has a command file (`/.fscmd`) that makes the emulator itself issue an
 HTTP request and store the reply in a guest file. In Node, the launcher answers
 those requests in-process, which gives a host↔guest pipe of about 30 MB/s.
 `rootfs/tdio.c` uses it for the data disk (a kernel NBD device with no network
-involved), for streaming pulled images in, and for the agent's job queue.
+involved), for streaming pulled images in, for the agent's job queue, and for
+the host share. Bellard's build allows only one 9p filesystem (the root), so
+the share is a FUSE mount over this channel rather than a second 9p device.
 
 ## Usage
 
@@ -55,6 +60,8 @@ node bin/tinydock.mjs [options]       (or `npx tinydock` once installed)
   --disk FILE           persistent data disk (images, containers, volumes); created sparse.
                         Without it, Docker data lives in RAM and is lost on exit.
   --disk-size SIZE      size for a new disk image (default 20G)
+  --share DIR           host directory, mounted read-write at /mnt/host in the guest
+  --no-docker           plain Alpine machine: no dockerd, ready in about 4 s
   --mem MIB             guest RAM (default 1536, max 1792: wasm32 memory cap)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
@@ -68,6 +75,19 @@ node bin/tinydock.mjs [options]       (or `npx tinydock` once installed)
 
 The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
 the data disk cleanly, and exits.
+
+### Plain machine and host share
+
+`tinydock --no-docker --share ~/stuff` boots Alpine x86_64 to a shell in about
+4 seconds, with `~/stuff` mounted at `/mnt/host`. The mount is live and
+read-write in both directions: no network, scp or netcat involved. In Docker
+mode, containers can bind-mount it (`docker run -v /mnt/host:/data …`).
+
+The guest side is a FUSE filesystem (`tdio share`). Each file operation is one
+request over the `.fscmd` channel, and the launcher performs it inside the share
+directory; paths can't escape it. Files created from the guest belong to the
+user running tinydock. Attribute caching is 1 second, so host-side changes show
+up almost immediately. Large-file throughput is a few MB/s, limited by the guest CPU.
 
 ### Testcontainers
 

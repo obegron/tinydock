@@ -14,8 +14,11 @@
  *   tdio cat <path> [chunk-bytes]     stream host file http://tinydock.local/<path> to stdout
  *   tdio get <path> <out-file>        one request, response to a file (9p-relative path)
  *   tdio post <path>                  POST stdin to http://tinydock.local/<path>, print reply
+ *   tdio share <mountpoint>           FUSE mount of the launcher's --share directory
  */
 #define _GNU_SOURCE
+#define FUSE_USE_VERSION 31
+#include <fuse.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -330,6 +333,336 @@ static int cmd_nbd(const char *dev, uint64_t size)
     return rc;
 }
 
+/* ---- tdio share: FUSE filesystem backed by the host --share directory ------
+ *
+ * Every operation is one request: share?op=<op>&path=<path>[&...], with the
+ * data of a write as the POST body. The reply is a little-endian int32
+ * (0, or -errno; for read/write the byte count) followed by the payload.
+ * Single-threaded (-s): one request in flight, one pair of work files.
+ */
+
+static char sh_qrel[256], sh_qabs[256], sh_rrel[256], sh_rabs[256];
+static char *sh_buf;
+static size_t sh_cap;
+
+static void urlenc(char *out, size_t max, const char *in)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = 0;
+    for (; *in && o + 4 < max; in++) {
+        unsigned char c = *in;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '/' || c == '-' || c == '_' || c == '.' || c == '~') {
+            out[o++] = c;
+        } else {
+            out[o++] = '%';
+            out[o++] = hex[c >> 4];
+            out[o++] = hex[c & 15];
+        }
+    }
+    out[o] = 0;
+}
+
+/* Returns the status word; payload and plen point into sh_buf. */
+static int sh_call(const char *op, const char *path, const char *extra,
+                   const void *body, size_t blen, char **payload, size_t *plen)
+{
+    char url[3072], epath[2048];
+    struct stat st;
+    int fd, rc;
+    urlenc(epath, sizeof(epath), path);
+    snprintf(url, sizeof(url), "share?op=%s&path=%s%s", op, epath, extra ? extra : "");
+    if (body) {
+        fd = open(sh_qabs, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0 || write_full(fd, body, blen) < 0) {
+            if (fd >= 0)
+                close(fd);
+            return -EIO;
+        }
+        close(fd);
+    }
+    if (fscmd_xhr(url, body ? sh_qrel : NULL, sh_rrel) != 0)
+        return -EIO;
+    fd = open(sh_rabs, O_RDONLY);
+    if (fd < 0 || fstat(fd, &st) < 0 || st.st_size < 4) {
+        if (fd >= 0)
+            close(fd);
+        return -EIO;
+    }
+    if ((size_t)st.st_size + 1 > sh_cap) {
+        free(sh_buf);
+        sh_cap = st.st_size + 1;
+        sh_buf = malloc(sh_cap);
+    }
+    rc = read_full(fd, sh_buf, st.st_size);
+    close(fd);
+    if (rc < 0)
+        return -EIO;
+    sh_buf[st.st_size] = 0;
+    rc = (int)((unsigned char)sh_buf[0] | (unsigned char)sh_buf[1] << 8 |
+               (unsigned char)sh_buf[2] << 16 | (uint32_t)(unsigned char)sh_buf[3] << 24);
+    if (payload)
+        *payload = sh_buf + 4;
+    if (plen)
+        *plen = st.st_size - 4;
+    return rc;
+}
+
+/* "mode size mtime_s mtime_ns atime_s ctime_s nlink" */
+static void sh_parse_stat(const char *p, struct stat *st)
+{
+    unsigned mode = 0;
+    unsigned long long size = 0, nlink = 1;
+    long long mt = 0, mtn = 0, at = 0, ct = 0;
+    sscanf(p, "%o %llu %lld %lld %lld %lld %llu", &mode, &size, &mt, &mtn, &at, &ct, &nlink);
+    memset(st, 0, sizeof(*st));
+    st->st_mode = mode;
+    st->st_size = size;
+    st->st_nlink = nlink;
+    st->st_blksize = 4096;
+    st->st_blocks = (size + 511) / 512;
+    st->st_mtim.tv_sec = mt;
+    st->st_mtim.tv_nsec = mtn;
+    st->st_atim.tv_sec = at;
+    st->st_ctim.tv_sec = ct;
+}
+
+static int sh_getattr(const char *path, struct stat *st, struct fuse_file_info *fi)
+{
+    char *p;
+    (void)fi;
+    int rc = sh_call("getattr", path, NULL, NULL, 0, &p, NULL);
+    if (rc == 0)
+        sh_parse_stat(p, st);
+    return rc;
+}
+
+static int hexval(int c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
+
+static int sh_readdir(const char *path, void *dbuf, fuse_fill_dir_t fill, off_t off,
+                      struct fuse_file_info *fi, enum fuse_readdir_flags flags)
+{
+    char *p, *line, *save, name[1024];
+    size_t len;
+    (void)off; (void)fi; (void)flags;
+    int rc = sh_call("readdir", path, NULL, NULL, 0, &p, &len);
+    if (rc != 0)
+        return rc;
+    fill(dbuf, ".", NULL, 0, 0);
+    fill(dbuf, "..", NULL, 0, 0);
+    /* lines: "<url-encoded name> <stat fields>" */
+    for (line = strtok_r(p, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *sp = strchr(line, ' ');
+        struct stat st;
+        size_t o = 0;
+        if (!sp)
+            continue;
+        for (char *c = line; c < sp && o + 1 < sizeof(name); c++) {
+            if (*c == '%' && c + 2 < sp) {
+                name[o++] = hexval(c[1]) << 4 | hexval(c[2]);
+                c += 2;
+            } else {
+                name[o++] = *c;
+            }
+        }
+        name[o] = 0;
+        sh_parse_stat(sp + 1, &st);
+        fill(dbuf, name, &st, 0, FUSE_FILL_DIR_PLUS);
+    }
+    return 0;
+}
+
+static int sh_readlink(const char *path, char *out, size_t size)
+{
+    char *p;
+    size_t len;
+    int rc = sh_call("readlink", path, NULL, NULL, 0, &p, &len);
+    if (rc != 0)
+        return rc;
+    if (len >= size)
+        len = size - 1;
+    memcpy(out, p, len);
+    out[len] = 0;
+    return 0;
+}
+
+static int sh_open(const char *path, struct fuse_file_info *fi)
+{
+    char extra[64];
+    snprintf(extra, sizeof(extra), "&flags=%d", fi->flags & O_ACCMODE);
+    return sh_call("open", path, extra, NULL, 0, NULL, NULL);
+}
+
+static int sh_read(const char *path, char *buf, size_t size, off_t off, struct fuse_file_info *fi)
+{
+    char extra[96], *p;
+    size_t len;
+    (void)fi;
+    snprintf(extra, sizeof(extra), "&off=%lld&len=%zu", (long long)off, size);
+    int rc = sh_call("read", path, extra, NULL, 0, &p, &len);
+    if (rc < 0)
+        return rc;
+    if (len > size)
+        len = size;
+    memcpy(buf, p, len);
+    return (int)len;
+}
+
+static int sh_write(const char *path, const char *buf, size_t size, off_t off, struct fuse_file_info *fi)
+{
+    char extra[96];
+    (void)fi;
+    snprintf(extra, sizeof(extra), "&off=%lld&len=%zu", (long long)off, size);
+    return sh_call("write", path, extra, buf, size, NULL, NULL);
+}
+
+static int sh_mode_op(const char *op, const char *path, mode_t mode)
+{
+    char extra[32];
+    snprintf(extra, sizeof(extra), "&mode=%o", (unsigned)mode & 07777);
+    return sh_call(op, path, extra, NULL, 0, NULL, NULL);
+}
+
+static int sh_create(const char *path, mode_t mode, struct fuse_file_info *fi)
+{
+    (void)fi;
+    return sh_mode_op("create", path, mode);
+}
+static int sh_mkdir(const char *path, mode_t mode) { return sh_mode_op("mkdir", path, mode); }
+static int sh_chmod(const char *path, mode_t mode, struct fuse_file_info *fi)
+{
+    (void)fi;
+    return sh_mode_op("chmod", path, mode);
+}
+static int sh_unlink(const char *path) { return sh_call("unlink", path, NULL, NULL, 0, NULL, NULL); }
+static int sh_rmdir(const char *path) { return sh_call("rmdir", path, NULL, NULL, 0, NULL, NULL); }
+
+static int sh_rename(const char *from, const char *to, unsigned int flags)
+{
+    char extra[2100], eto[2048];
+    if (flags)
+        return -EINVAL;
+    urlenc(eto, sizeof(eto), to);
+    snprintf(extra, sizeof(extra), "&to=%s", eto);
+    return sh_call("rename", from, extra, NULL, 0, NULL, NULL);
+}
+
+static int sh_symlink(const char *target, const char *path)
+{
+    char extra[2100], et[2048];
+    urlenc(et, sizeof(et), target);
+    snprintf(extra, sizeof(extra), "&target=%s", et);
+    return sh_call("symlink", path, extra, NULL, 0, NULL, NULL);
+}
+
+static int sh_truncate(const char *path, off_t size, struct fuse_file_info *fi)
+{
+    char extra[64];
+    (void)fi;
+    snprintf(extra, sizeof(extra), "&size=%lld", (long long)size);
+    return sh_call("truncate", path, extra, NULL, 0, NULL, NULL);
+}
+
+static long long ts_ns(const struct timespec *t)
+{
+    if (t->tv_nsec == UTIME_OMIT)
+        return -2;
+    if (t->tv_nsec == UTIME_NOW) {
+        struct timespec now;
+        clock_gettime(CLOCK_REALTIME, &now);
+        return now.tv_sec * 1000000000LL + now.tv_nsec;
+    }
+    return t->tv_sec * 1000000000LL + t->tv_nsec;
+}
+
+static int sh_utimens(const char *path, const struct timespec tv[2], struct fuse_file_info *fi)
+{
+    char extra[96];
+    (void)fi;
+    if (!tv)
+        return sh_call("utimens", path, "&atime=-1&mtime=-1", NULL, 0, NULL, NULL);
+    snprintf(extra, sizeof(extra), "&atime=%lld&mtime=%lld", ts_ns(&tv[0]), ts_ns(&tv[1]));
+    return sh_call("utimens", path, extra, NULL, 0, NULL, NULL);
+}
+
+static int sh_chown(const char *path, uid_t uid, gid_t gid, struct fuse_file_info *fi)
+{
+    (void)path; (void)uid; (void)gid; (void)fi;
+    return 0; /* host files keep the launcher user's ownership */
+}
+
+static int sh_statfs(const char *path, struct statvfs *sv)
+{
+    char *p;
+    unsigned long long bsize = 4096, blocks = 0, bfree = 0, bavail = 0;
+    int rc = sh_call("statfs", path, NULL, NULL, 0, &p, NULL);
+    if (rc != 0)
+        return rc;
+    sscanf(p, "%llu %llu %llu %llu", &bsize, &blocks, &bfree, &bavail);
+    memset(sv, 0, sizeof(*sv));
+    sv->f_bsize = sv->f_frsize = bsize;
+    sv->f_blocks = blocks;
+    sv->f_bfree = bfree;
+    sv->f_bavail = bavail;
+    sv->f_namemax = 255;
+    return 0;
+}
+
+static int sh_fsync(const char *path, int datasync, struct fuse_file_info *fi)
+{
+    (void)path; (void)datasync; (void)fi;
+    return 0; /* every write already reached the host */
+}
+
+static void *sh_init(struct fuse_conn_info *conn, struct fuse_config *cfg)
+{
+    /* Large transfers: each request is one round trip to the host. */
+    conn->max_read = 1 << 20;
+    conn->max_write = 1 << 20;
+    /* Short caches: the host side may change the directory at any time. */
+    cfg->entry_timeout = 1;
+    cfg->attr_timeout = 1;
+    cfg->negative_timeout = 0;
+    cfg->use_ino = 0;
+    cfg->direct_io = 0;
+    cfg->kernel_cache = 0;
+    cfg->auto_cache = 1;
+    return NULL;
+}
+
+static const struct fuse_operations sh_ops = {
+    .init = sh_init,
+    .getattr = sh_getattr,
+    .readdir = sh_readdir,
+    .readlink = sh_readlink,
+    .open = sh_open,
+    .read = sh_read,
+    .write = sh_write,
+    .create = sh_create,
+    .mkdir = sh_mkdir,
+    .unlink = sh_unlink,
+    .rmdir = sh_rmdir,
+    .rename = sh_rename,
+    .symlink = sh_symlink,
+    .truncate = sh_truncate,
+    .chmod = sh_chmod,
+    .chown = sh_chown,
+    .utimens = sh_utimens,
+    .statfs = sh_statfs,
+    .fsync = sh_fsync,
+};
+
+static int cmd_share(const char *mnt)
+{
+    char *args[] = {
+        "tdio-share", (char *)mnt, "-f", "-s", "-o",
+        "fsname=host,subtype=tinydock,allow_other,max_read=1048576", NULL,
+    };
+    setup_workdir("share-q", sh_qrel, sh_qabs, sizeof(sh_qrel));
+    setup_workdir("share-r", sh_rrel, sh_rabs, sizeof(sh_rrel));
+    return fuse_main(6, args, &sh_ops, NULL);
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 4 && !strcmp(argv[1], "nbd")) {
@@ -341,7 +674,9 @@ int main(int argc, char **argv)
         return cmd_get(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "post"))
         return cmd_post(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "share"))
+        return cmd_share(argv[2]);
     fprintf(stderr,
-            "usage: tdio nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path>\n");
+            "usage: tdio nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt>\n");
     return 2;
 }

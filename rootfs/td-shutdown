@@ -18,6 +18,7 @@ if mountpoint -q /mnt/data; then
         fuser -m /mnt/data 2>/dev/null
     fi
 fi
+mountpoint -q /mnt/host && umount /mnt/host 2>/dev/null
 sync
 pkill -TERM -x tdio
 echo tinydock-shutdown-complete

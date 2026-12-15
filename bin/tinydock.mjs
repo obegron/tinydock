@@ -18,10 +18,12 @@ const HELP = `usage: tinydock [options]
   --disk FILE           persistent data disk image (Docker images, containers, volumes);
                         created sparse if missing. Without it, Docker data lives in RAM.
   --disk-size SIZE      size for a new disk image (default 20G)
+  --share DIR           host directory to show in the guest at /mnt/host
   --mem MIB             guest RAM in MiB (default 1536, max 1792)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    host address for the Docker API and forwarded ports (default 127.0.0.1)
   --port-range A-B      guest ephemeral range Docker picks published ports from (default 20000-29999)
+  --no-docker           plain Alpine machine: no dockerd, faster boot
   --no-fast-pull        pull images inside the VM instead of on the host
   --no-autoforward      do not forward published container ports to the host
   --no-console          do not attach the VM console (log it to ~/.tinydock/console.log)
@@ -37,10 +39,12 @@ const { values: opt } = parseArgs({
   options: {
     disk: { type: "string" },
     "disk-size": { type: "string", default: "20G" },
+    share: { type: "string" },
     mem: { type: "string", default: "1536" },
     "docker-port": { type: "string", default: "2375" },
     "docker-host": { type: "string", default: "127.0.0.1" },
     "port-range": { type: "string", default: "20000-29999" },
+    "no-docker": { type: "boolean", default: false },
     "no-fast-pull": { type: "boolean", default: false },
     "no-autoforward": { type: "boolean", default: false },
     "no-console": { type: "boolean", default: false },
@@ -97,6 +101,15 @@ if (opt.disk) {
   disk = { path: p, size: size - (size % 4096) };
 }
 
+let shareDir = null;
+if (opt.share) {
+  shareDir = path.resolve(opt.share);
+  if (!fs.statSync(shareDir, { throwIfNoEntry: false })?.isDirectory()) {
+    say(`--share: ${shareDir} is not a directory`);
+    process.exit(1);
+  }
+}
+
 const relayEnv = Object.fromEntries(opt["relay-env"].map((kv) => kv.split(/=(.*)/s).slice(0, 2)));
 const relay = await new Relay({ env: relayEnv, logFile: path.join(stateDir, "relay.log") }).start();
 
@@ -105,9 +118,11 @@ const cmdline = [
   "TD_AGENT=1",
   `TD_PORTRANGE=${portRange}`,
   disk ? `TD_DISK_SIZE=${disk.size}` : "",
+  shareDir ? "TD_SHARE=1" : "",
+  opt["no-docker"] ? "NODOCKER=1" : "",
 ].filter(Boolean).join(" ");
 
-const vm = new VM({ distDir, mem, cmdline, netUrl: relay.wsUrl, disk }).start();
+const vm = new VM({ distDir, mem, cmdline, netUrl: relay.wsUrl, disk, shareDir }).start();
 const consoleLog = attach ? null : fs.createWriteStream(path.join(stateDir, "console.log"));
 vm.on("console", (d) => (attach ? process.stdout.write(d) : consoleLog.write(d)));
 vm.on("log", (m) => log(m));
@@ -151,22 +166,27 @@ process.on("SIGTERM", () => shutdown(0));
 say(`booting (mem ${mem} MiB, ${disk ? `disk ${disk.path}` : "Docker data in RAM"})${attach ? "; exit or Ctrl-] to stop" : ""}`);
 const t0 = Date.now();
 const info = await vm.ready;
-const upstreamPort = await freePort();
-await relay.forward(info.ip, 2375, upstreamPort);
+const elapsed = () => ((Date.now() - t0) / 1000).toFixed(1);
+if (opt["no-docker"]) {
+  say(`ready in ${elapsed()}s: VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
+} else {
+  const upstreamPort = await freePort();
+  await relay.forward(info.ip, 2375, upstreamPort);
 
-const dockerPort = Number(opt["docker-port"]);
-try {
-  proxy = await startDockerProxy({
-    listenPort: dockerPort, listenHost: opt["docker-host"], upstreamPort, vm,
-    fastPullEnabled: !opt["no-fast-pull"], cacheDir, log,
-  });
-} catch (e) {
-  say(`cannot listen on ${opt["docker-host"]}:${dockerPort}: ${e.message} (use --docker-port)`);
-  await shutdown(1);
+  const dockerPort = Number(opt["docker-port"]);
+  try {
+    proxy = await startDockerProxy({
+      listenPort: dockerPort, listenHost: opt["docker-host"], upstreamPort, vm,
+      fastPullEnabled: !opt["no-fast-pull"], cacheDir, log,
+    });
+  } catch (e) {
+    say(`cannot listen on ${opt["docker-host"]}:${dockerPort}: ${e.message} (use --docker-port)`);
+    await shutdown(1);
+  }
+  if (!opt["no-autoforward"]) {
+    autoforward = new AutoForward({ relay, vmIp: info.ip, upstreamPort, bind: opt["docker-host"], log });
+    await autoforward.start();
+  }
+  say(`ready in ${elapsed()}s: Docker ${info.docker}, data on ${info.data}, VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
+  say(`export DOCKER_HOST=tcp://${opt["docker-host"]}:${dockerPort}`);
 }
-if (!opt["no-autoforward"]) {
-  autoforward = new AutoForward({ relay, vmIp: info.ip, upstreamPort, bind: opt["docker-host"], log });
-  await autoforward.start();
-}
-say(`ready in ${((Date.now() - t0) / 1000).toFixed(1)}s: Docker ${info.docker}, data on ${info.data}, VM ${info.ip}`);
-say(`export DOCKER_HOST=tcp://${opt["docker-host"]}:${dockerPort}`);
