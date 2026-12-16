@@ -337,3 +337,59 @@ test("pack CLI requires explicit pins and verifies a linked revision without its
   assert.equal(JSON.parse(cli("verify", next, "--pack-digest", linked.revision)).id, m.id);
   assert.throws(() => cli("verify", next, "--pack-digest", sha("wrong")));
 });
+
+test("packed pulls check compatibility before reading payloads and clean up on cancellation", async t => {
+  const { pack, download } = await import("../lib/snapshot/packs.mjs");
+  const { dir, m } = fixture(t);
+  const local = dir + "/local";
+  const { revision } = await pack(dir, local);
+  const dest = dir + "/download";
+  const calls = [];
+  const controller = new AbortController();
+  const remote = {
+    read({ digest }) {
+      calls.push(digest);
+      if (digest !== revision) controller.abort();
+      return [fs.readFileSync(local + "/" + digest.slice(7))];
+    },
+  };
+  await assert.rejects(download(remote, revision, dest, null, controller.signal,
+    { node: "incompatible" }), /Incompatible snapshot: node/);
+  assert.deepEqual(calls, [revision]);
+  await assert.rejects(download(remote, revision, dest, null, controller.signal,
+    { node: m.node }), /abort/i);
+  assert.equal(calls.length, 3);
+  assert.equal(fs.readdirSync(dir).some(name => name.startsWith("download")), false);
+});
+
+test("packed S3 commands reject ambiguous references before opening a connection", () => {
+  const cli = (...args) => execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
+    { encoding: "utf8", stdio: "pipe" });
+  const pin = sha("pack");
+  const target = "s3://tinydock/tests";
+  assert.throws(() => cli("pull", target, "--pack-dir", "unused"), /trusted/);
+  assert.throws(() => cli("pull", target + "@" + pin, "--pack-dir", "unused", "--base", "base"), /--base-digest/);
+  assert.throws(() => cli("pull", target + "@" + pin, "--pack-dir", pin), /new local pack directory/);
+  assert.throws(() => cli("push", "unused", target + "@" + pin, "--pack-digest", pin), /pinned reference/);
+  assert.throws(() => cli("push", "unused", "oci://example.org/team/image:v1", "--pack-digest", pin), /Expected s3/);
+});
+
+test("failed transfers wait for a pending file open before cleaning staging", async t => {
+  const { dir } = fixture(t);
+  const create = fs.createWriteStream;
+  let closed = false;
+  t.mock.method(fs, "createWriteStream", (file, options) => {
+    const stream = create(file, { ...options, fs: {
+      open: (...args) => setTimeout(() => fs.open(...args), 15),
+      write: fs.write, close: fs.close,
+    } });
+    stream.once("close", () => { closed = true; });
+    return stream;
+  });
+  const stage = staging(dir + "/out");
+  async function* broken() { throw new Error("failed source"); }
+  try {
+    await assert.rejects(filesystem(stage.dir).put({ role: "state" }, broken()), /failed source/);
+    assert.ok(closed);
+  } finally { stage.cleanup(); }
+});

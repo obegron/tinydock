@@ -107,7 +107,7 @@ region is `us-east-1`. Set the bucket's actual region. Redirects are disabled.
 HTTP is limited to localhost and 127.0.0.1 for testing with disposable keys.
 Use prefix segments containing letters, digits, dots, underscores or hyphens.
 
-Each push streams both payloads again as single PUTs under `blobs/<hex>`,
+Each native push streams both payloads again as single PUTs under `blobs/<hex>`,
 then writes the native index to `indexes/<hex>.json` and finally updates
 `manifest.json` for inspection. The revision is the SHA-256 of the native
 index. Updating the prefix leaves earlier pins usable while their objects
@@ -125,7 +125,7 @@ hard-linked pack changes every snapshot that uses it.
 Start with a trusted format 3 directory or a cached revision. The pack
 destination must be a new local directory. Keep the **revision** printed
 by each pack command. It pins the reference table and differs from the
-logical snapshot ID and the remote revision. In the example, set
+logical snapshot ID and the native remote revision. In the example, set
 `PACK_DIGEST` to the complete `sha256:...` revision from the first command.
 
 ```sh
@@ -151,6 +151,42 @@ The worker keeps up to eight compressed packs and eight decoded chunks
 in addition to the serialized state and guest heap. It never writes a
 temporary native snapshot. Standard push and pull still use format 3.
 See [direct restore timings](snapshot-benchmarks.md#direct-restore-timings).
+
+## Packed S3 transfers
+
+Use the S3 credentials above and a private prefix. Publish only to a
+destination trusted with **all data in the base and derived snapshots**.
+The pack revision stays the same on S3. Share that digest through a
+trusted channel. The packed upload writes every referenced pack under
+`blobs/<hex>` and the reference table last under its own digest. It
+leaves the native `manifest.json` unchanged, so `inspect` on the prefix
+continues to describe the native snapshot, if present.
+
+```sh
+REMOTE=s3://my-private-bucket/fixtures/pg
+tinydock snapshot push ./pg-packed "$REMOTE" --pack-digest "$PACK_DIGEST"
+tinydock snapshot pull "$REMOTE@$PACK_DIGEST" --pack-dir ./received
+tinydock snapshot verify ./received --pack-digest "$PACK_DIGEST"
+tinydock snapshot restore ./received --pack-digest "$PACK_DIGEST" -p 5432:25432
+```
+
+For a later revision packed against the first, publish it with its own
+digest. On the receiving side, reuse matching packs from the first pull.
+
+```sh
+tinydock snapshot push ./pg-next-packed "$REMOTE" --pack-digest "$NEXT_DIGEST"
+tinydock snapshot pull "$REMOTE@$NEXT_DIGEST" --pack-dir ./received-next \
+  --base ./received --base-digest "$PACK_DIGEST"
+```
+
+The pull checks local runtime compatibility before fetching payloads. It
+verifies the table and pack hashes, hard-links reusable files and publishes
+the new directory only after success. Both directories must be on the same
+filesystem for reuse. The JSON result reports downloaded `bytes` and
+`objects` separately from `sharedBytes`. Packed pulls always require a
+new destination and stay outside the native cache. The base is optional.
+Without it, the full transfer can exceed a native download. Uploads send
+all referenced packs even when the server already holds some of them.
 
 ## Snapshot cache
 

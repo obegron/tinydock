@@ -211,8 +211,9 @@ local OCI layouts and digest-pinned transfers through OCI registries and
 [S3-compatible storage](docs/oci-snapshots.md#s3-compatible-storage).
 
 For related local captures, [experimental snapshot packs](docs/oci-snapshots.md#direct-restore-from-local-packs)
-share unchanged data and restore directly into WASM memory. Shared packs can
-retain secrets from earlier guests.
+share unchanged data and restore directly into WASM memory. [Packed S3 transfers](docs/oci-snapshots.md#packed-s3-transfers)
+can reuse a previous local download. Shared packs can retain secrets from
+earlier guests.
 
 Use `tinydock snapshot cache ls` to see cached revisions and disk usage.
 The [cache guide](docs/oci-snapshots.md#snapshot-cache) covers verification and removal.

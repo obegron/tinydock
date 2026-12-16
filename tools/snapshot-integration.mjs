@@ -33,6 +33,39 @@ function cli(...args) {
   }).trim();
 }
 
+function testPackedS3(marker, base, basePin) {
+  const local = name => path.join(home, name);
+  const nativeRevision = JSON.parse(cli("inspect", target)).revision;
+  cli("save", local("next"), "--exec", `echo ${marker} >/tmp/saved`);
+  const packed = JSON.parse(cli("pack", local("next"), local("related"),
+    "--base", base, "--base-digest", basePin));
+  const pin = packed.revision;
+  const pushed = JSON.parse(cli("push", local("related"), target, "--pack-digest", pin));
+  assert.equal(pushed.revision, pin);
+  assert.equal(pushed.id, packed.id);
+  assert.equal(JSON.parse(cli("inspect", target)).revision, nativeRevision);
+  const pinned = target + "@" + pin;
+  const started = performance.now();
+  const cold = JSON.parse(cli("pull", pinned, "--pack-dir", local("cold")));
+  const middle = performance.now();
+  const warm = JSON.parse(cli("pull", pinned, "--pack-dir", local("warm"),
+    "--base", base, "--base-digest", basePin));
+  const end = performance.now();
+  assert.equal(cold.bytes, pushed.bytes);
+  assert.equal(warm.bytes, packed.newBytes);
+  assert.equal(warm.sharedBytes, cold.bytes - warm.bytes);
+  assert.ok(warm.sharedBytes > 0);
+  assert.equal(JSON.parse(cli("verify", cold.path, "--pack-digest", pin)).id, packed.id);
+  assert.throws(() => cli("pull", pinned, "--pack-dir", cold.path), /Destination exists/);
+  console.log("Packed S3 pulls", JSON.stringify({ coldBytes: cold.bytes, warmBytes: warm.bytes,
+    coldMs: Math.round(middle - started), warmMs: Math.round(end - middle) }));
+  return () => {
+    const start = performance.now();
+    assert.equal(cli("restore", warm.path, "--pack-digest", pin, "--exec", "cat /tmp/saved"), marker);
+    console.log("Offline packed restore in ms", Math.round(performance.now() - start));
+  };
+}
+
 try {
   const marker = randomUUID();
   cli("save", native, "--exec", `echo ${marker} >/tmp/saved`);
@@ -63,15 +96,17 @@ try {
   assert.equal(verified.revision, pushed.revision);
   const pulled = JSON.parse(cli("pull", pinned));
   assert.equal(pulled.id, copied.id);
+  const packed = path.join(home, "packed");
+  const { revision, id } = JSON.parse(cli("pack", pushed.revision, packed));
+  let restorePacked;
   if (s3) {
+    restorePacked = testPackedS3(randomUUID(), packed, revision);
     delete process.env.TINYDOCK_S3_ACCESS_KEY_ID;
     delete process.env.TINYDOCK_S3_SECRET_ACCESS_KEY;
   }
   assert.deepEqual(JSON.parse(cli("verify", pushed.revision)), verified);
   assert.equal(JSON.parse(cli("pull", pinned)).cached, true);
   assert.equal(cli("restore", pushed.revision, "--exec", "cat /tmp/saved"), marker);
-  const packed = path.join(home, "packed");
-  const { revision, id } = JSON.parse(cli("pack", pushed.revision, packed));
   assert.equal(id, pushed.id);
   assert.equal(JSON.parse(cli("verify", packed, "--pack-digest", revision)).id, id);
   const { entries, ...usage } = JSON.parse(cli("cache", "ls"));
@@ -90,6 +125,7 @@ try {
   assert.equal(JSON.parse(cli("cache", "du")).count, 0);
   assert.equal(fs.existsSync(pulled.path), false);
   assert.equal(cli("restore", packed, "--pack-digest", revision, "--exec", "cat /tmp/saved"), marker);
+  restorePacked?.();
   const file = fs.readdirSync(packed).find(f => f !== revision.slice(7));
   fs.appendFileSync(path.join(packed, file), "!");
   assert.throws(() => cli("restore", packed, "--pack-digest", revision, "--exec", "cat /tmp/saved"),
