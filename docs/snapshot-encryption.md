@@ -120,8 +120,12 @@ const { revision } = await pushEncrypted("./ready", target, { keyFile });
 await pullEncrypted(target + "@" + revision, "./local-copy", { keyFile });
 ```
 
-Both functions also accept `signal`. Allow temporary disk space for
-one encrypted copy during transfer, plus the recovered files during pull.
+Both functions accept `signal`. Pass `AbortSignal.timeout(300_000)` for a
+five-minute deadline. Push requires temporary space for one encrypted copy.
+Pull buffers the encrypted manifest and reassembles one record at a time
+from network chunks. It writes authenticated plaintext into a private
+directory beside the destination, then renames it after all checks pass.
+Allow disk space for the recovered snapshot alone during pull.
 Normal cancellation and errors clean up local staging. An interrupted
 push can leave unreferenced ciphertext blobs in storage.
 

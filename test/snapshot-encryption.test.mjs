@@ -198,7 +198,7 @@ test("encrypted S3 transfer sends only sealed files and preserves native storage
   for (const key of keys) {
     const body = objects.get(key);
     body[10] ^= 1;
-    await assert.rejects(pullEncrypted(ref, dest, { keyFile }), /mismatch|Corrupt/);
+    await assert.rejects(pullEncrypted(ref, dest, { keyFile }), /mismatch|Corrupt|authentication/);
     body[10] ^= 1;
     clean();
   }
@@ -219,6 +219,63 @@ test("encrypted S3 transfer sends only sealed files and preserves native storage
   for (const name of fs.readdirSync(source)) {
     assert.ok(fs.readFileSync(dest + "/" + name).equals(fs.readFileSync(source + "/" + name)));
   }
+});
+
+test("streaming recovery handles split tags, late failures and cancellation without a ciphertext spool", async t => {
+  const { pullEncrypted } = await import("tinydock");
+  const { root, sealed, source, keyFile, dest } = await fixture(t);
+  const original = process.env;
+  process.env = { ...original, TINYDOCK_S3_ENDPOINT: "http://127.0.0.1:9000",
+    TINYDOCK_S3_ACCESS_KEY_ID: "test", TINYDOCK_S3_SECRET_ACCESS_KEY: "test" };
+  t.after(() => { process.env = original; });
+  t.mock.method(os, "tmpdir", () => { throw new Error("Unexpected temporary storage"); });
+  const objects = new Map();
+  const blobs = ["manifest", "state", "memory"].map(role => {
+    const bytes = fs.readFileSync(sealed + "/" + role + ".enc");
+    const digest = sha(bytes);
+    objects.set(digest.slice(7), bytes);
+    return { role, digest, size: bytes.length };
+  });
+  const memory = objects.get(blobs[2].digest.slice(7));
+  const controller = new AbortController();
+  let index, mode;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.pathname.includes("/indexes/")) return new Response(index);
+    const bytes = objects.get(url.pathname.split("/").at(-1));
+    if (bytes !== memory) return new Response(bytes);
+    return new Response((async function* () {
+      yield bytes.subarray(0, block + 5);
+      yield bytes.subarray(block + 5, block + 16);
+      if (mode === "cancel") controller.abort();
+      if (mode === "truncate") return;
+      yield bytes.subarray(block + 16);
+      if (mode === "extra") yield Buffer.of(0);
+    })());
+  });
+  const pull = (action, signal) => {
+    mode = action;
+    index = Buffer.from(JSON.stringify({ format: "TDSEAL01", blobs }));
+    return pullEncrypted("s3://tinydock/demo@" + sha(index), dest, { keyFile, signal });
+  };
+  const clean = () => assert.ok(!fs.readdirSync(root).some(n => n.startsWith("out")));
+  await assert.rejects(pull("cancel", controller.signal), /abort/i);
+  clean();
+  await assert.rejects(pull("truncate"), /Corrupt memory/);
+  clean();
+  await assert.rejects(pull("extra"), /Oversized memory/);
+  clean();
+  memory[memory.length - 1] ^= 1;
+  await assert.rejects(pull("tamper"), /authentication/);
+  memory[memory.length - 1] ^= 1;
+  clean();
+  // Valid tags and native bytes still require a matching transport digest.
+  blobs[2].digest = sha("wrong digest");
+  objects.set(blobs[2].digest.slice(7), memory);
+  await assert.rejects(pull("digest"), /Corrupt memory/);
+  clean();
+  blobs[2].digest = sha(memory);
+  await pull("success");
+  assert.ok(fs.readFileSync(dest + "/memory").equals(fs.readFileSync(source + "/memory")));
 });
 
 test("encrypted transport refuses unknown formats, unsafe roles and oversized descriptors", async () => {
