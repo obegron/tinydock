@@ -16,6 +16,7 @@ for bootstrap and PostgreSQL setup.
 ```sh
 tinydock snapshot save ./ready --docker --title "Docker fixture"
 tinydock snapshot inspect ./ready
+tinydock snapshot verify ./ready
 tinydock snapshot copy ./ready ./another
 tinydock snapshot copy ./ready "oci-layout://$PWD/layout"
 tinydock snapshot copy "oci-layout://$PWD/layout" ./from-layout
@@ -26,7 +27,14 @@ All local destinations must be new directories with an existing parent.
 Native paths also accept file URLs. A layout is a single-snapshot directory,
 not a runnable Docker image. Convert it back to a native directory to restore.
 Inspection reads metadata only and reports local compatibility separately.
-Copy and inspection work even if the emulator is absent.
+Copy, inspection and verification work even if the emulator is absent.
+
+Use `snapshot verify REF` to stream both format 3 payloads and check their
+sizes and SHA-256 digests against the index. It accepts a native directory,
+OCI layout, cached digest or registry reference pinned by digest. Remote
+verification downloads all payloads without caching them. The reported byte
+count covers compressed payloads only. This check does not deserialize guest
+state, confirm runtime compatibility or authenticate the publisher.
 
 The old format 2 remains directly restorable. To distribute a trusted old
 snapshot, convert it once with the original Node version and distribution.

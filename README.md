@@ -205,7 +205,7 @@ guests. Snapshots contain secrets. See the [snapshot guide](tools/snapshot-probe
 for PostgreSQL login, port mapping, tests and compatibility limits.
 
 Use `node bin/tinydock.mjs snapshot --help` for storage commands. Native
-snapshots can be inspected and copied without booting the guest. The
+snapshots can be inspected, verified and copied without booting the guest. The
 [storage guide](docs/oci-snapshots.md) covers migration from format 2,
 local OCI layouts and digest-pinned registry transfers.
 

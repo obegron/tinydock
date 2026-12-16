@@ -15,7 +15,7 @@ const layout = "oci-layout://" + path.join(home, "layout");
 
 function cli(...args) {
   return execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args], {
-    encoding: "utf8", env: { ...process.env, HOME: home }, stdio: ["ignore", "pipe", "inherit"],
+    encoding: "utf8", env: { ...process.env, HOME: home }, stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 }
 
@@ -28,10 +28,17 @@ try {
   assert.equal(pushed.revision, copied.revision);
   assert.equal(JSON.parse(cli("inspect", repo + ":test")).revision, pushed.revision);
   const pinned = repo + "@" + pushed.revision;
-  assert.equal(JSON.parse(cli("pull", pinned)).id, copied.id);
+  const verified = JSON.parse(cli("verify", pinned));
+  assert.equal(verified.revision, pushed.revision);
+  const pulled = JSON.parse(cli("pull", pinned));
+  assert.equal(pulled.id, copied.id);
+  assert.deepEqual(JSON.parse(cli("verify", pushed.revision)), verified);
   assert.equal(JSON.parse(cli("pull", pinned)).cached, true);
   assert.equal(cli("restore", pushed.revision, "--exec", "cat /tmp/saved"), marker);
-  console.log("Snapshot registry round trip passed");
+  fs.appendFileSync(path.join(pulled.path, "memory"), "!");
+  assert.throws(() => cli("verify", pushed.revision), /Oversized memory/);
+  assert.throws(() => cli("pull", pinned), /Oversized memory/);
+  console.log("Snapshot registry round trip and cache corruption checks passed");
 } finally {
   fs.rmSync(home, { recursive: true, force: true });
 }

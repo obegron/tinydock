@@ -104,3 +104,44 @@ test("capture rejects an active job or shared file", async () => {
   vm.files.add("file");
   await assert.rejects(vm.capture("unused"), /idle/);
 });
+
+test("verify streams native and layout payloads without a distribution and catches same-size corruption", async t => {
+  const { dir, m } = fixture(t);
+  const target = "oci-layout://" + dir + "/layout";
+  const signal = new AbortController().signal;
+  const copied = await storageCommand(["copy", dir, target], "", signal);
+  const verify = ref => storageCommand(["verify", ref], "", signal);
+  const bytes = m.blobs[0].size + m.blobs[1].size;
+  assert.deepEqual(await verify(dir), { id: m.id, revision: copied.source, verifiedBytes: bytes });
+  assert.deepEqual(await verify(target), { id: m.id, revision: copied.revision, verifiedBytes: bytes });
+  await assert.rejects(verify("oci://example.org/team/image:latest"), /pinned digest/);
+  const state = fs.readFileSync(dir + "/state");
+  state[0] ^= 1;
+  fs.writeFileSync(dir + "/state", state);
+  await assert.rejects(verify(dir), /Corrupt state/);
+  assert.throws(() => parseIndex(JSON.stringify({ ...m, stateBytes: -1 })));
+});
+
+test("registry tokens are restricted to the configured HTTPS host and port", async t => {
+  const original = globalThis.fetch;
+  const env = process.env;
+  t.after(() => {
+    globalThis.fetch = original;
+    process.env = env;
+  });
+  const calls = [];
+  globalThis.fetch = async (url, opts) => {
+    calls.push([url.origin, opts.headers.Authorization]);
+    return new Response(null, { status: 404 });
+  };
+  for (const host of ["example.org:4433", "example.org", "127.0.0.1:5000"]) {
+    process.env = { ...env, TINYDOCK_REGISTRY_TOKEN: "test",
+      TINYDOCK_REGISTRY_HOST: host.startsWith("127.") ? host : "example.org:4433" };
+    await registry("oci://" + host + "/team/image:test").has({ digest: sha("blob") });
+  }
+  assert.deepEqual(calls, [
+    ["https://example.org:4433", "Bearer test"],
+    ["https://example.org", undefined],
+    ["http://127.0.0.1:5000", undefined],
+  ]);
+});
