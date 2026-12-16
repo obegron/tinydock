@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -144,4 +145,195 @@ test("registry tokens are restricted to the configured HTTPS host and port", asy
     ["https://example.org", undefined],
     ["http://127.0.0.1:5000", undefined],
   ]);
+});
+
+test("cache CLI measures multiple revisions offline and removes only the requested one", t => {
+  const { dir, m } = fixture(t);
+  const root = path.join(dir, ".cache/tinydock/snapshots");
+  const cli = (...args) => execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", "cache", ...args], {
+    encoding: "utf8", env: { ...process.env, HOME: dir, TD_DIST: "/missing" }, stdio: "pipe",
+  });
+  assert.equal(JSON.parse(cli("ls")).count, 0);
+  assert.equal(fs.existsSync(root), false);
+  const add = title => {
+    const index = JSON.stringify({ ...m, title });
+    const ref = sha(index);
+    const dest = path.join(root, ref.slice(7));
+    fs.mkdirSync(dest, { recursive: true });
+    fs.writeFileSync(dest + "/manifest.json", index);
+    for (const role of ["state", "memory"]) fs.copyFileSync(dir + "/" + role, dest + "/" + role);
+    return { ref, dest };
+  };
+  const a = add("first"), b = add("second");
+  fs.mkdirSync(a.dest + ".partial-test");
+  const { entries, ...usage } = JSON.parse(cli("ls"));
+  assert.equal(entries.length, 2);
+  assert.equal(usage.issues, 0);
+  assert.equal(usage.bytes, entries[0].bytes + entries[1].bytes);
+  assert.ok(usage.diskBytes > 0);
+  assert.deepEqual(JSON.parse(cli("du")), usage);
+  assert.throws(() => cli("rm", a.ref, b.ref));
+  assert.throws(() => cli("rm", a.dest), /full cached/);
+  assert.throws(() => cli("rm", "sha256:.."), /full cached/);
+  fs.writeFileSync(a.dest + "/manifest.json", "{}");
+  assert.equal(JSON.parse(cli("ls")).issues, 1);
+  assert.equal(JSON.parse(cli("rm", a.ref)).removed, a.ref);
+  assert.equal(fs.existsSync(a.dest), false);
+  assert.equal(fs.existsSync(a.dest + ".partial-test"), true);
+  assert.equal(JSON.parse(cli("ls")).entries[0].revision, b.ref);
+  fs.writeFileSync(b.dest + "/keep", "important");
+  assert.throws(() => cli("rm", b.ref), /Unexpected/);
+  assert.equal(fs.readFileSync(b.dest + "/keep", "utf8"), "important");
+  fs.symlinkSync(b.dest, a.dest);
+  assert.throws(() => cli("rm", a.ref), /unsafe/);
+  assert.equal(fs.existsSync(b.dest + "/manifest.json"), true);
+});
+
+test("benchmark counts a repeated RAM block once and rejects duplicates and corruption", t => {
+  const { dir, m, state } = fixture(t);
+  const next = dir + "/next";
+  fs.mkdirSync(next);
+  const changed = encode(next, m, state, (offset, n) => Buffer.alloc(n, offset ? 3 : 1));
+  fs.writeFileSync(next + "/manifest.json", JSON.stringify(changed));
+  const run = dest => execFileSync(process.execPath, ["tools/snapshot-benchmark.mjs", dir, dest],
+    { encoding: "utf8", stdio: "pipe" });
+  const result = JSON.parse(run(next));
+  assert.equal(result.baselineBytes, [...m.blobs, ...changed.blobs].reduce((n, b) => n + b.size, 0));
+  for (const row of result.snapshots[1].results) {
+    assert.equal(row.memory.reusedRawBytes, block);
+    assert.equal(row.memory.newChunks, 1);
+    assert.equal(row.state.newBytes, 0);
+    assert.equal(row.incrementalBytes, row.memory.newBytes + row.indexBytes);
+  }
+  assert.throws(() => run(dir), /distinct captures/);
+  fs.appendFileSync(next + "/memory", "!");
+  assert.throws(() => run(next), /Invalid snapshot/);
+});
+
+test("experimental packs round-trip exactly and survive removal of the base", async t => {
+  const { pack, unpack, download, upload } = await import("../lib/snapshot/packs.mjs");
+  const { dir, state, m } = fixture(t);
+  const first = await pack(dir, dir + "/base");
+  const base = { dir: dir + "/base", pin: first.revision };
+  const changed = dir + "/changed";
+  fs.mkdirSync(changed);
+  const next = encode(changed, m, state, (offset, n) => Buffer.alloc(n, offset ? 3 : 1));
+  fs.writeFileSync(changed + "/manifest.json", JSON.stringify(next));
+  const result = await pack(changed, dir + "/packed", base);
+  assert.ok(result.sharedBytes > 0);
+  assert.equal(result.id, next.id);
+  const remote = new Map();
+  const store = {
+    put({ digest }, bytes) { remote.set(digest, bytes); },
+    read({ digest }) { return [remote.get(digest)]; },
+  };
+  await upload(dir + "/packed", result.revision, store);
+  assert.equal([...remote.keys()].at(-1), result.revision);
+  const warm = await download(store, result.revision, dir + "/warm", base);
+  assert.equal(warm.bytes, result.newBytes);
+  fs.rmSync(base.dir, { recursive: true });
+  const restored = await unpack(dir + "/warm", result.revision, dir + "/out");
+  assert.equal(restored.id, next.id);
+  for (const name of ["manifest.json", "state", "memory"]) {
+    assert.deepEqual(fs.readFileSync(dir + "/out/" + name), fs.readFileSync(changed + "/" + name));
+  }
+});
+
+test("experimental pack corruption and interruption leave no published destination", async t => {
+  const { pack, unpack, download, upload } = await import("../lib/snapshot/packs.mjs");
+  const { dir } = fixture(t);
+  const before = fs.readdirSync(dir);
+  const controller = new AbortController();
+  const interrupted = pack(dir, dir + "/aborted", null, controller.signal);
+  controller.abort();
+  await assert.rejects(interrupted, /abort/i);
+  assert.deepEqual(fs.readdirSync(dir), before);
+  const packed = dir + "/packed";
+  const { revision } = await pack(dir, packed);
+  const remote = new Map();
+  await assert.rejects(upload(packed, revision, {
+    put({ digest }) { assert.notEqual(digest, revision); throw new Error("offline"); },
+  }), /offline/);
+  await upload(packed, revision, { put({ digest }, data) { remote.set(digest, data); } });
+  const key = remote.keys().next().value;
+  remote.get(key)[0] ^= 1;
+  await assert.rejects(download({ read: ({ digest }) => [remote.get(digest)] }, revision, dir + "/bad"), /digest mismatch/);
+  fs.writeFileSync(packed + "/" + key.slice(7), remote.get(key));
+  await assert.rejects(unpack(packed, revision, dir + "/out"), /Corrupt pack/);
+  await assert.rejects(unpack(packed, "../escape", dir + "/out"), /Invalid pack digest/);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [...before, "packed"].sort());
+});
+
+test("rolling boundaries match the reference hash across short tails and long runs", async () => {
+  const { chunks } = await import("../lib/snapshot/chunks.mjs");
+  const { createHash } = await import("node:crypto");
+  const gear = Uint32Array.from({ length: 256 }, (_, i) =>
+    createHash("sha256").update(Buffer.of(i)).digest().readUInt32LE());
+  const raw = Buffer.alloc(block + 13);
+  let seed = 7;
+  for (let i = 0; i < block / 2; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    raw[i] = seed >>> 24;
+  }
+  const expected = [];
+  let start = 0, hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = ((hash << 1) + gear[raw[i]]) >>> 0;
+    const length = i + 1 - start;
+    if (i + 1 < raw.length && length < 1048576 && (length < 65536 || (hash & 0x1ffff))) continue;
+    expected.push(length);
+    start = i + 1;
+    hash = 0;
+  }
+  const parts = [...chunks(raw)];
+  assert.deepEqual(parts.map(c => c.length), expected);
+  assert.deepEqual(Buffer.concat(parts), raw);
+});
+
+test("direct restore writes the exact RAM into a caller-owned heap and checks the entire stream", async t => {
+  const { pack } = await import("../lib/snapshot/packs.mjs");
+  const { decodePacked } = await import("../lib/snapshot/codec.mjs");
+  const { dir, m, state } = fixture(t);
+  const dest = dir + "/packed";
+  const { revision } = await pack(dir, dest);
+  const heap = Buffer.alloc(m.heap + 1, 42);
+  const result = decodePacked(dest, revision, m, size => {
+    assert.equal(size, m.heap);
+    return heap;
+  });
+  assert.deepEqual(result, state);
+  assert.deepEqual(heap.subarray(0, block), Buffer.alloc(block, 1));
+  assert.deepEqual(heap.subarray(block, m.heap), Buffer.alloc(65536, 2));
+  assert.equal(heap[m.heap], 42);
+  assert.throws(() => decodePacked(dest, revision, { ...m, id: sha("other") }, assert.fail), /identity/);
+
+  const index = JSON.parse(fs.readFileSync(dest + "/" + revision.slice(7)));
+  const replace = () => {
+    const data = JSON.stringify(index);
+    const pin = sha(data);
+    fs.writeFileSync(dest + "/" + pin.slice(7), data);
+    return pin;
+  };
+  const manifest = JSON.parse(Buffer.from(index.manifest, "base64"));
+  manifest.memoryHash = sha("different RAM");
+  manifest.id = identity(manifest);
+  index.manifest = Buffer.from(JSON.stringify(manifest)).toString("base64");
+  assert.throws(() => decodePacked(dest, replace(), manifest, Buffer.alloc), /RAM checksum/);
+  index.rows[0][1] = sha("different state chunk");
+  assert.throws(() => decodePacked(dest, replace(), manifest, assert.fail), /Corrupt chunk/);
+});
+
+test("pack CLI requires explicit pins and verifies a linked revision without its base", t => {
+  const { dir, m } = fixture(t);
+  const cli = (...args) => execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
+    { encoding: "utf8", stdio: "pipe" });
+  const base = dir + "/base", next = dir + "/next";
+  const { revision } = JSON.parse(cli("pack", dir, base));
+  assert.throws(() => cli("pack", dir, next, "--base", base));
+  assert.throws(() => cli("restore", base, "--pack-digest", "invalid"));
+  const linked = JSON.parse(cli("pack", dir, next, "--base", base, "--base-digest", revision));
+  assert.equal(linked.newBytes, linked.tableBytes);
+  fs.rmSync(base, { recursive: true });
+  assert.equal(JSON.parse(cli("verify", next, "--pack-digest", linked.revision)).id, m.id);
+  assert.throws(() => cli("verify", next, "--pack-digest", sha("wrong")));
 });

@@ -207,7 +207,15 @@ for PostgreSQL login, port mapping, tests and compatibility limits.
 Use `node bin/tinydock.mjs snapshot --help` for storage commands. Native
 snapshots can be inspected, verified and copied without booting the guest. The
 [storage guide](docs/oci-snapshots.md) covers migration from format 2,
-local OCI layouts and digest-pinned registry transfers.
+local OCI layouts and digest-pinned transfers through OCI registries and
+[S3-compatible storage](docs/oci-snapshots.md#s3-compatible-storage).
+
+For related local captures, [experimental snapshot packs](docs/oci-snapshots.md#direct-restore-from-local-packs)
+share unchanged data and restore directly into WASM memory. Shared packs can
+retain secrets from earlier guests.
+
+Use `tinydock snapshot cache ls` to see cached revisions and disk usage.
+The [cache guide](docs/oci-snapshots.md#snapshot-cache) covers verification and removal.
 
 ## Tests
 
@@ -218,7 +226,7 @@ verify disk persistence and locking. To test a different image, use
 
 GitHub Actions runs the unit tests on pushes to main and pull requests.
 Starting the **test** workflow manually also builds the VM, restores Alpine
-and Docker snapshots and checks a disposable registry round trip.
+and Docker snapshots and checks transfers through disposable OCI and S3 servers.
 
 ## Emulator notes
 

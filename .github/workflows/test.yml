@@ -46,3 +46,7 @@ jobs:
           trap 'docker stop "$registry"' EXIT
           address=$(docker port "$registry" 5000/tcp)
           node tools/snapshot-integration.mjs "${address##*:}"
+      - name: Test signed S3 transfers against Garage
+        run: bash tools/garage-test.sh
+      - name: Test signed S3 transfers against RustFS
+        run: bash tools/rustfs-test.sh

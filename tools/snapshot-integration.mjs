@@ -1,4 +1,4 @@
-// Run only against an explicitly supplied disposable localhost registry.
+// Run only against an explicitly supplied disposable localhost test store.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -8,8 +8,22 @@ import { randomUUID } from "node:crypto";
 
 const port = process.argv[2];
 assert.match(port || "", /^\d{1,5}$/);
-const repo = `oci://127.0.0.1:${port}/tinydock/${randomUUID()}`;
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-oci-test-"));
+const provider = { "--garage": "Garage", "--rustfs": "RustFS" }[process.argv[3]];
+const s3 = provider || process.argv[3] === "--s3";
+assert.ok(!process.argv[3] || s3, "Unknown test store");
+if (s3) {
+  process.env.TINYDOCK_S3_ENDPOINT = "http://127.0.0.1:" + port;
+  if (provider) assert.ok(process.env.S3_TEST_ID && process.env.S3_TEST_SECRET);
+  process.env.TINYDOCK_S3_REGION = provider === "Garage" ? "garage" : "us-east-1";
+  process.env.TINYDOCK_S3_ACCESS_KEY_ID = provider ? process.env.S3_TEST_ID : "test";
+  process.env.TINYDOCK_S3_SECRET_ACCESS_KEY = provider ? process.env.S3_TEST_SECRET : "test";
+  delete process.env.S3_TEST_ID;
+  delete process.env.S3_TEST_SECRET;
+  delete process.env.TINYDOCK_S3_SESSION_TOKEN;
+}
+const repo = s3 ? "s3://tinydock/tests/" + randomUUID() : `oci://127.0.0.1:${port}/tinydock/${randomUUID()}`;
+const target = s3 ? repo : repo + ":test";
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-store-test-"));
 const native = path.join(home, "native");
 const layout = "oci-layout://" + path.join(home, "layout");
 
@@ -23,22 +37,65 @@ try {
   const marker = randomUUID();
   cli("save", native, "--exec", `echo ${marker} >/tmp/saved`);
   const copied = JSON.parse(cli("copy", native, layout));
-  const pushed = JSON.parse(cli("push", layout, repo + ":test"));
+  const pushed = JSON.parse(cli("push", layout, target));
   assert.equal(pushed.id, copied.id);
-  assert.equal(pushed.revision, copied.revision);
-  assert.equal(JSON.parse(cli("inspect", repo + ":test")).revision, pushed.revision);
+  assert.equal(pushed.revision, s3 ? copied.source : copied.revision);
+  assert.equal(JSON.parse(cli("inspect", target)).revision, pushed.revision);
+  if (provider) {
+    const secret = process.env.TINYDOCK_S3_SECRET_ACCESS_KEY;
+    process.env.TINYDOCK_S3_SECRET_ACCESS_KEY = "0".repeat(64);
+    assert.throws(() => cli("inspect", target), /returned 403/);
+    process.env.TINYDOCK_S3_SECRET_ACCESS_KEY = secret;
+    console.log(provider, "rejected the incorrect signing key");
+  }
+  if (s3) {
+    // Relabel the same capture. The old pin must remain usable after the prefix moves.
+    const file = path.join(native, "manifest.json");
+    const manifest = JSON.parse(fs.readFileSync(file));
+    fs.writeFileSync(file, JSON.stringify({ ...manifest, title: "replacement" }));
+    const replacement = JSON.parse(cli("push", native, target));
+    assert.equal(replacement.id, pushed.id);
+    assert.notEqual(replacement.revision, pushed.revision);
+    assert.equal(JSON.parse(cli("inspect", target)).revision, replacement.revision);
+  }
   const pinned = repo + "@" + pushed.revision;
   const verified = JSON.parse(cli("verify", pinned));
   assert.equal(verified.revision, pushed.revision);
   const pulled = JSON.parse(cli("pull", pinned));
   assert.equal(pulled.id, copied.id);
+  if (s3) {
+    delete process.env.TINYDOCK_S3_ACCESS_KEY_ID;
+    delete process.env.TINYDOCK_S3_SECRET_ACCESS_KEY;
+  }
   assert.deepEqual(JSON.parse(cli("verify", pushed.revision)), verified);
   assert.equal(JSON.parse(cli("pull", pinned)).cached, true);
   assert.equal(cli("restore", pushed.revision, "--exec", "cat /tmp/saved"), marker);
+  const packed = path.join(home, "packed");
+  const { revision, id } = JSON.parse(cli("pack", pushed.revision, packed));
+  assert.equal(id, pushed.id);
+  assert.equal(JSON.parse(cli("verify", packed, "--pack-digest", revision)).id, id);
+  const { entries, ...usage } = JSON.parse(cli("cache", "ls"));
+  assert.equal(usage.count, 1);
+  assert.equal(usage.issues, 0);
+  assert.equal(entries[0].revision, pushed.revision);
+  assert.equal(entries[0].id, pushed.id);
+  assert.ok(usage.bytes > verified.verifiedBytes);
+  assert.deepEqual(JSON.parse(cli("cache", "du")), usage);
+  assert.equal(JSON.parse(cli("inspect", pushed.revision)).revision, pushed.revision);
   fs.appendFileSync(path.join(pulled.path, "memory"), "!");
   assert.throws(() => cli("verify", pushed.revision), /Oversized memory/);
   assert.throws(() => cli("pull", pinned), /Oversized memory/);
-  console.log("Snapshot registry round trip and cache corruption checks passed");
+  assert.equal(JSON.parse(cli("cache", "ls")).issues, 1);
+  assert.equal(JSON.parse(cli("cache", "rm", pushed.revision)).removed, pushed.revision);
+  assert.equal(JSON.parse(cli("cache", "du")).count, 0);
+  assert.equal(fs.existsSync(pulled.path), false);
+  assert.equal(cli("restore", packed, "--pack-digest", revision, "--exec", "cat /tmp/saved"), marker);
+  const file = fs.readdirSync(packed).find(f => f !== revision.slice(7));
+  fs.appendFileSync(path.join(packed, file), "!");
+  assert.throws(() => cli("restore", packed, "--pack-digest", revision, "--exec", "cat /tmp/saved"),
+    /Corrupt pack|Invalid snapshot file size/);
+  assert.equal(JSON.parse(cli("verify", native)).id, pushed.id);
+  console.log(s3 ? "S3" : "OCI", "snapshot round trip and cache corruption checks passed");
 } finally {
   fs.rmSync(home, { recursive: true, force: true });
 }

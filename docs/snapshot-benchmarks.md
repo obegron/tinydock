@@ -1,0 +1,241 @@
+# Snapshot deduplication and stability measurements
+
+Linux x64, Ryzen 7 5800H, Node 26.15.0, tinydock 0.1.1 guest distribution.
+Snapshots and temporary transfers used memory-backed storage. Some tests
+ran concurrently. Times describe this run and include host contention.
+
+## What was measured
+
+Each row compares a group of independent boots of the same workload.
+
+- Three 256 MiB Alpine VMs wrote the same marker file.
+- Three 1536 MiB Docker VMs imported BusyBox and launched a sleeper.
+- Two 1536 MiB Docker VMs launched PostgreSQL 17.12 Alpine with the same
+  seeded table and independent database identities. One capture was
+  migrated from format 2, the other saved directly as format 3.
+
+The baseline sums the compressed state and memory files for each group.
+The offline benchmark validates their digests, decompresses them and splits
+the bytes again. It counts every distinct SHA-256 chunk once per group,
+separately for state and RAM. It compresses unique chunks with Zstandard
+level 1 and adds 36 bytes per reference for a digest and length. Results
+include reuse inside each capture and changes in compression efficiency.
+They exclude filesystem allocation, object headers and transport costs.
+
+The fixed variants use the same chunk size for both streams. The hybrid
+uses fixed 256 KiB RAM chunks and content-defined boundaries for state.
+The rolling variant uses content-defined boundaries for both. A Gear hash
+selects cuts between 64 KiB and 1 MiB and resets at each existing 4 MiB RAM
+frame. This lets repeated content match even when it moved between boots.
+
+### Estimated storage savings across each group
+
+| Workload | Format 3 | Fixed 4 MiB | Fixed 1 MiB | Fixed 256 KiB | Fixed 64 KiB | Hybrid | Rolling | Rolling size |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Alpine × 3 | 69.47 MiB | 30.41% | 53.48% | 60.78% | 61.90% | 60.33% | 71.15% | 20.04 MiB |
+| Docker × 3 | 463.42 MiB | 14.77% | 15.87% | 17.26% | 14.71% | 44.26% | 47.16% | 244.85 MiB |
+| PostgreSQL × 2 | 733.02 MiB | 4.30% | 4.42% | 5.64% | 3.08% | 14.26% | 40.21% | 438.30 MiB |
+
+For PostgreSQL the rolling model used 317.49 MiB for the first capture
+and 120.81 MiB more for the second. Its serialized state contributed only
+1.17 MiB of new compressed data on the second capture. The equivalent
+fixed 256 KiB model used 65.30 MiB for that state. Moving boundaries in RAM
+accounted for a further 143.53 MiB of savings on the second capture.
+
+The rolling model produced 199 unique chunks for Alpine, 2,902 for Docker
+and 5,147 for PostgreSQL. One PostgreSQL reference table alone would take
+187,560 bytes, exceeding the current 64 KiB index limit. A promising next
+experiment is to group chunks into larger objects with a separately hashed
+reference table. Measure cold and warm pulls, capture CPU time, restore
+latency, recovery after interruption and reclamation of shared data before
+changing the default format. The experiment compresses real bytes but does
+not implement a new reader, writer or network protocol.
+
+## Stability of the current format
+
+Each cycle cancelled an in-progress copy, checked that staging was clean,
+exported to an OCI layout and raced two imports to one destination. Exactly
+one import succeeded, the other reported an existing destination, and
+verification reproduced the native revision. A fresh process then restored
+the copy and ran a guest command. The source passed verification again
+after each series. All 25 cycles passed with these fixtures.
+
+| Guest | Cycles | Median export | Median two imports plus verify | Median restore, command and exit |
+| --- | ---: | ---: | ---: | ---: |
+| Alpine | 10 | 36 ms | 62 ms | 1.509 s |
+| Docker sleeper | 10 | 222 ms | 361 ms | 6.795 s |
+| PostgreSQL | 5 | 526 ms | 852 ms | 10.293 s |
+
+Alpine checked the marker and boot ID. Docker checked the sleeper's state,
+PID and start time. Both checked that a file created after restore was
+absent on the next restore. PostgreSQL queried its seeded row via docker exec.
+The timings include process startup and shutdown. An initial Alpine trial
+observed different boot IDs on first read across restores when the ID had
+never been read before capture. Recording it before capture made all ten
+checks stable. Do not rely on a restored VM obtaining a fresh identity.
+
+A separate host psql test ran six pairs of restores on port 35432, five
+pairs from the migrated fixture and one from the new fixture. Each pair
+committed a change, verified it from another connection, then restored
+and confirmed the original row, start time and database system identifier.
+All 12 restores passed. First SQL response ranged from 5.637 to 5.856 s
+with a median of 5.729 s. These short sequential tests do not establish
+long-running reliability, concurrent clone safety or remote throughput.
+
+## Reproduce
+
+Use the same Node build and TD_DIST for capture and restore. Keep trusted
+disposable captures in a private directory. The benchmark reads format 3
+directories in argument order. It rejects duplicate logical IDs and emits
+JSON including per-capture incremental bytes and counts for both streams.
+
+```sh
+export TD_DIST="$HOME/.cache/tinydock/dist/0.1.1"
+work=$(mktemp -d)
+for i in 1 2 3; do
+  node tools/snapshot.mjs save "$work/alpine$i" --exec 'echo fixture >/tmp/marker'
+  node tools/snapshot.mjs save "$work/docker$i" --docker --exec 'set -e
+    cd /
+    tar -cf - bin/busybox lib/ld-musl-x86_64.so.1 | docker import - snapshot-test >/dev/null
+    docker run -d --name sleeper snapshot-test /bin/busybox sleep 3600 >/dev/null'
+done
+node tools/snapshot-benchmark.mjs "$work"/alpine*
+node tools/snapshot-benchmark.mjs "$work"/docker*
+node tools/snapshot.mjs save "$work/initialized" --exec \
+  'echo fixture >/tmp/marker; cat /proc/sys/kernel/random/boot_id >/tmp/boot'
+node tools/snapshot-stress.mjs "$work/initialized" \
+  'set -e; test ! -f /tmp/change; touch /tmp/change; cmp /tmp/boot /proc/sys/kernel/random/boot_id; cat /tmp/marker /proc/sys/kernel/random/boot_id' 10
+node tools/snapshot-stress.mjs "$work/docker1" \
+  'set -e; test ! -f /tmp/change; touch /tmp/change; docker inspect -f "{{.State.Running}} {{.State.Pid}} {{.State.StartedAt}}" sleeper' 10
+```
+
+For PostgreSQL, prepare two independent [seeded guests](../tools/snapshot-probe.md#postgresql-example)
+as pg1 and pg2 under the same work directory. Use a free loopback port.
+
+```sh
+node tools/snapshot-benchmark.mjs "$work/pg1" "$work/pg2"
+node tools/snapshot-stress.mjs "$work/pg1" \
+  'docker exec pg psql -U postgres -Atc "SELECT * FROM snapshot_probe ORDER BY id"' 5
+for i in 1 2 3 4 5; do node tools/postgres-probe.mjs "$work/pg1" 35432; done
+node tools/postgres-probe.mjs "$work/pg2" 35432
+```
+
+## Packed storage prototype
+
+The following experiment exercises actual storage and transfer. The RustFS
+probe runs under `tools/`. Local pack creation and direct restore are
+opt-in CLI operations. The default cache and format 3 are unchanged. Only run it on **trusted disposable guests from one trust
+boundary**. A reused pack can include bytes from the earlier guest that
+the later guest does not need, including secrets. Anyone receiving the
+pack can read those bytes. Never use this experiment for sharing snapshots
+between tenants or for removing secrets.
+
+`lib/snapshot/packs.mjs` applies the rolling splitter above to both streams,
+compresses new chunks individually and groups them into files of at most
+8 MiB. It can reuse a chunk across state and RAM. A separate digest-pinned
+JSON table embeds the original native index and maps each chunk to its pack,
+offset and lengths. It publishes the table last. An explicitly selected
+base supplies reusable packs. Local hard links keep them alive even after
+the base directory is removed. Use a single filesystem with hard-link
+support and treat all packs as immutable. Overwriting a shared inode
+would damage every reference. There is no remote garbage collector.
+
+The reconstruction benchmark checks pack and chunk hashes, reconstructs the original Zstandard
+streams, and passes them through the existing verified transfer coordinator.
+Use matching Node and compression builds. If recompression changes the
+original bytes, transfer fails before publishing the native destination.
+The benchmark compares the manifest, state and memory byte for byte and
+boots the reconstructed guest. A warm pull starts with the base packs
+available locally. A cold pull starts with none. Both fetch and validate
+the pinned table. Upload always sends all referenced packs in this trial.
+
+### Reproduce the RustFS comparison
+
+Use the disposable captures above. This needs the same Docker, OpenSSL and
+curl prerequisites as the [S3 integration tests](oci-snapshots.md#measurements-and-checks),
+plus `cmp` and temporary storage for several copies. Each command provisions
+its own local RustFS server, emits JSON measurements, then removes the server
+and temporary transfers. The original source directories stay intact.
+
+```sh
+bash tools/rustfs-test.sh --packs "$work/alpine1" "$work/alpine2"
+bash tools/rustfs-test.sh --packs "$work/pg1" "$work/pg2" --postgres
+```
+
+This second experiment used two new Alpine captures, the migrated
+PostgreSQL fixture and a new PostgreSQL 17.12 capture. It used the same
+host and guest build as the earlier experiment, with RustFS 1.0.7 on
+loopback. Figures use decimal MB. Native sizes cover the two compressed
+payloads. Packed sizes include JSON reference tables and whole packs.
+Both exclude HTTP framing and filesystem overhead.
+
+| Workload | Native pair | Packed pair | Saved | Second native | Cold packed | Warm packed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Alpine | 48.56 MB | 18.52 MB | 61.9% | 24.28 MB | 18.45 MB | 2.28 MB |
+| PostgreSQL | 768.45 MB | 416.51 MB | 45.8% | 384.74 MB | 390.59 MB | 112.51 MB |
+
+The PostgreSQL cold pull used 49 objects and transferred 1.5% more data
+than native. With the base available, 15 objects were needed and payload
+traffic fell 70.8%. Warm reuse still reads and verifies the local shared
+packs. The two-snapshot storage totals count linked files only once.
+
+### Timings from the optimized run
+
+| Operation (seconds) | Alpine | PostgreSQL |
+| --- | ---: | ---: |
+| Pack base | 0.827 | 7.800 |
+| Pack second capture | 0.781 | 6.474 |
+| Native upload | 0.277 | 1.393 |
+| Packed upload | 0.304 | 4.023 |
+| Native download | 0.106 | 0.759 |
+| Packed download, cold | 0.079 | 1.245 |
+| Packed download, warm | 0.031 | 0.566 |
+| Reconstruct cold copy | 0.600 | 6.781 |
+| Reconstruct warm copy | 0.571 | 6.826 |
+| Restore native, run command and exit | 1.581 | 10.023 |
+| Restore reconstructed, run command and exit | 1.514 | 9.932 |
+
+The Alpine command printed a marker. Both PostgreSQL restores returned
+`1|saved` through an in-guest SQL query. This measures a complete command
+including teardown. It differs from time to first host SQL response above.
+These are single observations on loopback. Native ran before packed and
+the warm transfer followed the cold transfer. Caches and host load can
+affect the timings.
+
+The optimized splitter skips bytes that cannot affect the first possible
+cut and uses signed 32-bit arithmetic. PostgreSQL base packing fell from
+18.248 s to 7.800 s with the same table digest. The warm pull plus native
+reconstruction still took 7.392 s versus 0.759 s for native download.
+Keep native delivery as the default. The follow-up below tests loading chunks directly into guest memory.
+
+## Direct restore timings
+
+The follow-up used local files on tmpfs with the same host, Node build and
+guest distribution. Each workload used the same saved guest for all three
+paths. The Alpine measurement includes a guest marker read and process exit.
+The PostgreSQL measurement ends at the first successful host SQL response.
+Each cell shows the median in seconds. Reconstruction is a separate one-time
+measurement, excluded from the restored native copy's boot time.
+
+| Workload | Runs per path | Native | Direct from packs | Reconstructed copy | One-time reconstruction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Alpine | 3 | 1.445 | 1.379 | 1.424 | 0.551 |
+| PostgreSQL 17.12 | 4 | 5.707 | 6.023 | 5.674 | 6.720 |
+
+For a PostgreSQL guest available only in packed form, reconstruction plus
+the first restore cost about 12.39 s. Direct restore took about 6.02 s and
+avoided writing another 384 MB of native files. An existing native copy
+remained about 0.32 s faster. The samples are small and other tests ran
+on the same machine. The comparison excludes network time and initial
+packing. The PostgreSQL fixture used a standalone pack directory.
+A separate RustFS test exercised a shared Alpine pack with its original
+base directory removed.
+
+The host SQL probe ran twice per path. Each invocation verifies a committed
+write from another connection and starts a second guest to verify the saved
+row and database identity. To repeat a pair with a trusted packed guest,
+use the pack revision and a free host port.
+
+```sh
+node tools/postgres-probe.mjs ./pg-packed 35432 "$PACK_DIGEST"
+```

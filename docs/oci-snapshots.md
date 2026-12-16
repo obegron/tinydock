@@ -1,4 +1,4 @@
-# Snapshot storage and OCI distribution
+# Snapshot storage, OCI and S3
 
 Experimental. Only use trusted, disposable RAM-only guests. Anyone with
 snapshot access can read guest memory, application data, keys and passwords.
@@ -31,7 +31,7 @@ Copy, inspection and verification work even if the emulator is absent.
 
 Use `snapshot verify REF` to stream both format 3 payloads and check their
 sizes and SHA-256 digests against the index. It accepts a native directory,
-OCI layout, cached digest or registry reference pinned by digest. Remote
+OCI layout, cached digest or a pinned OCI or S3 reference. Remote
 verification downloads all payloads without caching them. The reported byte
 count covers compressed payloads only. This check does not deserialize guest
 state, confirm runtime compatibility or authenticate the publisher.
@@ -75,11 +75,109 @@ saved manifest against the pin and verifies the payloads locally. Use
 `snapshot copy "$DIGEST" ./offline` to create a standalone native snapshot.
 
 Transfers stage in a sibling temporary directory and publish by rename.
-After a failure, retry the same command. Uploads skip existing blobs. Failed
+After a failure, retry the same command. OCI uploads skip existing blobs. Failed
 downloads restart from scratch. Forced termination can leave private
 `.partial-*` directories. Remove abandoned partial directories after confirming
 no transfer is using them. There is no automatic eviction, signature
 verification, client-side encryption or arbitrary plugin loading.
+
+## S3-compatible storage
+
+Use an existing private bucket. Set `TINYDOCK_S3_ACCESS_KEY_ID` and
+`TINYDOCK_S3_SECRET_ACCESS_KEY` through your secret manager. For temporary
+credentials also set `TINYDOCK_S3_SESSION_TOKEN`. Grant GetObject for reads
+and PutObject for publication under the chosen prefix. The adapter only uses
+these explicit credentials and does not read AWS profiles or instance metadata.
+
+```sh
+export TINYDOCK_S3_REGION=us-east-1
+# For an alternative provider, set TINYDOCK_S3_ENDPOINT to its HTTPS origin.
+tinydock snapshot push ./pg s3://my-private-bucket/fixtures/pg
+tinydock snapshot inspect s3://my-private-bucket/fixtures/pg
+# Use the trusted publisher's revision field, including sha256:.
+tinydock snapshot verify "s3://my-private-bucket/fixtures/pg@$DIGEST"
+tinydock snapshot pull "s3://my-private-bucket/fixtures/pg@$DIGEST"
+tinydock snapshot restore "$DIGEST" -p 5432:25432
+```
+
+The client signs path-style GET and PUT requests with
+[AWS Signature Version 4](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html).
+The default endpoint is `https://s3.REGION.amazonaws.com` and the default
+region is `us-east-1`. Set the bucket's actual region. Redirects are disabled.
+HTTP is limited to localhost and 127.0.0.1 for testing with disposable keys.
+Use prefix segments containing letters, digits, dots, underscores or hyphens.
+
+Each push streams both payloads again as single PUTs under `blobs/<hex>`,
+then writes the native index to `indexes/<hex>.json` and finally updates
+`manifest.json` for inspection. The revision is the SHA-256 of the native
+index. Updating the prefix leaves earlier pins usable while their objects
+remain. Retain all referenced blobs when applying storage lifecycle rules.
+A pull verifies the index against the pin and reuses the same offline cache
+as OCI. No OCI envelope is stored in S3.
+
+## Direct restore from local packs
+
+Experimental. Keep related snapshots within one trust boundary. Shared
+packs can contain secrets from earlier snapshots, including data absent
+from the current guest. Treat every pack as immutable. Overwriting a
+hard-linked pack changes every snapshot that uses it.
+
+Start with a trusted format 3 directory or a cached revision. The pack
+destination must be a new local directory. Keep the **revision** printed
+by each pack command. It pins the reference table and differs from the
+logical snapshot ID and the remote revision. In the example, set
+`PACK_DIGEST` to the complete `sha256:...` revision from the first command.
+
+```sh
+tinydock snapshot pack ./pg ./pg-packed
+tinydock snapshot verify ./pg-packed --pack-digest "$PACK_DIGEST"
+tinydock snapshot restore ./pg-packed --pack-digest "$PACK_DIGEST" -p 5432:25432
+```
+
+To share existing packs with a second capture, keep both destinations on
+a filesystem that supports hard links. Save the new revision for restoring
+the second guest.
+
+```sh
+tinydock snapshot pack ./pg-next ./pg-next-packed \
+  --base ./pg-packed --base-digest "$PACK_DIGEST"
+```
+
+A completed pack directory can be used after removing the base or native
+source. Verification reads the raw streams and checks hashes offline.
+Restore checks compatibility, loads RAM directly into the paused emulator
+and verifies the full state and RAM before deserialization and resume.
+The worker keeps up to eight compressed packs and eight decoded chunks
+in addition to the serialized state and guest heap. It never writes a
+temporary native snapshot. Standard push and pull still use format 3.
+See [direct restore timings](snapshot-benchmarks.md#direct-restore-timings).
+
+## Snapshot cache
+
+These commands work offline without a guest distribution or credentials.
+They operate on the shared OCI and S3 cache under
+`~/.cache/tinydock/snapshots`. Use the full `revision` from the listing.
+Two revisions can share a logical snapshot `id`.
+
+```sh
+tinydock snapshot cache ls
+tinydock snapshot cache du
+tinydock snapshot verify "$DIGEST"
+tinydock snapshot cache rm "$DIGEST"
+```
+
+`ls` returns JSON with entries and totals. `du` returns only totals.
+`bytes` counts file lengths and `diskBytes` counts allocated file blocks.
+Directory overhead, incomplete transfers and unrelated paths are excluded.
+Both commands check metadata and payload sizes. Entries that fail these
+checks contribute to `issues`. Unsafe directories are excluded from byte
+totals. Use `verify` to detect same-size payload corruption.
+
+`rm` removes one local revision. It leaves remote objects, standalone
+copies and other revisions intact. It refuses symlinks, unknown files
+and directories without a manifest. Let active transfers and restores
+finish before removing their entry. After removing a corrupt entry, pull
+the original pinned reference again to recover it.
 
 ## Architecture
 
@@ -87,8 +185,7 @@ verification, client-side encryption or arbitrary plugin loading.
 SnapshotVM → JSLinux adapter → native codec → native directory
                                                     ↕
                                            transfer coordinator
-                                           ↙        ↓         ↘
-                                      filesystem  OCI layout  registry
+                                   filesystem  OCI layout  registry  S3
 ```
 
 Capture and restore always use the local runtime and native codec. The
@@ -144,8 +241,9 @@ use the same envelope. Storage never includes the host emulator executable.
 
 One PostgreSQL 17.12 fixture shrank from 510,969,619 bytes to 383,710,920
 payload bytes after migration. The old 423 RAM blocks had only 28,665 bytes
-of duplicate compressed data. Two payloads keep request counts low. Revisit
-grouped memory packs only after measuring reuse between different captures.
+of duplicate compressed data. Two payloads keep request counts low. See the
+[deduplication and stability measurements](snapshot-benchmarks.md) for
+comparisons across independent captures and the cost of smaller chunks.
 
 On Linux with Node 26.15.0, cached restores of the migrated fixture reached
 the first successful host SQL query in 5.55 and 5.60 seconds with the registry
@@ -155,5 +253,19 @@ restored the OCI layout round trip and read the seeded row.
 
 Run `npm test` for the unit suite. The manual GitHub Actions test workflow
 also runs the cross-process probes and `tools/snapshot-integration.mjs PORT`
-against a disposable local registry. That script publishes a fresh test VM
-and requires a registry reserved for tests.
+against a disposable local registry.
+
+After building the guest, run the signed S3 tests from the checkout with
+Docker, OpenSSL and a curl build with `--aws-sigv4` support. The manual
+workflow runs both tests with pinned container images.
+
+```sh
+bash tools/garage-test.sh  # Garage v2.6.0
+bash tools/rustfs-test.sh  # RustFS 1.0.7
+```
+
+Each script starts a server on a random loopback port, provisions a bucket
+and temporary credentials, and checks that an incorrect signing key gets
+HTTP 403. It verifies an older pin after a second push, restores without
+credentials and rejects cache corruption. The container and its data are
+removed on exit.

@@ -7,14 +7,15 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const dir = process.argv[2];
-if (!dir) throw new Error("Usage: node tools/postgres-probe.mjs SNAPSHOT_DIR [HOST_PORT]");
+if (!dir) throw new Error("Usage: node tools/postgres-probe.mjs SNAPSHOT_DIR [HOST_PORT] [PACK_DIGEST]");
 const cli = fileURLToPath(new URL("./snapshot.mjs", import.meta.url));
 const port = process.argv[3] || "25432";
+const packed = process.argv[4] ? ["--pack-digest", process.argv[4]] : [];
 const publish = port === "25432" ? [] : ["-p", port + ":25432"];
 
 async function probe(write) {
   const started = performance.now();
-  const child = spawn(process.execPath, [cli, "restore", dir, ...publish], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [cli, "restore", dir, ...packed, ...publish], { stdio: ["ignore", "pipe", "pipe"] });
   const exit = once(child, "exit");
   const ready = Promise.withResolvers();
   let forwarded = false, api;
