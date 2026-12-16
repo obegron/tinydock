@@ -44,6 +44,8 @@ jobs:
         run: |
           node tools/api-probe.mjs
           node tools/api-probe.mjs --docker
+      - name: Run Testcontainers against a restored Docker guest
+        run: bash tools/testcontainers-probe.sh
       - name: Transfer through a disposable registry
         run: |
           registry=$(docker run --rm -d -p 127.0.0.1::5000 registry:2)

@@ -1,13 +1,11 @@
 # After v0.2.0
 
-The development branch includes an experimental [Node.js API and native
-snapshot aliases](docs/node-api.md). The following items are candidates
-for future releases.
+The development branch includes an experimental [Node.js API, native
+snapshot aliases and a Testcontainers runner](docs/node-api.md). The
+following items are candidates for future releases.
 
 ## Testing and development
 
-- **Testcontainers integration.** Start a saved environment, return its Docker
-  endpoint and mapped ports, and clean it up when a suite ends.
 - **Additional alias targets.** Consider cached revisions and packed
   snapshots if the local directory workflow proves useful.
 

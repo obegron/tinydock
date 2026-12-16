@@ -107,3 +107,56 @@ Use `verify` to check the stored payloads. An alias cannot be overwritten.
 Remove it explicitly before reassigning it. Removing a name leaves the
 snapshot intact. Moving the directory or changing the manifest makes
 the name unusable until you recreate it. Use `./@demo` for a literal path.
+
+## Testcontainers with snapshots
+
+Install Testcontainers in your application as usual. Prepare a Docker guest
+once. For example, preload the image your tests use, then run an existing
+suite against a fresh copy of the guest each time.
+
+```sh
+tinydock snapshot save ./docker-ready --docker --pull redis:7-alpine
+tinydock snapshot alias tests ./docker-ready
+tinydock snapshot test @tests -- node --test
+```
+
+Everything after `--` is a host executable and its arguments. The runner
+passes them directly to the child process, inherits the terminal and returns
+the suite's exit status. Only run host commands you trust. Use
+`restore --exec` for commands inside the guest.
+
+The same runner is available from Node.js.
+
+```js
+import { runTests } from "tinydock";
+
+process.exitCode = await runTests("@tests", [process.execPath, "--test"], {
+  signal: AbortSignal.timeout(300_000),
+});
+```
+
+Each call restores a VM, waits for Docker, then starts a fresh process so
+Testcontainers can discover the new endpoint. The runner sets `DOCKER_HOST`,
+the localhost host override and the guest Docker socket for that process.
+It leaves the parent's environment unchanged. It rejects a conflicting
+`tc.host` in `~/.testcontainers.properties`. Avoid custom runtime discovery
+settings that could select another Docker daemon.
+
+Options include `cwd`, extra `env` variables and the restore options above.
+Port forwarding must stay enabled. Use `container.getHost()` and
+`container.getMappedPort(port)` for new containers. The `publish` option
+only remaps ports that were already published in the saved guest.
+
+A failed test returns a nonzero exit code. Startup errors, VM failure and
+cancellation reject the promise. In each case the runner closes the VM.
+Run suites sequentially when their guests can publish the same host ports.
+New Docker captures use the regular launcher's 20000–29999 guest port range.
+Existing captures keep their original range. If Ryuk cannot connect, check
+whether the forwarded port is already in use on the host.
+
+The runner leaves Ryuk enabled by default. Missing images, including Ryuk,
+are pulled inside the guest and need registry access. Host bind mounts refer
+to paths in the guest. The integration probe preloads Ryuk and builds a
+small TCP echo image from the guest's own BusyBox. From the repository,
+run `bash tools/testcontainers-probe.sh` to check a real Testcontainers
+11.14.0 container, its guest-side identity and its forwarded port.

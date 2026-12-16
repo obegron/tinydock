@@ -113,6 +113,18 @@ Set `DOCKER_HOST=tcp://127.0.0.1:2375`; nothing else is needed. Published ports
 a container starts, and removed when it stops. Tested with the Node
 `testcontainers` package (Redis, `PING` → `PONG`).
 
+On the development branch, you can run a test suite against a fresh copy
+of a saved Docker guest. The command after `--` runs on the host. The VM
+closes when the suite exits.
+
+```sh
+tinydock snapshot save ./docker-ready --docker
+tinydock snapshot test ./docker-ready -- node --test
+```
+
+See [Testcontainers with snapshots](docs/node-api.md#testcontainers-with-snapshots)
+for image preparation, aliases and the Node.js runner.
+
 ### Fast pull
 
 The proxy answers `POST /images/create` itself:
