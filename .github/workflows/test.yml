@@ -40,6 +40,10 @@ jobs:
         run: |
           node tools/snapshot-probe.mjs
           node tools/snapshot-probe.mjs --docker
+      - name: Reuse the Node API in one process
+        run: |
+          node tools/api-probe.mjs
+          node tools/api-probe.mjs --docker
       - name: Transfer through a disposable registry
         run: |
           registry=$(docker run --rm -d -p 127.0.0.1::5000 registry:2)

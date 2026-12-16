@@ -1,16 +1,15 @@
 # After v0.2.0
 
-These are candidates for future releases. The first two focus on making
-disposable environments easier to use from test suites.
+The development branch includes an experimental [Node.js API and native
+snapshot aliases](docs/node-api.md). The following items are candidates
+for future releases.
 
 ## Testing and development
 
-- **Programmatic Node.js API.** Expose save, restore, readiness and shutdown
-  with explicit cancellation and cleanup. Test repeated runs in one process.
 - **Testcontainers integration.** Start a saved environment, return its Docker
   endpoint and mapped ports, and clean it up when a suite ends.
-- **Named snapshots and aliases.** Resolve local names to immutable revisions
-  and show the digest before replacing a name.
+- **Additional alias targets.** Consider cached revisions and packed
+  snapshots if the local directory workflow proves useful.
 
 ## Privacy and performance
 

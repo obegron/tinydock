@@ -50,6 +50,9 @@ try {
   await resolveDist({ packageRoot: pkg, version, cacheBase: path.join(home, ".cache", "tinydock", "dist") });
   assert.equal(files.size, 0, "Expected separate bundle, checksum and emulator downloads");
 
+  // Bare imports from a consumer, including a file worker launched from -e.
+  fs.mkdirSync(path.join(home, "node_modules"));
+  fs.symlinkSync(pkg, path.join(home, "node_modules", "tinydock"), "dir");
   const snapshot = (...args) => run(path.join(pkg, "bin/tinydock.mjs"), ["snapshot", ...args]);
   snapshot("save", "./ready", "--exec", "echo hello >/tmp/marker");
   const { id } = JSON.parse(snapshot("verify", "./ready"));
@@ -60,6 +63,17 @@ try {
   const packed = ["./packed", "--pack-digest", revision];
   assert.equal(JSON.parse(snapshot("verify", ...packed)).id, id);
   assert.equal(snapshot("restore", ...packed, "--exec", "cat /tmp/marker"), "hello");
+  run(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { restore, alias, unalias } from "tinydock";
+    await alias("demo", "./ready");
+    for (const [ref, options] of [["@demo"], ["./packed", { packDigest: process.argv[1] }]]) {
+      const vm = await restore(ref, options);
+      try { assert.equal((await vm.exec("cat /tmp/marker")).trim(), "hello"); }
+      finally { await vm.close(); }
+    }
+    await unalias("demo");
+  `, revision]);
   console.log("Verified tinydock " + version + " bundle, packaged CLI and independent native and packed restores");
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

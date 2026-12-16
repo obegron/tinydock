@@ -232,6 +232,26 @@ Shared packs can retain secrets from earlier guests.
 Use `tinydock snapshot cache ls` to see cached revisions and disk usage.
 The [cache guide](docs/oci-snapshots.md#snapshot-cache) covers verification and removal.
 
+### Snapshots from Node.js
+
+The development branch exposes an experimental ESM API. With the VM image
+available locally, save a guest once and restore a fresh copy for each test.
+
+```js
+import { save, restore } from "tinydock";
+
+const saved = await save("./fixture", { exec: "echo hello >/tmp/marker" });
+const vm = await restore(saved.path);
+try {
+  console.log(await vm.exec("cat /tmp/marker"));
+} finally {
+  await vm.close();
+}
+```
+
+The [Node.js guide](docs/node-api.md) covers Docker endpoints, cancellation
+and naming a snapshot so you can use `restore("@demo")` from any directory.
+
 See the [roadmap](ROADMAP.md) for ideas under consideration after v0.2.0.
 
 ## Tests

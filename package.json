@@ -18,6 +18,7 @@
   },
   "license": "MIT",
   "type": "module",
+  "exports": "./lib/index.mjs",
   "bin": {
     "tinydock": "bin/tinydock.mjs"
   },

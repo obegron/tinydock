@@ -509,3 +509,41 @@ test("snapshot help and argument errors work without a guest image", () => {
     });
   }
 });
+
+test("native aliases bind an exact manifest and never replace names or delete snapshots", async t => {
+  const { dir, m } = fixture(t);
+  const { alias, aliases, unalias, restore } = await import("tinydock");
+  t.mock.method(os, "homedir", () => dir);
+  const cli = (...args) => JSON.parse(execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
+    { encoding: "utf8", stdio: "pipe", env: { ...process.env, HOME: dir, USERPROFILE: dir } }));
+  const file = path.join(dir, "manifest.json");
+  const entry = await alias("demo", dir);
+  assert.equal(entry.revision, sha(fs.readFileSync(file)));
+  assert.deepEqual(cli("aliases"), [entry]);
+  assert.equal(cli("verify", "@demo").id, m.id);
+  assert.equal(cli("inspect", "@demo").revision, entry.revision);
+  assert.equal(cli("copy", "@demo", dir + "/copy").source, entry.revision);
+  assert.equal(cli("pack", "@demo", dir + "/packed").id, m.id);
+  await assert.rejects(alias("demo", dir), new RegExp(entry.revision));
+  await assert.rejects(alias("../bad", dir), /Invalid alias/);
+  fs.writeFileSync(file, JSON.stringify({ ...m, title: "replacement" }));
+  await assert.rejects(restore("@demo"), /Snapshot changed/);
+  assert.throws(() => cli("verify", "@demo"), /Snapshot changed/);
+  assert.deepEqual(cli("unalias", "demo"), entry);
+  assert.deepEqual(await aliases(), []);
+  assert.ok(fs.existsSync(file));
+  const next = cli("alias", "demo", dir);
+  assert.notEqual(next.revision, entry.revision);
+  assert.deepEqual(await unalias("demo"), next);
+});
+
+test("public API rejects invalid options and pre-aborted calls before starting a VM", async () => {
+  const { save, restore } = await import("tinydock");
+  const signal = AbortSignal.abort();
+  await assert.rejects(save("unused", { signal }), { name: "AbortError" });
+  await assert.rejects(restore("unused", { signal }), { name: "AbortError" });
+  await assert.rejects(save("unused", { pull: "alpine" }), /docker: true/);
+  await assert.rejects(save("@demo"), /directory/);
+  await assert.rejects(restore("unused", { publish: ["5432:25432"], autoForward: false }), /forwarding/);
+  await assert.rejects(restore("unused", { packDigest: "bad" }), /digest/);
+});
