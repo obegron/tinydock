@@ -4,14 +4,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Relay, freePort } from "../lib/relay.mjs";
 import { prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
-import { resolveDist } from "../lib/dist.mjs";
+import { distOptions, resolveDist } from "../lib/dist.mjs";
 
 if (process.argv[2] === "snapshot") {
   process.argv.splice(2, 1);
@@ -22,7 +21,6 @@ if (process.argv[2] === "snapshot") {
   process.exit(process.exitCode ?? 0);
 }
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
 
   --disk FILE           persistent data disk image (Docker images, containers, volumes);
@@ -79,13 +77,9 @@ const tty = attach && process.stdin.isTTY;
 const say = (msg) => process.stderr.write(`\r\x1b[2m[tinydock]\x1b[0m ${msg}\r\n`);
 const log = opt.verbose ? say : () => {};
 
-const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 let distDir;
 try {
-  distDir = await resolveDist({
-    explicit: opt.dist, packageRoot: root, version: pkg.version,
-    cacheBase: path.join(os.homedir(), ".cache", "tinydock", "dist"), say,
-  });
+  distDir = await resolveDist({ ...distOptions(), explicit: opt.dist, say });
 } catch (e) {
   say(`cannot get the VM image: ${e.message}`);
   process.exit(1);

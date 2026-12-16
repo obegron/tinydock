@@ -9,9 +9,11 @@ Obtain the digest from a publisher you trust over a separate trusted channel.
 ## Commands
 
 From the checkout use `node bin/tinydock.mjs snapshot` in place of
-`tinydock snapshot`. Set `TD_DIST` to a complete matching distribution,
-or use the default `./dist`. See [the guest examples](../tools/snapshot-probe.md)
-for bootstrap and PostgreSQL setup.
+`tinydock snapshot`. Image lookup checks `--dist DIR`, then `TD_DIST`, then
+the package's local build and finally the cached release for the installed
+version. An explicit path must point to a complete matching distribution.
+See [the guest examples](../tools/snapshot-probe.md) for bootstrap and
+PostgreSQL setup.
 
 ```sh
 tinydock snapshot save ./ready --docker --title "Docker fixture"

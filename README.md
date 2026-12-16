@@ -189,9 +189,20 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 
 ## Experimental VM snapshots
 
-From a checkout with a complete image in `dist/`, save a running Docker VM
-and restore it in a fresh Node process. For a cached image, set `TD_DIST`
-to its directory first.
+The installed CLI can reuse the VM image cached by a previous launch of
+`tinydock`. Try saving a file inside a guest and reading it after a restore.
+
+```sh
+tinydock snapshot save ./ready --exec 'echo hello >/tmp/marker'
+tinydock snapshot restore ./ready --exec 'cat /tmp/marker'
+```
+
+Snapshot image lookup works offline. A checkout uses its own `dist/` build
+first, then the cached image for the same tinydock version. To select a
+specific image directory, pass `--dist DIR` or set `TD_DIST`.
+
+From a checkout, save a running PostgreSQL container and restore it in a
+fresh Node process.
 
 ```sh
 node bin/tinydock.mjs snapshot save "$HOME/td-pg" --docker --pull postgres:17-alpine \

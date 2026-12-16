@@ -9,11 +9,12 @@ New captures use format 3. See [storage and migration](../docs/oci-snapshots.md)
 ## Try it
 
 Run from the repository root with dependencies installed and Node.js 22.15+
-with Zstandard support. The default image directory is `./dist`. To use a
-cached release after a normal first launch, set the path in each terminal.
+with Zstandard support. Snapshot commands look for a build in the package's
+`dist/` directory, then the release image cached by a normal first launch
+under `~/.cache/tinydock/dist/<version>`. They never download an image.
+Use `--dist DIR` to override `TD_DIST` for one command.
 
 ```sh
-export TD_DIST="$HOME/.cache/tinydock/dist/0.1.1"
 node tools/snapshot.mjs save "$HOME/td-docker" --docker
 node tools/snapshot.mjs restore "$HOME/td-docker"
 ```
@@ -43,7 +44,7 @@ damage and cannot authenticate snapshots.
 ## PostgreSQL example
 
 Install the host `psql` client. This example uses a free localhost port 5432.
-Keep the same `TD_DIST` and Node version for capture and restore.
+Keep the same VM image and Node version for capture and restore.
 
 ```sh
 node tools/snapshot.mjs save "$HOME/td-pg" --docker --pull postgres:17-alpine \
