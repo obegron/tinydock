@@ -23,7 +23,9 @@
   },
   "files": [
     "bin/",
-    "lib/"
+    "lib/",
+    "docs/*.md",
+    "tools/snapshot-probe.md"
   ],
   "engines": {
     "node": ">=22.15"
@@ -33,6 +35,7 @@
   },
   "scripts": {
     "test": "node --test",
+    "smoke:release": "node tools/release-smoke.mjs",
     "smoke": "node tools/smoke.mjs",
     "build": "./build.sh",
     "start": "node bin/tinydock.mjs"

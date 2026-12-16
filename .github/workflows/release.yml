@@ -23,17 +23,22 @@ jobs:
           v=$(node -p 'require("./package.json").version')
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != package.json v$v"; exit 1; }
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+
       - name: Kernel build tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential flex bison bc libelf-dev libssl-dev lz4 zstd
 
-      - name: Kernel
-        run: ./build.sh kernel
-
-      - name: Root filesystem
-        run: ./build.sh rootfs
+      - name: Build VM and fetch emulator for local testing
+        run: ./build.sh
 
       - name: Bundle
         run: ./build.sh bundle
+
+      - name: Check packaged CLI against the release bundle
+        run: npm run smoke:release
 
       - uses: actions/upload-artifact@v4
         with:

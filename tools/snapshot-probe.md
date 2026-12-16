@@ -2,8 +2,9 @@
 
 Save a running guest, exit Node, and restore the same guest in a fresh process.
 Each restore starts from the saved state. Changes made after restore disappear
-on exit. The CLI is available as `node bin/tinydock.mjs snapshot`. The shorter
-`node tools/snapshot.mjs` commands below use the same implementation.
+on exit. With an installed CLI, use `tinydock snapshot` in place of
+`node tools/snapshot.mjs` below. Examples that read setup scripts and
+the developer probes require a checkout.
 New captures use format 3. See [storage and migration](../docs/oci-snapshots.md).
 
 ## Try it

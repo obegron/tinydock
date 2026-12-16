@@ -1,0 +1,66 @@
+// Exercise the packaged image loader and CLI offline, outside the checkout.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pathToFileURL } from "node:url";
+
+const root = path.resolve(import.meta.dirname, "..");
+const out = path.resolve(process.argv[2] || "out");
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-release-"));
+const pkg = path.join(home, "package");
+const env = { ...process.env, HOME: home, USERPROFILE: home };
+delete env.TD_DIST;
+const run = (file, args, cwd = home) => execFileSync(file, args, {
+  cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], timeout: 120000,
+}).trim();
+
+try {
+  const name = run("npm", [
+    "pack", "--offline", "--ignore-scripts", "--loglevel=error",
+    "--cache", path.join(home, "npm"), "--pack-destination", home,
+  ], root);
+  run("tar", ["-xzf", name]);
+  // Use the checkout's locked dependencies without a second registry install.
+  fs.symlinkSync(path.join(root, "node_modules"), path.join(pkg, "node_modules"), "dir");
+  for (const guide of ["tools/snapshot-probe.md", "docs/oci-snapshots.md", "docs/snapshot-benchmarks.md"]) {
+    assert.ok(fs.statSync(path.join(pkg, guide)).size, guide);
+  }
+  const { resolveDist, RELEASE_URL } = await import(pathToFileURL(path.join(pkg, "lib/dist.mjs")));
+  const { version } = JSON.parse(fs.readFileSync(path.join(pkg, "package.json")));
+  const bundle = "tinydock-dist-" + version + ".tar.zst";
+  const files = new Map();
+  for (const file of [bundle, bundle + ".sha256"]) {
+    files.set(RELEASE_URL + "/v" + version + "/" + file, path.join(out, file));
+  }
+  for (const file of ["x86_64emu-wasm.js", "x86_64emu-wasm.wasm"]) {
+    files.set("https://bellard.org/jslinux/" + file, path.join(root, "dist", file));
+  }
+  // Serve only the local release inputs. Both emulator files must be
+  // requested separately because they must stay outside the release.
+  delete process.env.TINYDOCK_RELEASE_URL;
+  globalThis.fetch = async url => {
+    const file = files.get(url);
+    assert.ok(file, "Unexpected download " + url);
+    files.delete(url);
+    return new Response(Readable.toWeb(fs.createReadStream(file)));
+  };
+  await resolveDist({ packageRoot: pkg, version, cacheBase: path.join(home, ".cache", "tinydock", "dist") });
+  assert.equal(files.size, 0, "Expected separate bundle, checksum and emulator downloads");
+
+  const snapshot = (...args) => run(path.join(pkg, "bin/tinydock.mjs"), ["snapshot", ...args]);
+  snapshot("save", "./ready", "--exec", "echo hello >/tmp/marker");
+  const { id } = JSON.parse(snapshot("verify", "./ready"));
+  assert.match(id, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(snapshot("restore", "./ready", "--exec", "cat /tmp/marker && rm /tmp/marker"), "hello");
+  assert.equal(snapshot("restore", "./ready", "--exec", "cat /tmp/marker"), "hello");
+  const { revision } = JSON.parse(snapshot("pack", "./ready", "./packed"));
+  const packed = ["./packed", "--pack-digest", revision];
+  assert.equal(JSON.parse(snapshot("verify", ...packed)).id, id);
+  assert.equal(snapshot("restore", ...packed, "--exec", "cat /tmp/marker"), "hello");
+  console.log("Verified tinydock " + version + " bundle, packaged CLI and independent native and packed restores");
+} finally {
+  fs.rmSync(home, { recursive: true, force: true });
+}

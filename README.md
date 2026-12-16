@@ -174,9 +174,9 @@ Python 3, zstd and Node ≥ 22.15.
 ./build.sh bundle   # pack ./dist into out/tinydock-dist-<version>.tar.zst
 ```
 
-Releases: `.github/workflows/release.yml` builds the kernel and rootfs on
-GitHub Actions and attaches the bundle to the release when a `v<version>`
-tag matching `package.json` is pushed. The bundle's `NOTICE` lists the
+When you push a `v<version>` tag matching `package.json`, the release
+workflow builds the kernel and rootfs, tests the bundle with the packaged
+CLI, then attaches the bundle to the GitHub release. The bundle's `NOTICE` lists the
 third-party sources (Linux, Alpine package versions in `packages.txt`).
 
 - `kernel/tinydock.config`: config fragment on top of `allnoconfig`.
@@ -189,11 +189,14 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 
 ## Experimental VM snapshots
 
-The installed CLI can reuse the VM image cached by a previous launch of
-`tinydock`. Try saving a file inside a guest and reading it after a restore.
+Run `tinydock` once to cache the VM image and exit the guest. Use a new
+directory for each save. The following commands create a file inside the
+guest and read it back twice. Each restore starts from the saved state.
 
 ```sh
 tinydock snapshot save ./ready --exec 'echo hello >/tmp/marker'
+tinydock snapshot verify ./ready
+tinydock snapshot restore ./ready --exec 'cat /tmp/marker && rm /tmp/marker'
 tinydock snapshot restore ./ready --exec 'cat /tmp/marker'
 ```
 
@@ -215,7 +218,7 @@ Each restore starts from the saved data. Use only trusted, disposable RAM-only
 guests. Snapshots contain secrets. See the [snapshot guide](tools/snapshot-probe.md)
 for PostgreSQL login, port mapping, tests and compatibility limits.
 
-Use `node bin/tinydock.mjs snapshot --help` for storage commands. Native
+Use `tinydock snapshot --help` for storage commands. Native
 snapshots can be inspected, verified and copied without booting the guest. The
 [storage guide](docs/oci-snapshots.md) covers migration from format 2,
 local OCI layouts and digest-pinned transfers through OCI registries and
@@ -231,10 +234,17 @@ The [cache guide](docs/oci-snapshots.md#snapshot-cache) covers verification and 
 
 ## Tests
 
-Run `npm test` for the disk and worker tests. After building the image,
+Run `npm test` for the disk, worker and snapshot tests. After building the image,
 run `npm run smoke` to boot Docker, check its API, reboot into Alpine, and
 verify disk persistence and locking. To test a different image, use
 `npm run smoke -- /path/to/dist`. The test uses a temporary disk.
+
+After `./build.sh` and `./build.sh bundle`, run `npm run smoke:release`
+to check the release locally. It unpacks the npm tarball outside the
+checkout, reuses installed dependencies, and feeds the local bundle,
+checksum and emulator files through the packaged image loader. It then
+saves an Alpine guest and verifies and restores both native and packed
+snapshots. The test uses a temporary home directory and works offline.
 
 GitHub Actions runs the unit tests on pushes to main and pull requests.
 Starting the **test** workflow manually also builds the VM, restores Alpine
