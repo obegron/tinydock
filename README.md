@@ -244,9 +244,9 @@ Shared packs can retain secrets from earlier guests.
 Use `tinydock snapshot cache ls` to see cached revisions and disk usage.
 The [cache guide](docs/oci-snapshots.md#snapshot-cache) covers verification and removal.
 
-For offline backups, the development branch supports [encrypted snapshot
-exports](docs/snapshot-encryption.md) with a separate key file. Normal
-captures and remote pushes still contain plaintext guest data.
+The development branch supports [encrypted backups and transfers](docs/snapshot-encryption.md)
+with a separate key file. Use `push-encrypted` and `pull-encrypted` for OCI
+and S3. Normal saves and `push` still contain plaintext guest data.
 
 ### Snapshots from Node.js
 

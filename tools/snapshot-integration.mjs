@@ -33,6 +33,31 @@ function cli(...args) {
   }).trim();
 }
 
+function testEncrypted(marker, nativeRevision) {
+  const key = path.join(home, "private.key");
+  const dest = path.join(home, "recovered");
+  const encryptedTarget = s3 ? repo : repo + ":sealed";
+  cli("keygen", key);
+  const pushed = JSON.parse(cli("push-encrypted", native, encryptedTarget, "--key-file", key));
+  assert.deepEqual(Object.keys(pushed), ["revision"]);
+  const ref = repo + "@" + pushed.revision;
+  assert.throws(() => cli("pull-encrypted", encryptedTarget, dest, "--key-file", key), /trusted/);
+  assert.throws(() => cli("pull", ref), /Unsupported snapshot format|Unexpected OCI artifact/);
+  assert.throws(() => cli("pull-encrypted", repo + "@" + nativeRevision, dest, "--key-file", key),
+    /encrypted snapshot index|Unexpected OCI artifact|Oversized encrypted index/);
+  assert.ok(!fs.existsSync(dest));
+  const result = JSON.parse(cli("pull-encrypted", ref, dest, "--key-file", key));
+  assert.equal(result.source, pushed.revision);
+  assert.equal(result.revision, JSON.parse(cli("verify", native)).revision);
+  for (const name of ["manifest.json", "state", "memory"]) {
+    assert.ok(fs.readFileSync(path.join(dest, name)).equals(fs.readFileSync(path.join(native, name))));
+  }
+  assert.equal(cli("restore", dest, "--exec", "cat /tmp/saved"), marker);
+  assert.equal(JSON.parse(cli("inspect", target)).revision, nativeRevision);
+  assert.equal(JSON.parse(cli("cache", "du")).count, 0);
+  console.log("Encrypted pinned transfer, offline restore and format isolation passed");
+}
+
 function testPackedS3(marker, base, basePin) {
   const local = name => path.join(home, name);
   const nativeRevision = JSON.parse(cli("inspect", target)).revision;
@@ -88,6 +113,7 @@ try {
   assert.equal(pushed.id, copied.id);
   assert.equal(pushed.revision, s3 ? copied.source : copied.revision);
   assert.equal(JSON.parse(cli("inspect", target)).revision, pushed.revision);
+  testEncrypted(marker, pushed.revision);
   if (provider) {
     const secret = process.env.TINYDOCK_S3_SECRET_ACCESS_KEY;
     process.env.TINYDOCK_S3_SECRET_ACCESS_KEY = "0".repeat(64);

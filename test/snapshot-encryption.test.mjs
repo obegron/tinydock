@@ -133,3 +133,133 @@ test("CLI requires explicit key files and never silently falls back to plaintext
   cli("decrypt", dest, root + "/decoded", "--key-file", key, "--digest", revision);
   assert.equal(JSON.parse(cli("verify", root + "/decoded")).id, m.id);
 });
+
+test("encrypted S3 transfer sends only sealed files and preserves native storage", async t => {
+  const { pushEncrypted, pullEncrypted } = await import("tinydock");
+  const { root, source, m, keyFile, dest } = await fixture(t);
+  const target = "s3://tinydock/demo";
+  const objects = new Map();
+  const original = process.env;
+  process.env = { ...original, TINYDOCK_S3_ENDPOINT: "http://127.0.0.1:9000",
+    TINYDOCK_S3_ACCESS_KEY_ID: "test", TINYDOCK_S3_SECRET_ACCESS_KEY: "test" };
+  t.after(() => { process.env = original; });
+  t.mock.method(os, "tmpdir", () => root);
+  let cancel, fail = false;
+  const downloads = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const key = url.pathname;
+    assert.equal(url.origin, "http://127.0.0.1:9000");
+    assert.match(key, /^\/tinydock\/demo\/(blobs\/[a-f0-9]{64}|indexes\/[a-f0-9]{64}\.json)$/);
+    if (opts.method === "PUT") {
+      const body = Buffer.from(await new Response(opts.body).arrayBuffer());
+      assert.equal(sha(body), "sha256:" + opts.headers["x-amz-content-sha256"]);
+      for (const secret of [m.id, m.title, m.stateHash, Buffer.alloc(64, 42), fs.readFileSync(keyFile)]) {
+        assert.ok(!body.includes(secret));
+      }
+      if (fail && body.length > 1024 * 1024) return new Response(null, { status: 500 });
+      objects.set(key, body);
+      return new Response(null);
+    }
+    assert.equal(opts.method, "GET");
+    downloads.push(key);
+    if (key.includes("/blobs/")) cancel?.abort();
+    return new Response(objects.get(key));
+  });
+  const clean = () => {
+    assert.ok(!fs.readdirSync(root).some(n => n.startsWith("td-sealed-") || n.startsWith("out")));
+  };
+  await assert.rejects(pullEncrypted(target, dest, { keyFile }), /trusted/);
+  await assert.rejects(pushEncrypted(source, target + "@" + sha("x"), { keyFile }), /pinned/);
+  fail = true;
+  await assert.rejects(pushEncrypted(source, target, { keyFile }), /500/);
+  assert.ok(![...objects.keys()].some(k => k.includes("/indexes/")));
+  clean();
+  fail = false;
+  objects.clear();
+  const { revision } = await pushEncrypted(source, target, { keyFile });
+  const ref = target + "@" + revision;
+  const keys = [...objects.keys()];
+  assert.equal(keys.length, 4);
+  assert.equal(keys[3], "/tinydock/demo/indexes/" + revision.slice(7) + ".json");
+  cancel = new AbortController();
+  await assert.rejects(pullEncrypted(ref, dest, { keyFile, signal: cancel.signal }), /abort/i);
+  cancel = undefined;
+  clean();
+  for (const key of keys) {
+    const body = objects.get(key);
+    body[10] ^= 1;
+    await assert.rejects(pullEncrypted(ref, dest, { keyFile }), /mismatch|Corrupt/);
+    body[10] ^= 1;
+    clean();
+  }
+  await generateKey(root + "/wrong");
+  downloads.length = 0;
+  await assert.rejects(pullEncrypted(ref, dest, { keyFile: root + "/wrong" }), /authentication/);
+  assert.deepEqual(downloads, [keys[3], keys[0]]);
+  const invalid = JSON.parse(objects.get(keys[3]));
+  invalid.blobs[2].size++;
+  const bad = Buffer.from(JSON.stringify(invalid));
+  objects.set("/tinydock/demo/indexes/" + sha(bad).slice(7) + ".json", bad);
+  downloads.length = 0;
+  await assert.rejects(pullEncrypted(target + "@" + sha(bad), dest, { keyFile }), /size mismatch/);
+  assert.equal(downloads.length, 2);
+  clean();
+  const result = await pullEncrypted(ref, dest, { keyFile });
+  assert.equal(result.source, revision);
+  for (const name of fs.readdirSync(source)) {
+    assert.ok(fs.readFileSync(dest + "/" + name).equals(fs.readFileSync(source + "/" + name)));
+  }
+});
+
+test("encrypted transport refuses unknown formats, unsafe roles and oversized descriptors", async () => {
+  const { parseSealedIndex } = await import("../lib/snapshot/encrypted-transfer.mjs");
+  const blobs = ["manifest", "state", "memory"].map(role => ({ role, digest: sha(role), size: 128 }));
+  const parse = () => parseSealedIndex(Buffer.from(JSON.stringify({ format: "TDSEAL01", blobs })));
+  assert.deepEqual(parse(), { blobs });
+  assert.throws(() => parseSealedIndex(Buffer.from('{"format":3}')), /encrypted snapshot/);
+  blobs[2].role = "../memory";
+  assert.throws(parse, /descriptor/);
+  blobs[2].role = "memory";
+  blobs[2].size = 2 ** 32;
+  assert.throws(parse, /descriptor/);
+});
+
+test("encrypted OCI publication omits guest annotations and authenticates layer descriptors", async t => {
+  const { pushEncrypted, pullEncrypted } = await import("tinydock");
+  const { root, source, m, keyFile, dest } = await fixture(t);
+  const repo = "oci://localhost:5000/demo";
+  const objects = new Map();
+  let manifest;
+  t.mock.method(os, "tmpdir", () => root);
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const name = url.pathname.split("/").at(-1);
+    if (opts.method === "HEAD") return new Response(null, { status: 404 });
+    if (opts.method === "POST") return new Response(null, { status: 202,
+      headers: { location: "/v2/demo/blobs/uploads/session" } });
+    if (opts.method === "PUT") {
+      const body = Buffer.from(await new Response(opts.body).arrayBuffer());
+      const pin = sha(body);
+      for (const secret of [m.id, m.title, m.stateHash, Buffer.alloc(64, 42), fs.readFileSync(keyFile)]) {
+        assert.ok(!body.includes(secret));
+      }
+      if (name === "session") assert.equal(url.searchParams.get("digest"), pin);
+      else manifest = JSON.parse(body);
+      objects.set(pin, body);
+      return new Response(null, { status: 201, headers: { "docker-content-digest": pin } });
+    }
+    assert.equal(opts.method, "GET");
+    return new Response(objects.get(name));
+  });
+  const { revision } = await pushEncrypted(source, repo + ":sealed", { keyFile });
+  assert.equal(manifest.annotations, undefined);
+  assert.match(manifest.artifactType, /encrypted/);
+  assert.equal(manifest.layers.length, 3);
+  assert.equal(objects.size, 5);
+  manifest.layers.reverse();
+  const bad = Buffer.from(JSON.stringify(manifest));
+  objects.set(sha(bad), bad);
+  await assert.rejects(pullEncrypted(repo + "@" + sha(bad), dest, { keyFile }), /layer mismatch/);
+  assert.ok(!fs.existsSync(dest));
+  await pullEncrypted(repo + "@" + revision, dest, { keyFile });
+  assert.ok(fs.readFileSync(dest + "/memory").equals(fs.readFileSync(source + "/memory")));
+});

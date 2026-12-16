@@ -1,10 +1,13 @@
 # Snapshot storage, OCI and S3
 
 Experimental. Only use trusted, disposable RAM-only guests. Anyone with
-snapshot access can read guest memory, application data, keys and passwords.
+plaintext snapshot access can read guest memory, application data, keys and passwords.
 Restores reuse kernel identity, credentials and random state. Avoid concurrent
 clones, production workloads and public registries. A digest verifies bytes.
 Obtain the digest from a publisher you trust over a separate trusted channel.
+
+The standard `push` command uploads plaintext snapshot content. For
+client-side encryption, see [encrypted OCI and S3 transfers](snapshot-encryption.md#encrypted-oci-and-s3-transfers).
 
 ## Commands
 
@@ -81,7 +84,7 @@ After a failure, retry the same command. OCI uploads skip existing blobs. Failed
 downloads restart from scratch. Forced termination can leave private
 `.partial-*` directories. Remove abandoned partial directories after confirming
 no transfer is using them. There is no automatic eviction, signature
-verification, client-side encryption or arbitrary plugin loading.
+verification or arbitrary plugin loading.
 
 ## S3-compatible storage
 

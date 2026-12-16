@@ -48,11 +48,63 @@ const sealed = await encrypt("./ready", "./backup", { keyFile });
 await decrypt(sealed.path, "./recovered-copy", { keyFile, digest: sealed.revision });
 ```
 
+## Encrypted OCI and S3 transfers
+
+Use the key from the offline example. Configure a [private OCI
+registry](oci-snapshots.md#private-registry-pilot) or
+[S3-compatible store](oci-snapshots.md#s3-compatible-storage). Both commands
+contact the storage service. Neither requires a VM image or starts the guest.
+
+```sh
+tinydock snapshot push-encrypted ./ready oci://registry.example.org/team/fixture:sealed --key-file "$key"
+# Set OCI_PIN to the full revision returned by the command above.
+tinydock snapshot pull-encrypted "oci://registry.example.org/team/fixture@$OCI_PIN" ./from-oci --key-file "$key"
+
+tinydock snapshot push-encrypted ./ready s3://my-private-bucket/fixtures/demo --key-file "$key"
+# Set S3_PIN to the full revision returned by this S3 push.
+tinydock snapshot pull-encrypted "s3://my-private-bucket/fixtures/demo@$S3_PIN" ./from-s3 --key-file "$key"
+```
+
+Push takes a native snapshot, cached revision or alias, encrypts it locally
+and returns a remote `revision`. Each push generates a new revision. Record
+it separately and pass it to the recipient through a trusted channel. It
+differs from both the offline encrypted digest and the native snapshot ID.
+Keep the key separate from the remote store.
+
+Pull requires the pinned remote reference and a new local directory.
+It verifies the encrypted manifest with the key before downloading the
+larger payloads. It checks ciphertext digests, authentication tags and
+original payload digests before publishing the **plaintext** directory.
+It leaves the native cache alone. The result includes `source` (remote
+pin), `revision` (native manifest digest) and `path`. Restore separately
+with a compatible VM image.
+
+```js
+import { pushEncrypted, pullEncrypted } from "tinydock";
+
+const keyFile = process.env.HOME + "/.tinydock/keys/test-guest.key";
+const target = "s3://my-private-bucket/fixtures/demo";
+const { revision } = await pushEncrypted("./ready", target, { keyFile });
+await pullEncrypted(target + "@" + revision, "./local-copy", { keyFile });
+```
+
+Both functions also accept `signal`. Allow temporary disk space for
+one encrypted copy during transfer, plus the recovered files during pull.
+Normal cancellation and errors clean up local staging. An interrupted
+push can leave unreferenced ciphertext blobs in storage.
+
+The public transport index identifies TDSEAL01 and lists ciphertext roles,
+sizes and SHA-256 digests. OCI uses a distinct encrypted artifact type with
+three layers and omits the native guest annotations. A push can move the
+specified tag. S3 writes content-addressed blobs and an immutable index,
+leaving the native `manifest.json` unchanged. Repository names, tags and
+prefixes are visible. Choose names that reveal no sensitive details.
+
 ## Boundaries
 
 - The input can be a native format 3 directory, cached revision or alias
-  to either. Image files and network access are unnecessary. Packed inputs,
-  direct encrypted restores and encrypted registry transfers are unsupported.
+  to either. Local export and recovery need no network access or VM image.
+  Packed inputs and direct encrypted restores are unsupported.
   Normal save, copy, pack and push commands still use plaintext.
 - Exporting leaves the original files untouched. Decryption creates plaintext.
   Use trusted local paths and private parent directories. Normal failures and
