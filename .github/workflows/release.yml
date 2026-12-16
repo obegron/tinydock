@@ -51,5 +51,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=${GITHUB_REF_NAME#v}
+          notes=out/NOTICE.txt
+          if [ -f "releases/$GITHUB_REF_NAME.md" ]; then
+            notes="$RUNNER_TEMP/release.md"
+            cat "releases/$GITHUB_REF_NAME.md" > "$notes"
+            printf '\n## VM image notice\n\n' >> "$notes"
+            cat out/NOTICE.txt >> "$notes"
+          fi
           gh release create "$GITHUB_REF_NAME" out/tinydock-dist-$v.tar.zst out/tinydock-dist-$v.tar.zst.sha256 out/NOTICE.txt \
-            --title "tinydock $GITHUB_REF_NAME" --notes-file out/NOTICE.txt
+            --title "tinydock $GITHUB_REF_NAME" --notes-file "$notes"

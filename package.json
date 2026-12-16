@@ -1,6 +1,6 @@
 {
   "name": "tinydock",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Docker Engine in an emulated x86_64 PC (Bellard's JSLinux wasm emulator), run headless from Node: no root, no KVM, no host kernel features",
   "keywords": [
     "docker",
@@ -24,6 +24,7 @@
   "files": [
     "bin/",
     "lib/",
+    "ROADMAP.md",
     "docs/*.md",
     "tools/snapshot-probe.md"
   ],

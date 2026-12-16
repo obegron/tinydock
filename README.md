@@ -232,6 +232,8 @@ Shared packs can retain secrets from earlier guests.
 Use `tinydock snapshot cache ls` to see cached revisions and disk usage.
 The [cache guide](docs/oci-snapshots.md#snapshot-cache) covers verification and removal.
 
+See the [roadmap](ROADMAP.md) for ideas under consideration after v0.2.0.
+
 ## Tests
 
 Run `npm test` for the disk, worker and snapshot tests. After building the image,

@@ -489,3 +489,23 @@ test("restore skips matching RAM and clears a dirty last byte even in a zero fra
     assert.equal(heap[state.size - 1], 0);
   }
 });
+
+test("snapshot help and argument errors work without a guest image", () => {
+  const cli = (...args) => execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
+    { encoding: "utf8", stdio: "pipe", env: { ...process.env, TD_DIST: "/missing" } });
+  assert.match(cli("-h"), /snapshot restore/);
+  for (const [args, expected] of [
+    [["save", "dir", "--pull", "alpine"], /--pull requires save --docker/],
+    [["restore", "--unknown"], /Unknown option/],
+    [["cache", "clear"], /cache ls, du or rm/],
+    [["pack", "dir", "out", "--base", "base"], /--base-digest/],
+  ]) {
+    assert.throws(() => cli(...args), error => {
+      assert.equal(error.status, 1);
+      assert.match(error.stderr, expected);
+      assert.match(error.stderr, /snapshot --help/);
+      assert.doesNotMatch(error.stderr, /at file:/);
+      return true;
+    });
+  }
+});
