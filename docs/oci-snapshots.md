@@ -6,7 +6,11 @@ Restores reuse kernel identity, credentials and random state. Avoid concurrent
 clones, production workloads and public registries. A digest verifies bytes.
 Obtain the digest from a publisher you trust over a separate trusted channel.
 
-The standard `push` command uploads plaintext snapshot content. For
+The standard `push` command uploads plaintext snapshot content. Native and
+OCI layout pushes first verify a private copy in the system temporary
+directory. Allow space for one snapshot and use a trusted temporary
+filesystem suitable for guest secrets. Normal failures remove this copy.
+A crash can leave a `td-push-*` directory containing plaintext. For
 client-side encryption, see [encrypted OCI and S3 transfers](snapshot-encryption.md#encrypted-oci-and-s3-transfers).
 
 ## Commands

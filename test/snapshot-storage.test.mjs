@@ -577,3 +577,30 @@ test("packed aliases keep their digest through inspection and full verification"
   assert.deepEqual(await unalias("demo"), entry);
   assert.ok(fs.existsSync(table));
 });
+
+test("malformed registry tokens are rejected without echoing their contents", t => {
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { ...env, TINYDOCK_REGISTRY_HOST: "example.org", TINYDOCK_REGISTRY_TOKEN: "private\nvalue" };
+  assert.throws(() => registry("oci://example.org/demo:test"), { message: "Invalid registry token" });
+});
+
+test("plaintext push uses only verified bytes when the source changes during upload", async t => {
+  const { dir, m } = fixture(t);
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { ...env, TINYDOCK_S3_ACCESS_KEY_ID: "test", TINYDOCK_S3_SECRET_ACCESS_KEY: "test" };
+  t.mock.method(os, "tmpdir", () => dir);
+  const file = dir + "/memory";
+  const original = fs.readFileSync(file);
+  let uploaded;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    fs.writeFileSync(file, Buffer.alloc(original.length, 13));
+    const bytes = Buffer.from(await new Response(opts.body).arrayBuffer());
+    if (url.pathname.endsWith(m.blobs[1].digest.slice(7))) uploaded = bytes;
+    return new Response(null);
+  });
+  await storageCommand(["push", dir, "s3://tinydock/demo"]);
+  assert.deepEqual(uploaded, original);
+  assert.ok(!fs.readdirSync(dir).some(name => name.startsWith("td-push-")));
+});

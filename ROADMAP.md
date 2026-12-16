@@ -8,7 +8,8 @@ The following items are candidates for future releases.
 
 ## Privacy and performance
 
-- **Encryption review and storage support.** Seek external review of the
+- **Encryption review and storage support.** Follow the
+  [internal review](docs/snapshot-security-review.md) with external review of the
   experimental format. Evaluate remote key rotation and
   how to avoid exposing retained chunks when exporting shared packs.
 - **Incremental capture.** Investigate tracking changed memory during execution

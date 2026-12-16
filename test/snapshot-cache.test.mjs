@@ -31,7 +31,7 @@ test("cached operations use the exact bytes verified against their S3 or OCI pin
     emulator: digest(JSON.stringify(emulator)), image: "b".repeat(64), docker: false, ip: "" },
     state, (_, length) => Buffer.alloc(length));
   const index = Buffer.from(JSON.stringify(manifest));
-  const originalRead = fs.readFileSync;
+  const originalOpen = fs.openSync, originalClose = fs.closeSync;
   for (const source of [index, envelope(index)]) {
     const pin = sha(source);
     const dir = cachePath(pin);
@@ -46,17 +46,31 @@ test("cached operations use the exact bytes verified against their S3 or OCI pin
     await assert.rejects(alias("ambiguous", pin, { packDigest: pin }), /pack digest/);
     const verified = await storageCommand(["verify", "@" + name], "", new AbortController().signal);
     assert.equal(verified.revision, pin);
-    let reads = 0;
-    const intercept = t.mock.method(fs, "readFileSync", (target, ...args) => {
-      const data = originalRead(target, ...args);
-      if (target === file && ++reads === 1) {
-        fs.writeFileSync(file, JSON.stringify({ ...manifest, title: "replacement" }));
+    const memory = path.join(dir, "memory");
+    const bytes = fs.readFileSync(memory);
+    fs.writeFileSync(memory, Buffer.alloc(bytes.length, 13));
+    const network = t.mock.method(globalThis, "fetch", () => assert.fail("Unverified upload"));
+    await assert.rejects(storageCommand(["push", "@" + name, "oci://example.org/demo:test"]), /Corrupt memory/);
+    assert.equal(network.mock.callCount(), 0);
+    network.mock.restore();
+    fs.writeFileSync(memory, bytes);
+    let reads = 0, manifestFd;
+    const opened = t.mock.method(fs, "openSync", (target, ...args) => {
+      const fd = originalOpen(target, ...args);
+      if (target === file) manifestFd = fd;
+      return fd;
+    });
+    const intercept = t.mock.method(fs, "closeSync", fd => {
+      originalClose(fd);
+      if (fd === manifestFd) {
+        manifestFd = undefined;
+        if (++reads === 1) fs.writeFileSync(file, JSON.stringify({ ...manifest, title: "replacement" }));
       }
-      return data;
     });
     const output = dir + "-copy";
     const result = await storageCommand(["copy", pin, output], "", new AbortController().signal);
     intercept.mock.restore();
+    opened.mock.restore();
     assert.equal(reads, 1);
     assert.equal(result.source, pin);
     assert.deepEqual(fs.readFileSync(path.join(output, "manifest.json")), index);

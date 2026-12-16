@@ -365,3 +365,21 @@ test("rotation creates a new sealed export and leaves the original intact", asyn
   await assert.rejects(rekey(sealed, root + "/broken", options), /authentication/);
   assert.ok(!fs.readdirSync(root).some(n => n.startsWith("broken")));
 });
+
+test("TDSEAL01 reads an independent Python cryptography reference export", async t => {
+  // Python cryptography 51.0.1 HKDF(SHA256) and AESGCM. Key bytes 0..31,
+  // salt 32..63, one record per role. Payloads are opaque test strings.
+  const vector = JSON.parse(fs.readFileSync(new URL("./fixtures/tdseal01.json", import.meta.url)));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-vector-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const keyFile = dir + "/key";
+  fs.writeFileSync(keyFile, Buffer.from(Array.from({ length: 32 }, (_, i) => i)), { mode: 0o600 });
+  for (const [role, bytes] of Object.entries(vector)) {
+    fs.writeFileSync(dir + "/" + role + ".enc", Buffer.from(bytes, "base64"));
+  }
+  const result = await decrypt(dir, dir + "/out", { keyFile });
+  assert.equal(result.revision, "sha256:f02ba681f0565d1641b98daf1ab8d96cce54ee59bd0e59a3475a31b5cc87ecbc");
+  for (const role of ["state", "memory"]) {
+    assert.equal(fs.readFileSync(result.path + "/" + role, "utf8"), role);
+  }
+});

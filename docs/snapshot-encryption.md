@@ -1,8 +1,8 @@
 # Encrypted snapshot exports
 
 Experimental, available after v0.2.0. Use only disposable test guests.
-This format has had an internal design and code review. It has not had an
-external security audit.
+See the [internal security review](snapshot-security-review.md) for scope
+and limitations. This format has not had an external security audit.
 
 ## Export and recover a snapshot
 
@@ -157,7 +157,10 @@ prefixes are visible. Choose names that reveal no sensitive details.
 ## Experimental TDSEAL01 format
 
 The key file holds 32 random bytes. It is not a password. The generator
-uses exclusive creation and requests mode 0600. The output directory is
+uses exclusive creation and requests mode 0600. Keep imported keys private
+as well. Use `chmod 600` on POSIX or restrict access to your account with
+filesystem permissions. Tinydock does not enforce imported key permissions.
+The output directory is
 private. Use a new directory for every export.
 
 `manifest.enc` begins with the ASCII bytes `TDSEAL01` and 32 random salt

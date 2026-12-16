@@ -100,3 +100,12 @@ test("S3 pack reuse needs matching metadata and length, and signs the metadata o
   status = 503;
   await assert.rejects(writer.hasBlob(desc), /HEAD .*503/);
 });
+
+test("S3 rejects invalid credential headers without echoing their contents", async t => {
+  const request = t.mock.method(globalThis, "fetch", () => assert.fail("Unexpected request"));
+  for (const field of ["TINYDOCK_S3_ACCESS_KEY_ID", "TINYDOCK_S3_SESSION_TOKEN"]) {
+    const store = s3(ref, { ...env, [field]: "private\nvalue" });
+    await assert.rejects(store.resolve(), { message: "Invalid S3 credential header" });
+  }
+  assert.equal(request.mock.callCount(), 0);
+});
