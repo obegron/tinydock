@@ -70,7 +70,11 @@ try {
   assert.equal(snapshot("restore", "./ready", "--exec", "cat /tmp/marker"), "hello");
   snapshot("keygen", "private.key");
   const sealed = JSON.parse(snapshot("encrypt", "@cached", "sealed", "--key-file", "private.key"));
-  const opened = JSON.parse(snapshot("decrypt", "sealed", "opened", "--key-file", "private.key", "--digest", sealed.revision));
+  snapshot("keygen", "next.key");
+  const rotated = JSON.parse(snapshot("rekey", "sealed", "rotated", "--key-file", "private.key",
+    "--new-key-file", "next.key", "--digest", sealed.revision));
+  assert.notEqual(rotated.revision, sealed.revision);
+  const opened = JSON.parse(snapshot("decrypt", "rotated", "opened", "--key-file", "next.key", "--digest", rotated.revision));
   assert.equal(opened.revision, native);
   assert.equal(snapshot("restore", "opened", "--exec", "cat /tmp/marker"), "hello");
   const { revision } = JSON.parse(snapshot("pack", "./ready", "./packed"));

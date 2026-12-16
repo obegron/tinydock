@@ -132,6 +132,16 @@ test("CLI requires explicit key files and never silently falls back to plaintext
   const { revision } = JSON.parse(output);
   cli("decrypt", dest, root + "/decoded", "--key-file", key, "--digest", revision);
   assert.equal(JSON.parse(cli("verify", root + "/decoded")).id, m.id);
+  const next = root + "/next-key";
+  const rotated = root + "/rotated";
+  cli("keygen", next);
+  assert.throws(() => cli("rekey", dest, rotated, "--key-file", key), /--new-key-file/);
+  assert.throws(() => cli("decrypt", dest, rotated, "--key-file", key, "--new-key-file", next), /--new-key-file/);
+  const result = JSON.parse(cli("rekey", dest, rotated, "--key-file", key,
+    "--new-key-file", next, "--digest", revision));
+  assert.notEqual(result.revision, revision);
+  cli("decrypt", rotated, root + "/opened", "--key-file", next, "--digest", result.revision);
+  assert.equal(JSON.parse(cli("verify", root + "/opened")).id, m.id);
 });
 
 test("encrypted S3 transfer sends only sealed files and preserves native storage", async t => {
@@ -262,4 +272,39 @@ test("encrypted OCI publication omits guest annotations and authenticates layer 
   assert.ok(!fs.existsSync(dest));
   await pullEncrypted(repo + "@" + revision, dest, { keyFile });
   assert.ok(fs.readFileSync(dest + "/memory").equals(fs.readFileSync(source + "/memory")));
+});
+
+test("rotation creates a new sealed export and leaves the original intact", async t => {
+  const { rekey } = await import("tinydock");
+  const { root, source, keyFile, sealed, revision, dest } = await fixture(t);
+  const newKeyFile = root + "/next";
+  fs.copyFileSync(keyFile, newKeyFile);
+  await assert.rejects(rekey(sealed, dest, { keyFile, newKeyFile }), /different key/);
+  fs.unlinkSync(newKeyFile);
+  await generateKey(newKeyFile);
+  const options = { keyFile, newKeyFile, digest: revision };
+  await assert.rejects(rekey(sealed, dest, { ...options, digest: sha("other") }), /revision mismatch/);
+  const controller = new AbortController();
+  const pending = rekey(sealed, dest, { ...options, signal: controller.signal });
+  setImmediate(() => controller.abort());
+  await assert.rejects(pending, /abort/i);
+  assert.ok(!fs.readdirSync(root).some(n => n.startsWith("out")));
+  const rotated = await rekey(sealed, dest, options);
+  assert.notEqual(rotated.revision, revision);
+  assert.deepEqual(fs.readdirSync(dest).sort(), ["manifest.enc", "memory.enc", "state.enc"]);
+  await assert.rejects(decrypt(dest, root + "/opened", { keyFile }), /authentication/);
+  await decrypt(dest, root + "/opened", { keyFile: newKeyFile, digest: rotated.revision });
+  await decrypt(sealed, root + "/original", { keyFile, digest: revision });
+  for (const name of fs.readdirSync(source)) {
+    const expected = fs.readFileSync(source + "/" + name);
+    for (const dir of ["opened", "original"]) {
+      assert.ok(fs.readFileSync(root + "/" + dir + "/" + name).equals(expected));
+    }
+  }
+  const memory = sealed + "/memory.enc";
+  const bytes = fs.readFileSync(memory);
+  bytes[bytes.length - 1] ^= 1;
+  fs.writeFileSync(memory, bytes);
+  await assert.rejects(rekey(sealed, root + "/broken", options), /authentication/);
+  assert.ok(!fs.readdirSync(root).some(n => n.startsWith("broken")));
 });

@@ -48,6 +48,38 @@ const sealed = await encrypt("./ready", "./backup", { keyFile });
 await decrypt(sealed.path, "./recovered-copy", { keyFile, digest: sealed.revision });
 ```
 
+## Rotate the key for a local export
+
+Generate a different key outside the repository and back it up separately.
+Use the original export's trusted revision as the optional `--digest` pin.
+
+```sh
+next="$HOME/.tinydock/keys/test-guest-next.key"
+tinydock snapshot keygen "$next"
+tinydock snapshot rekey ./sealed ./rotated --key-file "$key" --new-key-file "$next" --digest "$SEALED_DIGEST"
+```
+
+The Node.js API accepts the same two key files and an optional abort signal.
+
+```js
+import { rekey } from "tinydock";
+
+const keys = process.env.HOME + "/.tinydock/keys";
+const rotated = await rekey("./sealed", "./rotated", {
+  keyFile: keys + "/test-guest.key",
+  newKeyFile: keys + "/test-guest-next.key",
+  digest: process.env.SEALED_DIGEST,
+});
+console.log(rotated.revision);
+```
+
+Rotation authenticates each record and re-encrypts it in memory without
+writing a plaintext snapshot to disk. It requires a new destination and
+leaves the original export intact. Save the new revision in a trusted
+location and test recovery with the new key before retiring the old one.
+Anyone holding the old key can still read old copies, including remote
+backups. This command only rotates local exports.
+
 ## Encrypted OCI and S3 transfers
 
 Use the key from the offline example. Configure a [private OCI
