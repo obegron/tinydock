@@ -20,4 +20,5 @@ function allocate(size) {
 
 const start = performance.now();
 const state = packed ? decodePacked(dir, pin, manifest, allocate) : decode(dir, manifest, allocate);
-console.log(JSON.stringify({ packed, heap: state.size, decodeMs: Math.round(performance.now() - start) }));
+console.log(JSON.stringify({ packed, heap: state.size, peakKiB: process.resourceUsage().maxRSS,
+  decodeMs: Math.round(performance.now() - start) }));

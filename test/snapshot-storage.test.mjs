@@ -465,3 +465,27 @@ test("snapshot inspect drains large JSON output through a pipe", t => {
   });
   assert.deepEqual(JSON.parse(result).manifest, extended);
 });
+
+test("restore skips matching RAM and clears a dirty last byte even in a zero frame", async t => {
+  const { pack } = await import("../lib/snapshot/packs.mjs");
+  const { decodePacked } = await import("../lib/snapshot/codec.mjs");
+  const { dir, state, m } = fixture(t);
+  const source = dir + "/zero";
+  fs.mkdirSync(source);
+  const manifest = encode(source, m, state, (_, length) => Buffer.alloc(length));
+  fs.writeFileSync(source + "/manifest.json", JSON.stringify(manifest));
+  const dest = dir + "/packed";
+  const { revision } = await pack(source, dest);
+  for (const restore of [
+    allocate => decode(source, manifest, allocate),
+    allocate => decodePacked(dest, revision, manifest, allocate),
+  ]) {
+    const heap = new Uint8Array(new WebAssembly.Memory({ initial: state.size / 65536 }).buffer);
+    heap[state.size - 1] = 42;
+    const writes = t.mock.method(heap, "set");
+    assert.deepEqual(restore(() => heap), state);
+    assert.equal(writes.mock.callCount(), 1);
+    assert.equal(writes.mock.calls[0].arguments[1], block);
+    assert.equal(heap[state.size - 1], 0);
+  }
+});

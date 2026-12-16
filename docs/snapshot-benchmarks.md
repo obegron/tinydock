@@ -288,3 +288,39 @@ restore about 0.52 s behind it. The profiles attributed roughly 1.8 s of
 packed decode and 1.2 s of native decode to hash updates. These are sample
 estimates from a single host. Recheck with representative workloads before
 trading away integrity checks or changing the default format.
+
+## Skipping identical RAM writes
+
+A restore compares each decoded RAM frame (native) or chunk (packed) with
+the corresponding bytes in the paused WASM heap. If they match, the decoder
+skips the write. This lets the OS leave untouched zero pages unallocated.
+If even the last byte differs, the decoder writes the entire range.
+All compressed and decoded checksums still apply.
+
+The migrated PostgreSQL fixture had 196 entirely zero 4 MiB RAM frames.
+The table compares commit `6a6132e` with this change on local tmpfs. For each
+path and build, the decode probe ran twice in fresh processes. The values
+are arithmetic means. The probe reports peak process RSS as `peakKiB`,
+including state, buffers and runtime overhead. It stops before the guest
+runs, so this measures decode memory use only.
+
+| Restore path | Decode before | Decode after | Peak RSS before | Peak RSS after |
+| --- | ---: | ---: | ---: | ---: |
+| Native | 3.244 s | 3.072 s | 2,131 MiB | 1,295 MiB |
+| Direct packed | 3.769 s | 3.615 s | 2,094 MiB | 1,298 MiB |
+
+Savings depend on how much of the saved heap matches the initial heap.
+A guest that has written to most of its memory may see little benefit.
+
+For the end-to-end check, the host PostgreSQL probe ran in build order
+before, after, after, before. Each round exercised native and packed
+restores twice each. All 16 restores passed. Each pair verified database
+identity, a committed update and insert from a separate connection, and
+the original saved data on the second restore.
+
+| Restore path | Median first SQL before | Median first SQL after |
+| --- | ---: | ---: |
+| Native | 5.188 s | 4.993 s |
+| Direct packed | 5.712 s | 5.549 s |
+
+These four samples per build and path describe one fixture on one host.
