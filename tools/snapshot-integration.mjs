@@ -40,7 +40,18 @@ function testPackedS3(marker, base, basePin) {
   const packed = JSON.parse(cli("pack", local("next"), local("related"),
     "--base", base, "--base-digest", basePin));
   const pin = packed.revision;
-  const pushed = JSON.parse(cli("push", local("related"), target, "--pack-digest", pin));
+  const push = (dir, digest) => JSON.parse(cli("push", dir, target, "--pack-digest", digest));
+  const first = push(base, basePin);
+  assert.equal(first.skippedObjects, 0);
+  const pushed = push(local("related"), pin);
+  assert.equal(pushed.bytes, packed.newBytes);
+  assert.equal(pushed.skippedBytes, packed.sharedBytes);
+  const repeated = push(local("related"), pin);
+  assert.equal(repeated.bytes, 0);
+  assert.equal(repeated.objects, 0);
+  assert.equal(repeated.skippedObjects, packed.packs + 1);
+  console.log("Packed S3 pushes", JSON.stringify({ firstBytes: first.bytes,
+    nextBytes: pushed.bytes, reusedBytes: pushed.skippedBytes, repeatBytes: repeated.bytes }));
   assert.equal(pushed.revision, pin);
   assert.equal(pushed.id, packed.id);
   assert.equal(JSON.parse(cli("inspect", target)).revision, nativeRevision);
@@ -51,11 +62,14 @@ function testPackedS3(marker, base, basePin) {
   const warm = JSON.parse(cli("pull", pinned, "--pack-dir", local("warm"),
     "--base", base, "--base-digest", basePin));
   const end = performance.now();
-  assert.equal(cold.bytes, pushed.bytes);
+  assert.equal(cold.bytes, pushed.bytes + pushed.skippedBytes);
   assert.equal(warm.bytes, packed.newBytes);
   assert.equal(warm.sharedBytes, cold.bytes - warm.bytes);
   assert.ok(warm.sharedBytes > 0);
   assert.equal(JSON.parse(cli("verify", cold.path, "--pack-digest", pin)).id, packed.id);
+  const forced = JSON.parse(cli("push", local("related"), target, "--pack-digest", pin, "--reupload"));
+  assert.equal(forced.bytes, pushed.bytes + pushed.skippedBytes);
+  assert.equal(forced.skippedObjects, 0);
   assert.throws(() => cli("pull", pinned, "--pack-dir", cold.path), /Destination exists/);
   console.log("Packed S3 pulls", JSON.stringify({ coldBytes: cold.bytes, warmBytes: warm.bytes,
     coldMs: Math.round(middle - started), warmMs: Math.round(end - middle) }));

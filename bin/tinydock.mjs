@@ -16,6 +16,9 @@ import { resolveDist } from "../lib/dist.mjs";
 if (process.argv[2] === "snapshot") {
   process.argv.splice(2, 1);
   await import("../lib/snapshot/cli.mjs");
+  // Drain piped JSON and guest output before stopping the launcher.
+  await Promise.all([process.stdout, process.stderr].map(stream =>
+    new Promise(resolve => stream.write("", resolve))));
   process.exit(process.exitCode ?? 0);
 }
 

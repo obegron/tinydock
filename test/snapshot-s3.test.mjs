@@ -66,3 +66,37 @@ test("S3 publishes the moving prefix only after the pinned index succeeds", asyn
   assert.equal(await writer.publish(index), sha(index));
   assert.deepEqual(calls, [immutable, immutable, "/tinydock/demo/manifest.json"]);
 });
+
+test("S3 pack reuse needs matching metadata and length, and signs the metadata on PUT", async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const body = Buffer.from("example");
+  const desc = { digest: sha(body), size: body.length };
+  const writer = s3(ref, env);
+  const marker = "x-amz-meta-tinydock-sha256";
+  let status = 200;
+  const headers = { "content-length": String(body.length) };
+  globalThis.fetch = async (url, opts) => {
+    assert.equal(url.pathname, "/tinydock/demo/blobs/" + desc.digest.slice(7));
+    assert.equal(opts.redirect, "error");
+    if (opts.method === "PUT") {
+      assert.equal(opts.headers[marker], desc.digest);
+      assert.match(opts.headers.authorization, /SignedHeaders=[^,]*x-amz-meta-tinydock-sha256/);
+      headers[marker] = opts.headers[marker];
+      return new Response(null);
+    }
+    assert.equal(opts.method, "HEAD");
+    assert.equal(opts.headers["x-amz-content-sha256"], digest(""));
+    return new Response(null, { status, headers });
+  };
+  assert.equal(await writer.hasBlob(desc), false);
+  await writer.put(desc, body);
+  assert.equal(await writer.hasBlob(desc), true);
+  assert.equal(await writer.hasBlob({ ...desc, size: 2 }), false);
+  headers[marker] = sha("another");
+  assert.equal(await writer.hasBlob(desc), false);
+  headers[marker] = desc.digest;
+  for (status of [403, 404]) assert.equal(await writer.hasBlob(desc), false);
+  status = 503;
+  await assert.rejects(writer.hasBlob(desc), /HEAD .*503/);
+});

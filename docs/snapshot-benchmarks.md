@@ -147,7 +147,8 @@ original bytes, transfer fails before publishing the native destination.
 The benchmark compares the manifest, state and memory byte for byte and
 boots the reconstructed guest. A warm pull starts with the base packs
 available locally. A cold pull starts with none. Both fetch and validate
-the pinned table. Upload always sends all referenced packs in this trial.
+the pinned table. This trial predated incremental uploads and sent
+all referenced packs.
 
 ### Reproduce the RustFS comparison
 
@@ -239,3 +240,51 @@ use the pack revision and a free host port.
 ```sh
 node tools/postgres-probe.mjs ./pg-packed 35432 "$PACK_DIGEST"
 ```
+
+## Incremental upload and restore profiling
+
+The S3 integration test now uploads a base Alpine capture and a related
+capture to one prefix, repeats the second push, then downloads and checks
+the result. In one local run, Garage reused 17,204,224 bytes and uploaded
+2,360,838 bytes on the second push. RustFS reused 17,195,644 bytes and
+uploaded 2,361,100 bytes. Both repeated pushes sent zero object bodies.
+The counters exclude HEAD requests, HTTP headers and TLS traffic. These
+are independent captures per provider, so their byte counts can differ.
+
+For the PostgreSQL 17.12 fixture, the V8 CPU profiles showed more time
+in hashing during packed decode. It verifies packs, individual chunks and
+the assembled RAM and state streams. All checks remain enabled. Sizing
+Zstandard output buffers to fit a decoded frame or chunk reduced time
+spent joining small buffers. A spare byte lets the decompressor finish
+when the output exactly fills a frame. The decoded size limits still apply.
+
+To isolate decoding from guest startup, use a trusted local snapshot with
+the same Node and guest distribution. Each invocation allocates a fresh
+WASM heap, loads snapshot data and deserializes state without scheduling
+guest execution. Run from a private working directory or choose a private
+`--cpu-prof-dir` to store the profiles.
+
+```sh
+node --cpu-prof --cpu-prof-dir="$work" tools/snapshot-decode-probe.mjs "$work/pg1"
+node --cpu-prof --cpu-prof-dir="$work" tools/snapshot-decode-probe.mjs "$work/packed" "$PACK_DIGEST"
+```
+
+### Before and after sizing decompression buffers
+
+Using the migrated PostgreSQL fixture on tmpfs, I compared commit
+`a3202ad` with the buffer change on the same host and Node build.
+The decode column is the median of three fresh profiled processes.
+Host SQL timings are medians of four restores per path and build,
+alternating builds in forward and reverse order. All 16 restores passed
+the host query, committed write and subsequent snapshot rollback checks.
+
+| Path | Decode before | Decode after | First SQL before | First SQL after |
+| --- | ---: | ---: | ---: | ---: |
+| Native | 3.786 s | 3.360 s | 5.642 s | 5.204 s |
+| Direct packed | 4.146 s | 3.890 s | 5.990 s | 5.725 s |
+
+Both paths improved on this fixture. Native gained more, leaving packed
+restore about 0.52 s behind it. The profiles attributed roughly 1.8 s of
+packed decode and 1.2 s of native decode to hash updates. These are sample
+estimates from a single host. Recheck with representative workloads before
+trading away integrity checks or changing the default format.

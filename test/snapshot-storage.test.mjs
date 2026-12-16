@@ -393,3 +393,75 @@ test("failed transfers wait for a pending file open before cleaning staging", as
     assert.ok(closed);
   } finally { stage.cleanup(); }
 });
+
+test("incremental publication repairs missing packs, checks local bytes and respects cancellation", async t => {
+  const { pack, upload } = await import("../lib/snapshot/packs.mjs");
+  const { dir } = fixture(t);
+  const local = dir + "/packed";
+  const { revision, newBytes } = await pack(dir, local);
+  const objects = new Map(), writes = [];
+  const remote = {
+    hasBlob: ({ digest }) => objects.has(digest),
+    put({ digest }, bytes) {
+      objects.set(digest, bytes);
+      writes.push(digest);
+    },
+  };
+  const first = await upload(local, revision, remote);
+  assert.equal(first.bytes, newBytes);
+  assert.equal(writes.at(-1), revision);
+  const missing = writes[0];
+  objects.delete(missing);
+  writes.length = 0;
+  const repaired = await upload(local, revision, remote);
+  assert.deepEqual(writes, [missing]);
+  assert.equal(repaired.bytes + repaired.skippedBytes, first.bytes);
+  const repeated = await upload(local, revision, remote);
+  assert.equal(repeated.bytes, 0);
+  assert.equal(repeated.skippedObjects, first.objects);
+  const forced = await upload(local, revision, { ...remote, hasBlob: assert.fail }, undefined, { reupload: true });
+  assert.deepEqual(forced, first);
+  const controller = new AbortController();
+  await assert.rejects(upload(local, revision, {
+    hasBlob() { controller.abort(); return false; }, put: assert.fail,
+  }, controller.signal), /abort/i);
+  fs.appendFileSync(local + "/" + missing.slice(7), "!");
+  await assert.rejects(upload(local, revision, remote), /Corrupt pack/);
+});
+
+test("packing refuses incorrect base offsets even with a valid table pin", async t => {
+  const { pack } = await import("../lib/snapshot/packs.mjs");
+  const { dir } = fixture(t);
+  const base = dir + "/base";
+  const { revision } = await pack(dir, base);
+  const table = JSON.parse(fs.readFileSync(base + "/" + revision.slice(7)));
+  const state = table.rows[0], ram = table.rows[1];
+  assert.equal(state[2], ram[2]);
+  state[3] = ram[3];
+  state[4] = ram[4];
+  const data = JSON.stringify(table);
+  const pin = sha(data);
+  fs.writeFileSync(base + "/" + pin.slice(7), data);
+  await assert.rejects(pack(dir, dir + "/next", { dir: base, pin }));
+  assert.equal(fs.readdirSync(dir).some(f => f.startsWith("next")), false);
+});
+
+test("packed verification yields for cancellation before reporting success", async t => {
+  const { pack } = await import("../lib/snapshot/packs.mjs");
+  const { openPacks, verifyPacks } = await import("../lib/snapshot/pack-reader.mjs");
+  const { dir } = fixture(t);
+  const { revision } = await pack(dir, dir + "/packed");
+  const controller = new AbortController();
+  setImmediate(() => controller.abort());
+  await assert.rejects(verifyPacks(openPacks(dir + "/packed", revision), controller.signal), /abort/i);
+});
+
+test("snapshot inspect drains large JSON output through a pipe", t => {
+  const { dir, m } = fixture(t);
+  const extended = { ...m, extra: [Array(30000).fill(0)] };
+  fs.writeFileSync(dir + "/manifest.json", JSON.stringify(extended));
+  const result = execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", "inspect", dir], {
+    encoding: "utf8", env: { ...process.env, TD_DIST: "/missing" }, stdio: "pipe",
+  });
+  assert.deepEqual(JSON.parse(result).manifest, extended);
+});

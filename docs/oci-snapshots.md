@@ -100,7 +100,7 @@ tinydock snapshot pull "s3://my-private-bucket/fixtures/pg@$DIGEST"
 tinydock snapshot restore "$DIGEST" -p 5432:25432
 ```
 
-The client signs path-style GET and PUT requests with
+The client signs path-style GET, HEAD and PUT requests with
 [AWS Signature Version 4](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html).
 The default endpoint is `https://s3.REGION.amazonaws.com` and the default
 region is `us-east-1`. Set the bucket's actual region. Redirects are disabled.
@@ -143,8 +143,10 @@ tinydock snapshot pack ./pg-next ./pg-next-packed \
   --base ./pg-packed --base-digest "$PACK_DIGEST"
 ```
 
-A completed pack directory can be used after removing the base or native
-source. Verification reads the raw streams and checks hashes offline.
+Before publishing the new directory, `pack` checks each shared pack's digest
+and decodes each distinct reused chunk to verify its length and hash.
+You can then remove the base or native source. Verification reads the raw
+streams and checks hashes offline.
 Restore checks compatibility, loads RAM directly into the paused emulator
 and verifies the full state and RAM before deserialization and resume.
 The worker keeps up to eight compressed packs and eight decoded chunks
@@ -157,10 +159,10 @@ See [direct restore timings](snapshot-benchmarks.md#direct-restore-timings).
 Use the S3 credentials above and a private prefix. Publish only to a
 destination trusted with **all data in the base and derived snapshots**.
 The pack revision stays the same on S3. Share that digest through a
-trusted channel. The packed upload writes every referenced pack under
-`blobs/<hex>` and the reference table last under its own digest. It
-leaves the native `manifest.json` unchanged, so `inspect` on the prefix
-continues to describe the native snapshot, if present.
+trusted channel. Packed pushes use `blobs/<hex>` for each pack and
+check the reference table last under its own digest. The native
+`manifest.json` stays unchanged, so `inspect` on the prefix continues
+to describe the native snapshot, if present.
 
 ```sh
 REMOTE=s3://my-private-bucket/fixtures/pg
@@ -169,6 +171,22 @@ tinydock snapshot pull "$REMOTE@$PACK_DIGEST" --pack-dir ./received
 tinydock snapshot verify ./received --pack-digest "$PACK_DIGEST"
 tinydock snapshot restore ./received --pack-digest "$PACK_DIGEST" -p 5432:25432
 ```
+
+Packed pushes automatically reuse matching objects at the same prefix.
+The client verifies each local file, then sends a signed HEAD request.
+It skips the PUT only if the remote length and tinydock SHA-256 metadata
+match. This also applies to the reference table. Retry an interrupted push
+with the same command. The JSON result counts uploaded `objects` and
+`bytes` separately from `skippedObjects` and `skippedBytes`. A repeat
+can send zero payload bytes while still issuing HEAD requests.
+
+The remote metadata is a reuse hint. Pulls still check the downloaded
+bytes against the pinned digests. To repair damaged objects with matching
+metadata, append `--reupload` to a packed push to bypass HEAD and rewrite
+all packs and the table. Older objects without metadata are rewritten
+once. A 403 or 404 during HEAD falls back to PUT, allowing write-only
+publishers to continue. Other HEAD errors stop the transfer. Give the
+publisher GetObject permission for reuse.
 
 For a later revision packed against the first, publish it with its own
 digest. On the receiving side, reuse matching packs from the first pull.
@@ -185,15 +203,16 @@ the new directory only after success. Both directories must be on the same
 filesystem for reuse. The JSON result reports downloaded `bytes` and
 `objects` separately from `sharedBytes`. Packed pulls always require a
 new destination and stay outside the native cache. The base is optional.
-Without it, the full transfer can exceed a native download. Uploads send
-all referenced packs even when the server already holds some of them.
+Without it, the full transfer can exceed a native download.
 
 ## Snapshot cache
 
 These commands work offline without a guest distribution or credentials.
 They operate on the shared OCI and S3 cache under
 `~/.cache/tinydock/snapshots`. Use the full `revision` from the listing.
-Two revisions can share a logical snapshot `id`.
+Two revisions can share a logical snapshot `id`. Commands that read a
+cached revision use the exact manifest bytes verified against its S3
+digest or its pinned OCI descriptor.
 
 ```sh
 tinydock snapshot cache ls
