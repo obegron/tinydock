@@ -187,6 +187,23 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 - `dist/x86_64emu-wasm.{js,wasm}` are Bellard's emulator, downloaded from
   bellard.org by `build.sh` and not redistributed.
 
+## Experimental VM snapshots
+
+From a checkout with a complete image in `dist/`, save a running Docker VM
+and restore it in a fresh Node process. For a cached image, set `TD_DIST`
+to its directory first.
+
+```sh
+node tools/snapshot.mjs save "$HOME/td-pg" --docker --pull postgres:17-alpine \
+  --exec "$(cat tools/postgres-setup.sh)"
+node tools/snapshot.mjs restore "$HOME/td-pg" -p 5432:25432
+```
+
+Here, host port 5432 connects to port 25432 published by Docker inside the VM.
+Each restore starts from the saved data. Use only trusted, disposable RAM-only
+guests. Snapshots contain secrets. See the [snapshot guide](tools/snapshot-probe.md)
+for PostgreSQL login, port mapping, tests and compatibility limits.
+
 ## Tests
 
 Run `npm test` for the disk and worker tests. After building the image,
