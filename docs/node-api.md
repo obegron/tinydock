@@ -101,12 +101,43 @@ The equivalent functions are `await alias("demo", "./ready")`,
 `{ name, dir, revision }`. Names start with a letter or digit and use
 up to 64 ASCII letters, digits, dots, underscores or hyphens.
 
-Names live under `~/.tinydock/aliases` and pin a native format 3 directory
-by absolute path and manifest digest. Aliasing reads only the manifest.
-Use `verify` to check the stored payloads. An alias cannot be overwritten.
-Remove it explicitly before reassigning it. Removing a name leaves the
-snapshot intact. Moving the directory or changing the manifest makes
-the name unusable until you recreate it. Use `./@demo` for a literal path.
+Names live under `~/.tinydock/aliases`. A native alias pins the absolute
+directory and the format 3 manifest digest. You can also name an existing
+cache entry or a local pack directory.
+
+```sh
+# Use a full revision from snapshot cache ls or a trusted pull.
+tinydock snapshot alias cached "$CACHE_DIGEST"
+
+# Use the revision returned by snapshot pack or a packed pull.
+tinydock snapshot alias compact ./packed --pack-digest "$PACK_DIGEST"
+tinydock snapshot inspect @compact
+tinydock snapshot verify @compact
+tinydock snapshot restore @compact --exec 'cat /tmp/marker'
+```
+
+```js
+await alias("cached", cacheDigest);
+await alias("compact", "./packed", { packDigest });
+const vm = await restore("@compact");
+try {
+  console.log(await vm.exec("uptime"));
+} finally {
+  await vm.close();
+}
+```
+
+Cache and pack entries include a `kind` field of `cache` or `pack`.
+Aliasing checks metadata. Use `verify` to check payloads. Packed aliases
+work with inspect, verify, restore and test. For a packed S3 transfer,
+pass the directory and digest explicitly. A shared pack can retain secrets
+from earlier captures.
+
+Names cannot be overwritten. Remove a name explicitly before reassigning it.
+Removing a name leaves the snapshot intact. Moving the directory or changing
+the pinned metadata prevents resolution. Removing a cache entry leaves its
+name in place. Pull the same revision again to use the name offline. Use
+`./@demo` for a literal path.
 
 ## Testcontainers with snapshots
 

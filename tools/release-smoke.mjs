@@ -23,6 +23,10 @@ try {
     "--cache", path.join(home, "npm"), "--pack-destination", home,
   ], root);
   run("tar", ["-xzf", name]);
+  const emulator = ["x86_64emu-wasm.js", "x86_64emu-wasm.wasm"];
+  for (const file of fs.readdirSync(pkg, { recursive: true })) {
+    assert.ok(!emulator.includes(path.basename(file)), "Emulator in npm package: " + file);
+  }
   // Use the checkout's locked dependencies without a second registry install.
   fs.symlinkSync(path.join(root, "node_modules"), path.join(pkg, "node_modules"), "dir");
   for (const guide of ["tools/snapshot-probe.md", "docs/oci-snapshots.md", "docs/snapshot-benchmarks.md"]) {
@@ -35,7 +39,7 @@ try {
   for (const file of [bundle, bundle + ".sha256"]) {
     files.set(RELEASE_URL + "/v" + version + "/" + file, path.join(out, file));
   }
-  for (const file of ["x86_64emu-wasm.js", "x86_64emu-wasm.wasm"]) {
+  for (const file of emulator) {
     files.set("https://bellard.org/jslinux/" + file, path.join(root, "dist", file));
   }
   // Serve only the local release inputs. Both emulator files must be
@@ -55,7 +59,12 @@ try {
   fs.symlinkSync(pkg, path.join(home, "node_modules", "tinydock"), "dir");
   const snapshot = (...args) => run(path.join(pkg, "bin/tinydock.mjs"), ["snapshot", ...args]);
   snapshot("save", "./ready", "--exec", "echo hello >/tmp/marker");
-  const { id } = JSON.parse(snapshot("verify", "./ready"));
+  const { id, revision: native } = JSON.parse(snapshot("verify", "./ready"));
+  const cache = path.join(home, ".cache", "tinydock", "snapshots");
+  fs.mkdirSync(cache, { recursive: true });
+  fs.cpSync(path.join(home, "ready"), path.join(cache, native.slice(7)), { recursive: true });
+  snapshot("alias", "cached", native);
+  assert.equal(snapshot("restore", "@cached", "--exec", "cat /tmp/marker"), "hello");
   assert.match(id, /^sha256:[0-9a-f]{64}$/);
   assert.equal(snapshot("restore", "./ready", "--exec", "cat /tmp/marker && rm /tmp/marker"), "hello");
   assert.equal(snapshot("restore", "./ready", "--exec", "cat /tmp/marker"), "hello");
@@ -67,12 +76,14 @@ try {
     import assert from "node:assert/strict";
     import { restore, alias, unalias } from "tinydock";
     await alias("demo", "./ready");
-    for (const [ref, options] of [["@demo"], ["./packed", { packDigest: process.argv[1] }]]) {
-      const vm = await restore(ref, options);
+    await alias("compact", "./packed", { packDigest: process.argv[1] });
+    for (const ref of ["@demo", "@compact"]) {
+      const vm = await restore(ref);
       try { assert.equal((await vm.exec("cat /tmp/marker")).trim(), "hello"); }
       finally { await vm.close(); }
     }
     await unalias("demo");
+    await unalias("compact");
   `, revision]);
   console.log("Verified tinydock " + version + " bundle, packaged CLI and independent native and packed restores");
 } finally {

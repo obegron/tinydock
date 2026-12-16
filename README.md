@@ -262,7 +262,8 @@ try {
 ```
 
 The [Node.js guide](docs/node-api.md) covers Docker endpoints, cancellation
-and naming a snapshot so you can use `restore("@demo")` from any directory.
+and [naming native, cached and packed snapshots](docs/node-api.md#local-aliases)
+so you can use `restore("@demo")` from any directory.
 
 See the [roadmap](ROADMAP.md) for ideas under consideration after v0.2.0.
 

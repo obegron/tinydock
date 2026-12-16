@@ -13,6 +13,7 @@ test("cached operations use the exact bytes verified against their S3 or OCI pin
   t.mock.method(os, "homedir", () => home);
   const { cache, ensureCache, cachePath } = await import("../lib/snapshot/cache.mjs");
   const { storageCommand } = await import("../lib/snapshot/transfer.mjs");
+  const { alias, unalias, restore } = await import("tinydock");
   assert.ok(cache.startsWith(home + path.sep));
 
   fs.mkdirSync(path.dirname(cache), { recursive: true });
@@ -39,6 +40,12 @@ test("cached operations use the exact bytes verified against their S3 or OCI pin
     for (const blob of manifest.blobs) fs.copyFileSync(path.join(home, blob.role), path.join(dir, blob.role));
     const file = path.join(dir, "manifest.json");
     fs.writeFileSync(file, index);
+    const name = source === index ? "native" : "oci";
+    const entry = await alias(name, pin);
+    assert.deepEqual(entry, { kind: "cache", name, dir, revision: pin });
+    await assert.rejects(alias("ambiguous", pin, { packDigest: pin }), /pack digest/);
+    const verified = await storageCommand(["verify", "@" + name], "", new AbortController().signal);
+    assert.equal(verified.revision, pin);
     let reads = 0;
     const intercept = t.mock.method(fs, "readFileSync", (target, ...args) => {
       const data = originalRead(target, ...args);
@@ -54,5 +61,9 @@ test("cached operations use the exact bytes verified against their S3 or OCI pin
     assert.equal(result.source, pin);
     assert.deepEqual(fs.readFileSync(path.join(output, "manifest.json")), index);
     await assert.rejects(storageCommand(["verify", pin], "", new AbortController().signal), /mismatch/);
+    await assert.rejects(restore("@" + name), /mismatch/);
+    fs.rmSync(dir, { recursive: true });
+    await assert.rejects(restore("@" + name), /Missing or unsafe/);
+    assert.deepEqual(await unalias(name), entry);
   }
 });

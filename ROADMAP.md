@@ -1,13 +1,8 @@
 # After v0.2.0
 
-The development branch includes an experimental [Node.js API, native
+The development branch includes an experimental [Node.js API, local
 snapshot aliases and a Testcontainers runner](docs/node-api.md). The
 following items are candidates for future releases.
-
-## Testing and development
-
-- **Additional alias targets.** Consider cached revisions and packed
-  snapshots if the local directory workflow proves useful.
 
 ## Privacy and performance
 

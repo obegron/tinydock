@@ -547,3 +547,33 @@ test("public API rejects invalid options and pre-aborted calls before starting a
   await assert.rejects(restore("unused", { publish: ["5432:25432"], autoForward: false }), /forwarding/);
   await assert.rejects(restore("unused", { packDigest: "bad" }), /digest/);
 });
+
+test("packed aliases keep their digest through inspection and full verification", async t => {
+  const { dir, m } = fixture(t);
+  const { alias, aliases, unalias, restore } = await import("tinydock");
+  const { pack } = await import("../lib/snapshot/packs.mjs");
+  t.mock.method(os, "homedir", () => dir);
+  const cli = (...args) => JSON.parse(execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
+    { encoding: "utf8", stdio: "pipe", env: { ...process.env, HOME: dir, USERPROFILE: dir, TD_DIST: "/missing" } }));
+  const dest = dir + "/packed";
+  const { revision } = await pack(dir, dest);
+  await assert.rejects(alias("missing", dest, { packDigest: sha("wrong") }), /ENOENT/);
+  assert.deepEqual(await aliases(), []);
+  const entry = cli("alias", "demo", dest, "--pack-digest", revision);
+  assert.deepEqual(entry, { name: "demo", kind: "pack", dir: dest, revision });
+  assert.deepEqual(cli("inspect", "@demo"), cli("inspect", dest, "--pack-digest", revision));
+  assert.equal(cli("inspect", "@demo").manifest.id, m.id);
+  assert.deepEqual(cli("verify", "@demo"), cli("verify", dest, "--pack-digest", revision));
+  await assert.rejects(restore("@demo", { packDigest: sha("override") }), /digest/);
+  assert.throws(() => cli("verify", "@demo", "--pack-digest", revision), /--pack-digest/);
+  assert.throws(() => cli("copy", "@demo", dir + "/copy"), /Packed aliases/);
+  assert.throws(() => cli("pack", "@demo", dir + "/new"), /repack/);
+  const table = dest + "/" + revision.slice(7);
+  const { rows } = JSON.parse(fs.readFileSync(table));
+  fs.appendFileSync(dest + "/" + rows[0][2].slice(7), "bad");
+  assert.throws(() => cli("verify", "@demo"), /Corrupt pack/);
+  fs.appendFileSync(table, "bad");
+  await assert.rejects(restore("@demo"), /Corrupt pack/);
+  assert.deepEqual(await unalias("demo"), entry);
+  assert.ok(fs.existsSync(table));
+});
