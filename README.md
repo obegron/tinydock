@@ -194,15 +194,20 @@ and restore it in a fresh Node process. For a cached image, set `TD_DIST`
 to its directory first.
 
 ```sh
-node tools/snapshot.mjs save "$HOME/td-pg" --docker --pull postgres:17-alpine \
+node bin/tinydock.mjs snapshot save "$HOME/td-pg" --docker --pull postgres:17-alpine \
   --exec "$(cat tools/postgres-setup.sh)"
-node tools/snapshot.mjs restore "$HOME/td-pg" -p 5432:25432
+node bin/tinydock.mjs snapshot restore "$HOME/td-pg" -p 5432:25432
 ```
 
 Here, host port 5432 connects to port 25432 published by Docker inside the VM.
 Each restore starts from the saved data. Use only trusted, disposable RAM-only
 guests. Snapshots contain secrets. See the [snapshot guide](tools/snapshot-probe.md)
 for PostgreSQL login, port mapping, tests and compatibility limits.
+
+Use `node bin/tinydock.mjs snapshot --help` for storage commands. Native
+snapshots can be inspected and copied without booting the guest. The
+[storage guide](docs/oci-snapshots.md) covers migration from format 2,
+local OCI layouts and digest-pinned registry transfers.
 
 ## Tests
 
@@ -212,7 +217,8 @@ verify disk persistence and locking. To test a different image, use
 `npm run smoke -- /path/to/dist`. The test uses a temporary disk.
 
 GitHub Actions runs the unit tests on pushes to main and pull requests.
-Starting the **test** workflow manually also builds and boots the VM.
+Starting the **test** workflow manually also builds the VM, restores Alpine
+and Docker snapshots and checks a disposable registry round trip.
 
 ## Emulator notes
 

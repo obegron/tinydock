@@ -13,8 +13,14 @@ import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { resolveDist } from "../lib/dist.mjs";
 
+if (process.argv[2] === "snapshot") {
+  process.argv.splice(2, 1);
+  await import("../lib/snapshot/cli.mjs");
+  process.exit(process.exitCode ?? 0);
+}
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const HELP = `usage: tinydock [options]
+const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
 
   --disk FILE           persistent data disk image (Docker images, containers, volumes);
                         created sparse if missing. Without it, Docker data lives in RAM.

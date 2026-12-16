@@ -2,7 +2,9 @@
 
 Save a running guest, exit Node, and restore the same guest in a fresh process.
 Each restore starts from the saved state. Changes made after restore disappear
-on exit. The regular tinydock launcher is unchanged.
+on exit. The CLI is available as `node bin/tinydock.mjs snapshot`. The shorter
+`node tools/snapshot.mjs` commands below use the same implementation.
+New captures use format 3. See [storage and migration](../docs/oci-snapshots.md).
 
 ## Try it
 
@@ -69,7 +71,7 @@ PGPASSWORD="$(docker exec pg printenv POSTGRES_PASSWORD)" \
   psql -X -h 127.0.0.1 -p 5432 -U postgres -c 'TABLE snapshot_probe'
 ```
 
-On Linux with Node 26.15.0, PostgreSQL 17.12 and the v0.1.1 guest,
+For the original format 2 measurements on Linux with Node 26.15.0, PostgreSQL 17.12 and the v0.1.1 guest,
 setup including capture took 298 s with cached image layers. The snapshot
 was 511 MB and capture took 2.93 s. The first successful host SQL query
 took 4.59 s and 4.56 s from launching each restore, including Docker
@@ -135,7 +137,7 @@ requests DHCP renewal so a fresh relay learns the guest's MAC and IP.
 - The format depends on a specific emulator build and private Emscripten
   interfaces. The tool checks the emulator, kernel, configuration, root
   filesystem, Node version, platform and architecture. Keep the original
-  distribution available. This is an experimental format with no migration.
+  distribution available. Legacy format 2 remains readable and can be migrated.
 - No persistent disks, host shares, in-flight transfers or existing network
   connections are restored. Take snapshots only when applications are idle.
 - Restores duplicate kernel identity, random generator state and application

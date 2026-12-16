@@ -57,3 +57,24 @@ test("remap only the host listener and preserve the mapping across restarts", as
   assert.deepEqual(added, [...expected, ...expected]);
   assert.deepEqual(removed, [1, 2, 3, 4, 5, 6]);
 });
+
+test("failed TCP is retried without duplicating successful UDP on the same port", async () => {
+  const calls = [];
+  const relay = {
+    api(method, path, rule) {
+      calls.push(rule.protocols[0]);
+      if (calls.length === 1) throw new Error("temporary failure");
+      return { id: calls.length };
+    },
+    unforward() {},
+  };
+  const f = new AutoForward({ relay, portMap: parsePorts(["80:8080"]) });
+  f.watch = () => {};
+  f.get = async p => p === "/containers/json" ? [{ Id: "web" }] : {
+    NetworkSettings: { Ports: { "80/tcp": [{ HostPort: "8080" }], "80/udp": [{ HostPort: "8080" }] } },
+  };
+  await assert.rejects(f.start(), /Incomplete/);
+  await f.reconcile();
+  assert.deepEqual(calls, ["tcp", "udp", "tcp"]);
+  await f.stop();
+});

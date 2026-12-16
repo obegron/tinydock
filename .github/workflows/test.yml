@@ -36,3 +36,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential flex bison bc libelf-dev libssl-dev lz4 zstd
       - run: ./build.sh
       - run: npm run smoke
+      - name: Restore Alpine and Docker across independent processes
+        run: |
+          node tools/snapshot-probe.mjs
+          node tools/snapshot-probe.mjs --docker
+      - name: Transfer through a disposable registry
+        run: |
+          registry=$(docker run --rm -d -p 127.0.0.1::5000 registry:2)
+          trap 'docker stop "$registry"' EXIT
+          address=$(docker port "$registry" 5000/tcp)
+          node tools/snapshot-integration.mjs "${address##*:}"
