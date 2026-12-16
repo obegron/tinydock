@@ -68,6 +68,11 @@ try {
   assert.match(id, /^sha256:[0-9a-f]{64}$/);
   assert.equal(snapshot("restore", "./ready", "--exec", "cat /tmp/marker && rm /tmp/marker"), "hello");
   assert.equal(snapshot("restore", "./ready", "--exec", "cat /tmp/marker"), "hello");
+  snapshot("keygen", "private.key");
+  const sealed = JSON.parse(snapshot("encrypt", "@cached", "sealed", "--key-file", "private.key"));
+  const opened = JSON.parse(snapshot("decrypt", "sealed", "opened", "--key-file", "private.key", "--digest", sealed.revision));
+  assert.equal(opened.revision, native);
+  assert.equal(snapshot("restore", "opened", "--exec", "cat /tmp/marker"), "hello");
   const { revision } = JSON.parse(snapshot("pack", "./ready", "./packed"));
   const packed = ["./packed", "--pack-digest", revision];
   assert.equal(JSON.parse(snapshot("verify", ...packed)).id, id);

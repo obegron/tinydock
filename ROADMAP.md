@@ -1,14 +1,15 @@
 # After v0.2.0
 
 The development branch includes an experimental [Node.js API, local
-snapshot aliases and a Testcontainers runner](docs/node-api.md). The
-following items are candidates for future releases.
+snapshot aliases and a Testcontainers runner](docs/node-api.md), plus
+[offline encrypted exports](docs/snapshot-encryption.md) for native snapshots.
+The following items are candidates for future releases.
 
 ## Privacy and performance
 
-- **Snapshot encryption.** Design authenticated encryption and key management
-  for guest memory, including retained chunks from shared packs. Document the
-  tradeoffs for sharing and deduplication.
+- **Encryption review and storage support.** Seek external review of the
+  experimental format. Evaluate key rotation, encrypted remote transfers and
+  how to avoid exposing retained chunks when exporting shared packs.
 - **Incremental capture.** Investigate tracking changed memory during execution
   to avoid scanning the full heap at save time. Compare against a full capture
   for correctness and measure the overhead during normal execution.
