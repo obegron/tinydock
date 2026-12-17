@@ -6,6 +6,21 @@ snapshot aliases and a Testcontainers runner](docs/node-api.md), plus
 for native snapshots.
 The following items are candidates for future releases.
 
+## PostgreSQL fixtures and performance
+
+The [Effect experiment and improvement plan](docs/effect-postgres.md)
+prioritize the following work.
+
+1. Report setup phases, progress and timeout context. Reproduce the
+   PostgreSQL 14 capture without a host Docker seed.
+2. Measure restore through the first SQL query, then query latency, lock
+   refreshes, clock behavior and resource use under concurrency.
+3. Prototype a scoped Node fixture helper for port allocation, application
+   readiness and reliable cleanup.
+4. Repeat the PostgreSQL comparison with the original test deadlines.
+   Try Immich's extension image and migrations after the smaller workload
+   is reliable.
+
 ## Privacy and performance
 
 - **Encryption review and storage support.** Follow the

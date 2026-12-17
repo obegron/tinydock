@@ -1,0 +1,136 @@
+# What Effect's PostgreSQL tests taught us
+
+Tinydock can restore a running PostgreSQL server for a real application
+test suite. On this machine, use native Docker when turnaround time matters
+and Docker is available. The case for Tinydock is running the same database
+fixture where the host cannot run Docker. The most useful next work is to
+make expensive setup observable and understand latency during queries.
+
+## Measurements
+
+We ran the ten PostgreSQL integration files in Effect
+`ae6ddf87a138ea4f7fb241964c9bbdabee1bd7a9` on Linux x64, Ryzen 7 5800H,
+Node 26.15.0, Vitest 5.1.2 and Testcontainers 12.2.2. Tinydock was at
+`c6bb358`. Host Docker Engine was 29.10.2. Both used PostgreSQL 14.25
+Alpine, image ID `sha256:f9ced5a992d84a7585a00c34746fc25b02c39652744bcaa4e8a3ae9744342029`,
+with `fsync=off`. See the [reproduction steps](../tools/effect-pg/README.md).
+
+| Configuration | Passed | Vitest duration | Median fixture start | Median teardown |
+| --- | ---: | ---: | ---: | ---: |
+| Docker, cached image | 256/256 | 102.65 s | 1.810 s | 234 ms |
+| Snapshot, original deadlines | 239/256 | 404.44 s | 5.183 s | 113 ms |
+| Snapshot, longer deadlines | 255/256 | 489.69 s | 5.256 s | 109 ms |
+| Docker, cached image and `--maxConcurrency=1` | 256/256 | 102.05 s | 2.104 s | 236 ms |
+| Snapshot, longer deadlines and `--maxConcurrency=1` | 256/256 | 483.54 s | 5.279 s | 112 ms |
+
+The two passing runs at `--maxConcurrency=1` took 102.05 and 483.54 seconds.
+Tinydock took **4.74 times as long**. Docker retained the original deadlines.
+The gap was 381.49 seconds. The 31 VM startup durations summed to 167.81
+seconds, an upper bound on the time spent waiting for startup because
+some overlapped. This makes query and workload profiling a priority even
+if we improve restore time.
+
+Each row is a single full run with 31 starts and 31 removals. Each snapshot
+fixture restores a fresh 1536 MiB Docker VM from memory-backed storage and
+checks the forwarded PostgreSQL port with `pg_isready`. The native fixture
+creates a fresh container and waits for Testcontainers' configured health check.
+The snapshot adapter replaces acquisition and cleanup, so this measures two
+ways to run Effect's tests. It does not measure an unchanged Testcontainers
+launch inside Tinydock. The application still speaks real PostgreSQL.
+
+All runs use one worker with file parallelism off. Fixture lifetimes overlap.
+The table reports Vitest duration and medians across fixtures within each
+run. A failed test can end early. Only compare total time for equivalent
+completed work. This experiment measured neither disk-backed recovery
+nor fresh guest boot per test.
+
+### Preparation and isolation
+
+- The first attempt loaded the image in 197 seconds, then hit the 600-second
+  guest setup deadline. The buffered command output did not identify which
+  step stalled. We cannot attribute the timeout specifically to `initdb`.
+- We initialized an empty database with the same image on host Docker,
+  shut it down cleanly, and transferred the 51 MiB data archive into the
+  guest. Starting from this seed, the guest builder took 221.7 seconds,
+  including roughly 163 seconds importing the cached layers into guest
+  Docker. The verified snapshot payload was 371,904,086 bytes. Host seed
+  creation and image downloads are separate from the suite timings.
+- Host Docker was used to **prepare** the successful fixture. Snapshot tests
+  had a deliberately unavailable host Docker socket and an independent
+  loopback port per VM. We checked that a missing snapshot failed. A fully
+  Docker-free preparation workflow remains to be demonstrated for this image.
+
+### Failures worth preserving
+
+All 17 original failures were Vitest timeouts. Sixteen reached five seconds.
+A batch with 65,536 IDs reached its explicit 60-second limit. Increasing
+only the default to 30 seconds and that batch limit to 300 seconds exposed
+one assertion failure in `PersistedQueue SQL locks`. The second consumer
+acquired a held item. The test requests a refresh every 100 ms, expires a
+lock after one second and checks the second consumer after 1.5 seconds.
+
+With the longer default, the lock test passed three isolated runs and all
+four related tests passed together. With `--maxConcurrency=1` and the same
+extended deadlines, all 256 tests passed in one run. We changed no lock
+settings or assertions. Limiting test concurrency still allowed overlapping
+fixture setup. Contention is a plausible contributor.
+The observations do not distinguish scheduling delays, query latency,
+guest clock behavior or application logic. Keep the original assertion
+and deadlines in the baseline.
+
+## Improvement plan
+
+### 1. Make preparation observable and recoverable
+
+Add opt-in phase timings to `save` and `restore`, surfaced through the Node
+API and CLI. Report boot, download, guest image import, setup, capture,
+decode, guest clock and network readiness, Docker ping, port forwarding
+and application readiness separately. Preserve the existing stdout format.
+Avoid logging credentials, setup scripts or guest output by default.
+
+Start with a slow setup fixture that emits explicit progress markers.
+Report the active phase and elapsed time on timeout. Support a caller-set
+setup deadline and cancellation. Verify that cancellation closes the relay,
+removes partial output and leaves the destination reusable. Repeat this
+PostgreSQL 14 preparation with no host Docker access. If setup is still slow,
+measure an image-only checkpoint as a way to retry initialization without
+paying the full import cost again.
+
+### 2. Measure the slow paths before changing the emulator
+
+Build a short probe that runs against both backends. Measure first successful
+SQL query, repeated queries on a single connection, new connections,
+transactions, a lock heartbeat and a bulk insert. Record median and p95
+latencies, missed refreshes, host CPU and peak RSS. Compare a single fixture
+with several concurrent fixtures. Measure guest clock deltas against a host
+monotonic timer during load. Keep the one-second lease unchanged.
+
+Use at least five paired runs, alternating backend order. Compare guest-local
+queries and forwarded queries to separate database execution from the relay.
+Profile the slowest phase first. A faster restore alone cannot fix a query
+that times out after the server is ready. Revisit lazy memory restoration
+if decode is a significant part of time to first query.
+
+### 3. Make the successful fixture pattern easy to use
+
+Prototype a small Node helper around `restore` that maps a published guest
+port to an available loopback port, waits for an application-specific check
+and returns the endpoint with a scoped close operation. Exercise parallel
+acquisition, port collision, startup failure and cleanup. Offer a configurable
+limit on active VMs if the contention measurements justify it. Avoid adding
+a PostgreSQL dependency to the core library.
+
+Prove the helper on the migration and queue tests first. Verify that data
+written by one fixture is absent from the next and that failed readiness
+leaves no worker, relay or listening port. Keep one VM per fixture by default.
+Reusing a live database changes isolation and needs a separate experiment.
+
+### 4. Set a repeatable comparison gate
+
+Keep the small probe available for development. Run the full Effect suite
+manually before claiming an improvement. Report original deadlines and
+diagnostic settings separately, along with image ID, pass counts, median
+startup, total time and all fixture close counts. Aim for three consecutive
+clean runs before calling a configuration stable. Once the PostgreSQL
+fixture is reliable, use Immich's extension image and migrations to test
+whether a larger preparation cost makes snapshots more useful.
