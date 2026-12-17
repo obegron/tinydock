@@ -20,5 +20,6 @@ if mountpoint -q /mnt/data; then
 fi
 mountpoint -q /mnt/host && umount /mnt/host 2>/dev/null
 sync
-pkill -TERM -x tdio
+# Leave the agent alive to report this job's exit status to the launcher.
+pkill -TERM -f '^tdio (nbd|share) '
 echo tinydock-shutdown-complete

@@ -78,6 +78,18 @@ try {
       assert.equal((await vm.exec("cat /tmp/marker && rm /tmp/marker")).trim(), "hello");
       await assert.rejects(vm.exec("echo whoops; exit 7"), { exitCode: 7, output: /whoops/ });
       assert.equal((await vm.exec("echo ok")).trim(), "ok");
+      if (ref === "@demo") {
+        // The agent must keep polling while another shell is still running.
+        // Each job gets its own script, environment and output file.
+        const jobs = await Promise.all([
+          vm.exec("export ONLY_HERE=1\nwhile [ ! -f /tmp/release ]; do sleep 0.1; done\necho first"),
+          vm.exec("touch /tmp/release\necho second >&2\ntest -z \"$ONLY_HERE\""),
+          vm.exec("#" + "x".repeat(150000) + "\nprintf third"),
+        ]);
+        assert.deepEqual(jobs, ["first\n", "second\n", "third"]);
+        assert.equal(await vm.exec("head -c 131073 /dev/zero"), "\0".repeat(131073));
+        await assert.rejects(vm.exec("kill -TERM $$"), { exitCode: 143 });
+      }
       if (docker) {
         const res = await fetch(vm.dockerHost.replace("tcp:", "http:") + "/_ping");
         assert.equal(await res.text(), "OK");

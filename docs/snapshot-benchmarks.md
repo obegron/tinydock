@@ -354,3 +354,82 @@ Peak RSS was sampled at that point. All values are medians.
 Small guests now start a state worker too, which can increase peak
 memory. The standalone decode probe verifies the image outside its
 timer, so use end-to-end restore timings for this comparison.
+
+## HTTP startup on host Docker and in a VM
+
+Run from the checkout after building the guest with `./build.sh`. The
+probe uses the local `tinydock-rootfs` image and the guest's own BusyBox.
+It needs no registry. The Docker mode creates a disposable container on
+the configured Docker daemon, so use a local development daemon.
+
+```sh
+export TD_DIST="$PWD/dist"
+work=$(mktemp -d)
+node tools/http-startup.mjs save "$work/http"
+node tools/http-startup.mjs docker
+node tools/http-startup.mjs restore "$work/http"
+```
+
+Each invocation measures one startup in a fresh Node process. Alternate
+the last two commands to compare the paths. Both bind a loopback port and
+check the first HTTP response body. The timer excludes port selection,
+snapshot preparation, container creation and cleanup. `startMs` ends at
+return from the Docker CLI or Tinydock restore. `firstResponseMs` ends
+after reading the response and includes startup.
+
+Host Docker starts a previously created container, writes a tiny response
+script and starts the listener. Tinydock restores a full guest with Docker
+and the listener already running, verifies the image and snapshot, syncs
+the clock and forwards the port. The comparison measures these two ways
+to get a working HTTP endpoint. It does not measure a cold Docker daemon
+or application initialization for a larger service.
+
+Five alternating pairs on Linux x64 and Node 26.15.0 gave these medians.
+Both images were local. Docker Engine was already running. The five-pair
+measurements here and below preceded a shutdown-only change that keeps
+the agent alive while disk and sharing helpers exit.
+
+| Startup path | Start returned | First successful HTTP response |
+| --- | ---: | ---: |
+| Host Docker | 194 ms | 214 ms |
+| Tinydock, 1536 MiB guest | 1,471 ms | 1,575 ms |
+
+## Guest command dispatch
+
+The `guest-clock` phase includes sending the first shell command to the
+guest and waiting for its reply. The shell agent used to launch several
+utilities to process every job. The new `tdio agent` keeps polling in
+one process, runs each job in its own shell and posts its output file
+directly. The job UUID becomes a comment on line one of the shell script,
+so shell diagnostic line numbers can increase by one. The wire protocol
+is unchanged. Use each snapshot with the guest image that created it.
+Capture again with the rebuilt root filesystem to use the faster agent.
+
+Five alternating pairs per workload compared the guest built from
+`e8ccb3c` with the new agent. Both builds used the same Node launcher
+and separate local captures. Times are medians in milliseconds. Restore
+runs through the return of `restore()`, including explicit port forwarding
+for HTTP and PostgreSQL. The clock phase includes network setup for Docker
+guests. The last column times an empty shell command after exercising the
+guest and clock once more.
+
+| Guest | Clock phase, old → new | Restore, old → new | Empty command, old → new |
+| --- | ---: | ---: | ---: |
+| Alpine shell | 329 → 132 | 569 → 368 | 123 → 42 |
+| Idle Docker | 358 → 207 | 1,503 → 1,349 | 119 → 38 |
+| BusyBox HTTP | 374 → 220 | 1,577 → 1,448 | 127 → 35 |
+| PostgreSQL 14 | 372 → 206 | 1,779 → 1,697 | 129 → 37 |
+
+In this comparison the first HTTP response arrived in 1,541 ms, down
+from 1,674 ms. The PostgreSQL fixture took 2,015 ms to the first successful
+`psql` result, up from 1,920 ms. Both measurements include restore.
+
+A follow-up compared two PostgreSQL captures made with the new agent.
+One was captured immediately after the final checkpoint and removal of
+the temporary forward. The other ran for two more seconds before capture.
+Across five alternating pairs, median restore times were 1,627 and
+1,619 ms respectively. The first successful `psql` result arrived at
+1,967 and 1,732 ms. PgMigrator and StartupParameters passed with both
+captures. There was only one capture per condition, so background work
+and differences between boots may affect the result. The Effect fixture
+builder now includes this pause. The general snapshot API has no delay.

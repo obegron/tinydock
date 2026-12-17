@@ -33,8 +33,12 @@ node "$td/tools/effect-pg/summary.mjs" docker.log snapshot.log
 echo "Snapshot suite exit code $status"
 ```
 
-The builder checks that the image IDs match. It uses the checkout's
-`dist/` unless you set `TD_DIST`. Append file stems such as
+The builder checks that the image IDs match. It leaves the guest running
+for two seconds after the final checkpoint before capturing the snapshot.
+This one-time delay reduced first-query latency in the local comparison.
+See the [guest command benchmarks](../../docs/snapshot-benchmarks.md#guest-command-dispatch).
+
+The builder uses the checkout's `dist/` unless you set `TD_DIST`. Append file stems such as
 `PgMigrator StartupParameters` to either run command for a smaller sample.
 Keep the snapshot in a private location and delete the disposable archive
 and guest when finished. The snapshot contains credentials and memory.

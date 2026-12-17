@@ -59,6 +59,9 @@ try {
   }
   await run('docker exec pg psql -X -U test -d test -v ON_ERROR_STOP=1 -Atc "SELECT version(); SHOW fsync; CHECKPOINT;"');
   await relay.unforward(rule);
+  // Give the guest time to finish background work after CHECKPOINT and
+  // docker exec. Capturing immediately can delay the first restored query.
+  await sleep(2000);
   log("Captured", (await vm.capture(dest, signal)).id);
 } finally {
   await vm?.terminate();
