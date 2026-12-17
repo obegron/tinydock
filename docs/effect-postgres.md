@@ -276,6 +276,70 @@ same tmpfs fixture and Node 26.15.0. All ten Effect PgMigrator tests passed.
 Readiness ranged from 2,291 to 2,449 ms with the change. These measurements
 include the external `pg_isready` check on the remapped loopback port.
 
+## Concurrent Effect migrations
+
+We ran the same PgMigrator test from independent Vitest processes using
+Tinydock `8c7ab4f`, Node 26.15.0 and the same tmpfs snapshot. Six rounds
+covered all orders of one, two and four processes. Each process restored
+its own VM and ran the original migration and lock assertions. The
+[concurrency runner](../tools/effect-pg/README.md#concurrent-restores)
+checks for overlapping restores, distinct ports and one teardown per
+fixture. Batch time includes Vitest startup, SQL and teardown.
+
+The first attempt exposed a fixture race. Two processes chose the same
+free port eight milliseconds apart and one failed with `EADDRINUSE`.
+The fixture now holds a loopback listener until port forwarding begins.
+Another process can still claim the port during handoff. A future relay
+API could bind an ephemeral port itself and return the assigned port
+after the listener is ready.
+
+After that change we restarted the experiment. All 42 tests passed with
+42 fixture removals and the original deadlines. The four-way batches
+had at least 3.128 s of shared restore time. Values below are medians,
+except for counts and the slowest restore.
+
+| Concurrent VMs | Tests | Batch time | Ready per VM | Slowest ready | Decode | CPU per process | Peak RSS per process |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6 | 5.391 s | 2.355 s | 2.465 s | 1.177 s | 5.375 s | 1,541 MiB |
+| 2 | 12 | 5.671 s | 2.583 s | 2.701 s | 1.329 s | 5.988 s | 1,527 MiB |
+| 4 | 24 | 6.665 s | 3.293 s | 3.433 s | 1.768 s | 7.848 s | 1,533 MiB |
+
+CPU covers the fixture process and its threads during restore. RSS is
+the process high-water mark by readiness, including Vitest. Separate
+relay and client processes are excluded. The process peaks need not
+coincide. Based on median batch times, two simultaneous migrations
+delivered 1.90× the throughput of one with a 10% readiness penalty.
+Four delivered 3.24× with a 40% penalty. For similar machines, start
+with two when latency matters and try four for independent batch work.
+
+From one to four VMs, median RAM comparison rose from 238 to 402 ms,
+copying from 471 to 813 ms, and guest clock sync plus DHCP from 314 to
+506 ms. Relay startup stayed near 100 ms. These timings identify where
+contention appeared. Distinguishing memory bandwidth, page faults and CPU
+scheduling requires additional measurements.
+
+### Full PostgreSQL suite with original deadlines
+
+We then ran all ten files on the same guest with one Vitest worker,
+default test concurrency and timing enabled. Vitest reported 239/256
+passing in 350.30 s. All 31 VMs reached readiness and closed, with
+median fixture startup of 2.721 s and teardown of 97 ms. Sixteen tests
+timed out at five seconds and one at 60 seconds. Nine failures came
+from SqlEventJournal. The earlier 404.44 s run had the same pass count
+and timeout distribution. These are single runs with different snapshot
+captures, and timeouts truncate workloads.
+
+The 31 restores summed to 90.626 s through readiness. At least one restore
+was active for 51.875 s, about 15% of suite wall time. Other tests can run
+during that interval. Peak overlap was five, with median readiness of
+4.160 s for those five compared with 2.367 s for 15 non-overlapping
+restores. These fixtures share a process and run different workloads,
+so use the separate PgMigrator batches above for controlled comparisons.
+
+The next experiment should measure repeated queries and lock refresh
+latency on an already running VM, then compare guest-local and forwarded
+connections. Keep the existing application deadlines for the baseline.
+
 ## Improvement plan
 
 ### 1. Make preparation observable and recoverable

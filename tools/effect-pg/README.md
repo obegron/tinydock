@@ -49,7 +49,13 @@ node "$td/tools/effect-pg/summary.mjs" migration.log
 ```
 
 The summary includes `medianDecodePartsMs` when the log contains detailed
-decode events. To compare packed restores, first pack the same guest and
+decode events. Timestamped readiness events also give the peak number
+of simultaneous successful restores (`peakRestores`) and wall time with
+at least one such restore in progress (`restoreWallMs`). Other tests can
+run during these intervals, so this is an upper bound on time saved by
+eliminating startup.
+
+To compare packed restores, first pack the same guest and
 pass the trusted revision printed by the pack command as `TD_PG_PACK_DIGEST`.
 
 ```bash
@@ -58,6 +64,37 @@ pin=$(node -p "require('./pack.json').revision")
 TD_PG_PACK_DIGEST="$pin" TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/packed" PgMigrator 2>&1 | tee packed.log
 node "$td/tools/effect-pg/summary.mjs" migration.log packed.log
 ```
+
+### Concurrent restores
+
+Run the same Effect migration in independent Vitest processes. This starts
+up to four full VMs at once. Allow memory for the Vitest processes and
+relays as well as the guests. Use a new output directory for each run.
+
+```bash
+TD_DIST="$td/dist" node "$td/tools/effect-pg/concurrent.mjs" "$work/ready" "$work/concurrent"
+```
+
+Six rounds run all permutations of one, two and four simultaneous
+processes, for 42 migrations with the original deadlines. Each batch
+must pass, start and remove one fixture per process, and show overlapping
+restores on distinct ports. A failure stops the comparison after the
+current batch finishes. Logs are named by round, process count and slot.
+
+`batches.jsonl` records wall time including Vitest startup and teardown,
+the shared restore interval and each process's restore phases. The final
+table reports medians and the slowest readiness time. CPU time covers
+the fixture process and its threads during restore. Peak RSS is that
+process's lifetime high-water mark at readiness. Neither includes separate
+relay and client processes. These figures are most useful for one fixture
+per process. Multiple fixtures in the same process share the counters.
+
+The fixture reserves its loopback port until the forwarding phase begins.
+This keeps concurrent acquisitions from choosing the same port during VM
+startup. The handoff to the relay still has a short window when another
+process could bind the port.
+
+### Deadline diagnostics
 
 Run this separate diagnostic if the unchanged suite hits time limits.
 It increases the Vitest default from 5 to 30 seconds and the explicit

@@ -2,20 +2,38 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { restore } from "../../lib/index.mjs";
-import { freePort } from "../../lib/relay.mjs";
+import net from "node:net";
+import { once } from "node:events";
 
 export async function start() {
-  const port = await freePort();
   const host = "127.0.0.1";
+  // Hold the ephemeral port while other Vitest processes choose theirs.
+  // Release it before Tinydock checks the binding and installs the rule.
+  const reservation = net.createServer().listen(0, host);
+  await once(reservation, "listening");
+  const { port } = reservation.address();
+  function release() {
+    if (reservation.listening) reservation.close();
+  }
+  const timed = process.env.TD_PG_TIMINGS === "1";
+  const cpu = timed && process.cpuUsage();
   const vm = await restore(process.env.TD_PG_SNAPSHOT, {
     packDigest: process.env.TD_PG_PACK_DIGEST,
     publish: [port + ":25432"],
-    onTiming: process.env.TD_PG_TIMINGS === "1"
-      ? event => process.stderr.write("[timing] " + JSON.stringify({ port, ...event }) + "\n")
-      : undefined,
+    onTiming(event) {
+      if (event.phase === "port-forwarding" && event.status === "start") release();
+      if (!timed) return;
+      const row = { port, atMs: Date.now(), ...event };
+      if (event.phase === "application-ready" && event.status === "done") {
+        const { user, system } = process.cpuUsage(cpu);
+        row.cpuMs = Math.round((user + system) / 1000);
+        row.peakKiB = process.resourceUsage().maxRSS;
+      }
+      process.stderr.write("[timing] " + JSON.stringify(row) + "\n");
+    },
     waitForReady: ({ signal }) => promisify(execFile)("pg_isready",
       ["-h", host, "-p", String(port), "-U", "test", "-d", "test", "-t", "5"], { signal }),
-  });
+  }).finally(release);
   return {
     getId: () => "vm-" + port,
     getHost: () => host,

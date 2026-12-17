@@ -7,6 +7,7 @@ for (const file of process.argv.slice(2)) {
   const vms = [...log.matchAll(/vm-\d+ container-started mark/g)].length;
   const phases = new Map();
   const parts = new Map();
+  const ready = [];
   function collect(map, name, ms) {
     if (!map.has(name)) map.set(name, []);
     map.get(name).push(ms);
@@ -14,6 +15,7 @@ for (const file of process.argv.slice(2)) {
   for (const [, json] of log.matchAll(/^\[timing\] (.+)$/gm)) {
     const event = JSON.parse(json);
     if (event.status !== "done") continue;
+    if (event.phase === "application-ready" && Number.isFinite(event.atMs)) ready.push(event);
     collect(phases, event.phase, event.durationMs);
     for (const [name, ms] of Object.entries(event.decode?.partsMs ?? {})) collect(parts, name, ms);
   }
@@ -23,8 +25,18 @@ for (const file of process.argv.slice(2)) {
     return (values[Math.floor(values.length / 2)] + values[Math.floor((values.length - 1) / 2)]) / 2;
   }
   const medians = map => Object.fromEntries([...map].map(([name, ms]) => [name, median(ms)]));
+  // Count each millisecond only once even when several restores overlap.
+  const edges = ready.flatMap(e => [[e.atMs - e.elapsedMs, 1], [e.atMs, -1]]);
+  let active = 0, peakRestores = 0, restoreWallMs = 0, previous = 0;
+  for (const [at, delta] of edges.sort(([a, x], [b, y]) => a - b || x - y)) {
+    if (active) restoreWallMs += at - previous;
+    previous = at;
+    active += delta;
+    peakRestores = Math.max(peakRestores, active);
+  }
   console.log({ file, tests: log.match(/^\s*Tests +(.+)$/m)?.[1], time: log.match(/Duration +([\d.]+s)/)?.[1],
     starts: starts.length, stops: stops.length, vms, medianStartMs: median(starts), medianStopMs: median(stops),
+    ...(ready.length ? { ready: ready.length, peakRestores, restoreWallMs, medianReadyMs: median(ready.map(e => e.elapsedMs)) } : {}),
     ...(phases.size ? { medianPhaseMs: medians(phases) } : {}),
     ...(parts.size ? { medianDecodePartsMs: medians(parts) } : {}) });
 }
