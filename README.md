@@ -265,7 +265,10 @@ try {
 }
 ```
 
-The [Node.js guide](docs/node-api.md) covers Docker endpoints, cancellation
+Use `--timings` with snapshot save, restore or test to see phase durations
+on stderr. The [Node.js guide](docs/node-api.md) covers
+[progress markers and readiness checks](docs/node-api.md#snapshot-timings-and-setup-progress),
+Docker endpoints, cancellation
 and [naming native, cached and packed snapshots](docs/node-api.md#local-aliases)
 so you can use `restore("@demo")` from any directory.
 

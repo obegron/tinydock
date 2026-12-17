@@ -39,6 +39,15 @@ The builder checks that the image IDs match. It uses the checkout's
 Keep the snapshot in a private location and delete the disposable archive
 and guest when finished. The snapshot contains credentials and memory.
 
+To time a short run, enable phase events on stderr. The fixture records
+the host port on each event to distinguish concurrent restores. The final
+phase includes the host `pg_isready` check. The first SQL query runs later.
+
+```bash
+TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" PgMigrator 2>&1 | tee migration.log
+node "$td/tools/effect-pg/summary.mjs" migration.log
+```
+
 Run this separate diagnostic if the unchanged suite hits time limits.
 It increases the Vitest default from 5 to 30 seconds and the explicit
 65,536-ID batch deadline from 60 to 300 seconds. It keeps all assertions,

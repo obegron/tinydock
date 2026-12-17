@@ -13,6 +13,13 @@ const listeners = process.listenerCount("SIGINT");
 try {
   if (!docker) {
     await assert.rejects(save(dir, { exec: "exit 5" }), { exitCode: 5 });
+    const failure = [];
+    await assert.rejects(save(dir, {
+      exec: "td_progress waiting; echo confidential; sleep 40",
+      setupTimeoutMs: 3000, onTiming: event => failure.push(event),
+    }), { name: "TimeoutError", phase: "setup", message: /last marker waiting/ });
+    assert.equal(failure.at(-1).status, "error");
+    assert.ok(!JSON.stringify(failure).includes("confidential"));
     assert.ok(!fs.existsSync(dir));
   }
   const startup = new AbortController();
@@ -20,15 +27,35 @@ try {
   startup.abort();
   await assert.rejects(boot, { name: "AbortError" });
   assert.ok(!fs.existsSync(dir));
-  const saved = await save(dir, { docker, log() { throw new Error("broken sink"); }, exec: "echo hello >/tmp/marker; echo ready" });
+  const phases = [];
+  const saved = await save(dir, {
+    docker, log() { throw new Error("broken sink"); },
+    onTiming(event) { if (event.status === "done") phases.push(event.phase); },
+    exec: "echo hello >/tmp/marker; echo ready",
+  });
+  assert.deepEqual(phases.slice(-4), ["boot", "setup", "capture", "shutdown"]);
   assert.equal(saved.output.trim(), "ready");
   assert.equal(saved.path, dir);
   const entry = await alias("demo", saved.path);
   assert.deepEqual(await aliases(), [entry]);
+  let stopped;
+  await assert.rejects(restore(saved.path, { waitForReady({ signal }) {
+    stopped = signal;
+    throw new Error("readiness failed");
+  } }), /readiness failed/);
+  assert.ok(stopped.aborted);
   for (const ref of ["@demo", saved.path]) {
     const controller = new AbortController();
-    const vm = await restore(ref, { signal: controller.signal });
+    phases.length = 0;
+    const vm = await restore(ref, {
+      signal: controller.signal,
+      onTiming(event) { if (event.status === "done") phases.push(event.phase); },
+      waitForReady: ({ exec }) => exec("test -f /tmp/marker"),
+    });
     try {
+      assert.deepEqual(phases, ["prepare", ...(docker ? ["relay"] : []),
+        "worker-start", "decode", "resume", "guest-clock",
+        ...(docker ? ["network", "docker-api", "port-forwarding"] : []), "application-ready"]);
       assert.equal((await vm.exec("cat /tmp/marker && rm /tmp/marker")).trim(), "hello");
       await assert.rejects(vm.exec("echo whoops; exit 7"), { exitCode: 7, output: /whoops/ });
       assert.equal((await vm.exec("echo ok")).trim(), "ok");

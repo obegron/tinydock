@@ -78,20 +78,40 @@ The observations do not distinguish scheduling delays, query latency,
 guest clock behavior or application logic. Keep the original assertion
 and deadlines in the baseline.
 
+## Instrumented restore follow-up
+
+Five sequential runs of `PgMigrator.integration.test.ts` passed using
+`TD_PG_TIMINGS=1`, the original deadlines and a rebuilt PostgreSQL 14.25
+snapshot with 370,875,852 payload bytes on tmpfs. The following medians
+measure the call to `restore` through the host's successful `pg_isready`
+check. They exclude Vitest setup, the migration itself and teardown.
+
+| Phase | Median ms |
+| --- | ---: |
+| Preparation and compatibility checks | 287 |
+| Relay startup | 127 |
+| Worker startup | 58 |
+| Decode snapshot | 3,074 |
+| Resume emulator | 1 |
+| Guest clock sync and DHCP trigger | 552 |
+| Relay network readiness | 3 |
+| Docker forwarding and ping | 50 |
+| Container port forwarding | 249 |
+| PostgreSQL readiness check | 307 |
+| **Total through readiness** | **4,712** |
+
+Total times were 4,693, 4,751, 4,692, 4,823 and 4,712 ms. Independent phase
+medians need not sum to the median total. Decode took 63.7–66.1% of startup.
+Break that phase down into reading, integrity checks, decompression and
+memory restoration before choosing an optimization. Keep measuring query
+latency separately. A readiness probe does not run the migration.
+
 ## Improvement plan
 
 ### 1. Make preparation observable and recoverable
 
-Add opt-in phase timings to `save` and `restore`, surfaced through the Node
-API and CLI. Report boot, download, guest image import, setup, capture,
-decode, guest clock and network readiness, Docker ping, port forwarding
-and application readiness separately. Preserve the existing stdout format.
-Avoid logging credentials, setup scripts or guest output by default.
-
-Start with a slow setup fixture that emits explicit progress markers.
-Report the active phase and elapsed time on timeout. Support a caller-set
-setup deadline and cancellation. Verify that cancellation closes the relay,
-removes partial output and leaves the destination reusable. Repeat this
+The [timing API and CLI](node-api.md#snapshot-timings-and-setup-progress)
+now report individual phases, markers and setup deadlines. Repeat this
 PostgreSQL 14 preparation with no host Docker access. If setup is still slow,
 measure an image-only checkpoint as a way to retry initialization without
 paying the full import cost again.
@@ -131,6 +151,4 @@ Keep the small probe available for development. Run the full Effect suite
 manually before claiming an improvement. Report original deadlines and
 diagnostic settings separately, along with image ID, pass counts, median
 startup, total time and all fixture close counts. Aim for three consecutive
-clean runs before calling a configuration stable. Once the PostgreSQL
-fixture is reliable, use Immich's extension image and migrations to test
-whether a larger preparation cost makes snapshots more useful.
+clean runs before calling a configuration stable.

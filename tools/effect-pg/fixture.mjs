@@ -7,25 +7,26 @@ import { freePort } from "../../lib/relay.mjs";
 export async function start() {
   const port = await freePort();
   const host = "127.0.0.1";
-  const vm = await restore(process.env.TD_PG_SNAPSHOT, { publish: [port + ":25432"] });
-  try {
-    await promisify(execFile)("pg_isready", ["-h", host, "-p", String(port), "-U", "test", "-d", "test", "-t", "5"]);
-    return {
-      getId: () => "vm-" + port,
-      getHost: () => host,
-      getPort: () => port,
-      getMappedPort(n) {
-        if (n !== 5432) throw new Error("Unexpected PostgreSQL port");
-        return port;
-      },
-      getDatabase: () => "test",
-      getUsername: () => "test",
-      getPassword: () => "test",
-      getConnectionUri: () => "postgres://test:test@" + host + ":" + port + "/test",
-      close: () => vm.close(),
-    };
-  } catch (error) {
-    await vm.close();
-    throw error;
-  }
+  const vm = await restore(process.env.TD_PG_SNAPSHOT, {
+    publish: [port + ":25432"],
+    onTiming: process.env.TD_PG_TIMINGS === "1"
+      ? event => process.stderr.write("[timing] " + JSON.stringify({ port, ...event }) + "\n")
+      : undefined,
+    waitForReady: ({ signal }) => promisify(execFile)("pg_isready",
+      ["-h", host, "-p", String(port), "-U", "test", "-d", "test", "-t", "5"], { signal }),
+  });
+  return {
+    getId: () => "vm-" + port,
+    getHost: () => host,
+    getPort: () => port,
+    getMappedPort(n) {
+      if (n !== 5432) throw new Error("Unexpected PostgreSQL port");
+      return port;
+    },
+    getDatabase: () => "test",
+    getUsername: () => "test",
+    getPassword: () => "test",
+    getConnectionUri: () => "postgres://test:test@" + host + ":" + port + "/test",
+    close: () => vm.close(),
+  };
 }

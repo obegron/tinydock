@@ -58,6 +58,67 @@ test("guest changes are disposable", async t => {
   and read the shutdown reason. A command timeout also ends the VM.
   Diagnostic callback failures are ignored.
 
+## Snapshot timings and setup progress
+
+Use `--timings` with `snapshot save`, `restore` or `test`. Each timing line
+on stderr starts with `[timing] ` followed by a JSON object. Normal log
+lines can appear between events. Standard output stays available for
+guest output and Docker connection details.
+
+```sh
+tinydock snapshot save ./prepared --timings --setup-timeout-ms 900000 \
+  --exec 'td_progress preparing
+          echo hello >/tmp/marker
+          td_progress prepared'
+tinydock snapshot restore ./prepared --timings --exec 'cat /tmp/marker'
+```
+
+In Node, pass `onTiming` to `save`, `restore` or `runTests`. The timer starts
+at the save or restore call. The restore timeline ends before a separate
+guest command or host test process runs. Use `waitForReady` to include a
+specific readiness check in startup.
+
+```js
+import { restore } from "tinydock";
+
+const vm = await restore("./prepared", {
+  onTiming({ phase, status, durationMs, elapsedMs }) {
+    if (status === "done") console.error(phase, durationMs, elapsedMs);
+  },
+  waitForReady: ({ exec }) => exec("test -f /tmp/marker"),
+});
+await vm.close();
+```
+
+Events include `operation` (save or restore), `phase`, `status`, milliseconds
+in the current phase (`durationMs`) and milliseconds since the operation
+started (`elapsedMs`). Each phase emits `start`, then `done` or `error`.
+Long phases emit `progress` about every ten seconds while the host event
+loop is responsive. Keep the callback short. Tinydock ignores callback
+errors and does not await returned promises.
+
+- Save separates preparation, relay startup, boot, image download and
+  archive assembly, guest image import, setup, capture and shutdown.
+- Restore separates preparation and compatibility checks, relay startup,
+  worker startup, decoding, resumption, guest clock sync, network readiness,
+  Docker API readiness and port forwarding. Clock sync includes the DHCP
+  renewal request. The network phase waits for the relay to learn the IP.
+  Phases that do not apply are omitted.
+- `waitForReady({ dockerHost, exec, signal })` runs once after restore and
+  optional forwarding. Resolve on readiness or throw to fail startup.
+  Tinydock closes the VM on failure. The `application-ready` phase has a
+  two-minute deadline. Pass the supplied signal to host operations so
+  they stop on cancellation or shutdown.
+
+The save option `setupTimeoutMs` sets the guest setup deadline. It requires
+`exec` and accepts integer milliseconds from 1 to 2147483647. The default
+is 600000. Image loading has a separate deadline. In setup scripts,
+`td_progress LABEL` emits a progress event with a `marker` field. Use 1–64
+ASCII letters, digits, periods, underscores or hyphens. Other labels are
+ignored. A timeout identifies the phase, duration and last valid setup
+marker. **Keep secrets out of markers.** Timing records exclude command
+text and captured output. Ordinary command output and errors are separate.
+
 ## Docker guests
 
 ```js

@@ -11,15 +11,13 @@ The following items are candidates for future releases.
 The [Effect experiment and improvement plan](docs/effect-postgres.md)
 prioritize the following work.
 
-1. Report setup phases, progress and timeout context. Reproduce the
-   PostgreSQL 14 capture without a host Docker seed.
+1. Use the new [phase timings and setup markers](docs/node-api.md#snapshot-timings-and-setup-progress)
+   to diagnose PostgreSQL 14 initialization without a host Docker seed.
 2. Measure restore through the first SQL query, then query latency, lock
    refreshes, clock behavior and resource use under concurrency.
 3. Prototype a scoped Node fixture helper for port allocation, application
    readiness and reliable cleanup.
 4. Repeat the PostgreSQL comparison with the original test deadlines.
-   Try Immich's extension image and migrations after the smaller workload
-   is reliable.
 
 ## Privacy and performance
 
