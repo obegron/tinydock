@@ -1,0 +1,88 @@
+// Run from the disposable Effect checkout against its local PostgreSQL snapshot.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { restore } from "../../lib/index.mjs";
+import { freePort, RELAY_PROFILE } from "../../lib/relay.mjs";
+
+const [snapshot, mode = "default"] = process.argv.slice(2);
+if (!snapshot || !["default", "ack", "off", "local"].includes(mode)) {
+  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local]");
+}
+const { default: postgres } = createRequire(path.resolve("packages/sql/pg/package.json"))("postgres");
+// Isolated process per experiment. Leave Tinydock's normal settings alone.
+if (mode === "ack") RELAY_PROFILE.TCP_ACK_DELAY_MS = "0";
+if (mode === "off") RELAY_PROFILE.TCP_PACING_MODE = "off";
+
+async function sample(count, fn) {
+  const values = [];
+  for (let i = 0; i < count; i++) {
+    const start = performance.now();
+    await fn();
+    values.push(Number((performance.now() - start).toFixed(3)));
+  }
+  return values;
+}
+
+// Use a separate listener on the host as a stopwatch. This excludes docker
+// exec, psql startup and authentication, and avoids using the guest clock.
+async function comparePaths(vm, sql, port) {
+  const count = 200;
+  const args = ["-X", "-w", "-qAt", "-h", "127.0.0.1", "-U", "test", "-d", "test", "-v", "ON_ERROR_STOP=1"];
+  const script = [
+    "select 1;",
+    "notify td_latency, 'start';",
+    "select 'select 1 as n' from generate_series(1, " + count + ") \\gexec",
+    "notify td_latency, 'end';",
+  ].join("\n") + "\n";
+  let start, finish;
+  await sql.listen("td_latency", event => {
+    if (event === "start") start = performance.now();
+    if (event === "end") finish.resolve(performance.now());
+  });
+  const results = [];
+  for (const guest of [true, false, false, true]) {
+    start = undefined;
+    finish = Promise.withResolvers();
+    const text = guest
+      ? await vm.exec("docker exec -i -e PGPASSWORD=test pg psql " + args.join(" ") + " <<'SQL'\n" + script + "SQL\n")
+      : await new Promise((resolve, reject) => {
+        const child = execFile("psql", [...args, "-p", String(port)], {
+          env: { PATH: process.env.PATH, PGPASSWORD: "test", PGSSLMODE: "disable" }, timeout: 30000,
+        }, (error, stdout) => error ? reject(error) : resolve(stdout));
+        child.stdin.end(script);
+      });
+    assert.equal(text.trim(), Array(count + 1).fill("1").join("\n"));
+    const end = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Missing end notification")), 5000);
+      finish.promise.then(value => { clearTimeout(timer); resolve(value); });
+    });
+    assert.ok(end > start);
+    results.push({ guest, count, meanMs: (end - start) / count });
+  }
+  return results;
+}
+
+const port = await freePort();
+const vm = await restore(snapshot, { publish: [port + ":25432"] });
+let sql;
+try {
+  sql = postgres({ host: "127.0.0.1", port, username: "test", password: "test", database: "test",
+    max: 1, prepare: false });
+  if (mode === "local") {
+    console.log(JSON.stringify({ mode, results: await comparePaths(vm, sql, port) }));
+  } else {
+    const get = async () => assert.equal((await sql.unsafe("select 1 as n"))[0].n, 1);
+    const first = await sample(1, get);
+    const query = await sample(100, get);
+    const txn = await sample(20, async () => {
+      await sql.unsafe("begin");
+      await get();
+      await sql.unsafe("commit");
+    });
+    console.log(JSON.stringify({ mode, first, query, txn }));
+  }
+} finally {
+  try { await sql?.end({ timeout: 1 }); } finally { await vm.close(); }
+}

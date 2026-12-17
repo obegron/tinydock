@@ -94,6 +94,36 @@ This keeps concurrent acquisitions from choosing the same port during VM
 startup. The handoff to the relay still has a short window when another
 process could bind the port.
 
+### PostgreSQL latency and relay settings
+
+Run from the same disposable Effect checkout. The probe uses its
+`postgres` dependency, the snapshot's `pg` container and public test
+credentials. Run one VM at a time. Each process restores a new VM.
+
+```bash
+export TD_DIST="$td/dist"
+for order in 'default ack off' 'off ack default' 'ack default off' \
+             'off default ack' 'default off ack' 'ack off default'; do
+  for mode in $order; do
+    node "$td/tools/effect-pg/latency.mjs" "$work/ready" "$mode"
+  done
+done > latency.jsonl
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" local
+```
+
+`default` uses Tinydock's relay profile. `ack` sets the relay's
+`TCP_ACK_DELAY_MS=0`. `off` disables TCP burst pacing. Each JSON row
+contains milliseconds for the first query including connection setup,
+100 sequential queries on that connection and 20 transactions. Each
+transaction sends BEGIN, SELECT and COMMIT separately.
+
+`local` compares TCP loopback inside the database container with the
+forwarded host port. Both use psql to issue 200 separate SELECTs per
+batch. A second connection receives PostgreSQL notifications on the host
+to time the batch after warmup. This avoids guest clock drift and excludes
+client launch. Notification delivery adds some jitter. The two paths
+also differ in client build, CPU emulation and guest networking.
+
 ### Deadline diagnostics
 
 Run this separate diagnostic if the unchanged suite hits time limits.

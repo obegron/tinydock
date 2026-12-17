@@ -336,9 +336,67 @@ during that interval. Peak overlap was five, with median readiness of
 restores. These fixtures share a process and run different workloads,
 so use the separate PgMigrator batches above for controlled comparisons.
 
-The next experiment should measure repeated queries and lock refresh
-latency on an already running VM, then compare guest-local and forwarded
-connections. Keep the existing application deadlines for the baseline.
+## PostgreSQL latency and rootlessRelay
+
+The local rootlessRelay checkout at `b36b9f3` matched the installed 0.6.2
+JavaScript files. The relay enables TCP_NODELAY for forwarded sockets and
+the WebSocket transport. Tinydock uses fixed bursts of 16 segments at
+5 ms intervals. The relay acknowledges two received segments or waits
+up to 10 ms for a delayed ACK. Neither setting predicts a fixed delay
+per query.
+
+The [latency probe](../tools/effect-pg/README.md#postgresql-latency-and-relay-settings)
+uses the disposable Effect checkout and PostgreSQL 14.25 snapshot. Six
+rounds covered all orders of three profiles on fresh VMs. Each profile
+contributed 600 sequential SELECTs and 120 three-command transactions on
+warm connections. The first query on each connection was timed separately.
+
+| Relay profile | Median SELECT | Median transaction |
+| --- | ---: | ---: |
+| Tinydock default | 13.43 ms | 39.23 ms |
+| Immediate ACKs | 13.67 ms | 39.48 ms |
+| Pacing off | 13.48 ms | 38.64 ms |
+
+Keep the current relay settings for now. A separate trace of 100 SELECTs
+placed 96% of aggregate query time between the relay sending a WebSocket
+frame and receiving the response. That interval includes both WebSocket
+directions, VM scheduling, guest networking and PostgreSQL execution.
+
+On two more restores, psql ran four batches of 200 queries per path
+in total. Mean batch time per query ranged from 2.95 to 3.09 ms inside
+the guest and 12.85 to 12.98 ms from the host. A host listener timed
+each batch between PostgreSQL notifications to avoid relying on guest
+wall time. Different clients and network paths limit direct attribution.
+
+### Idle VM scheduling experiment
+
+In one trace, 89 of 100 SELECT requests arrived while a 10 ms emulator
+callback was pending. A temporary copy of Tinydock rescheduled the sole
+pending continuation with zero delay after packet delivery when its
+function and argument matched the single saved timer and more than 1 ms
+remained. This kept the callback asynchronous. The release runtime and
+relay were unchanged.
+
+Three paired runs with callback instrumentation gave these pooled medians.
+
+| Interval | Normal | Wake on packet |
+| --- | ---: | ---: |
+| Packet arrival to next emulator callback | 10.10 ms | 1.10 ms |
+| Host SELECT | 13.49 ms | 3.30 ms |
+| Three-command transaction | 38.77 ms | 8.62 ms |
+| First query including connection setup | 335 ms | 343 ms |
+
+Two alternating pairs of PgMigrator and SqlEventJournal with original
+deadlines took 20.47 and 20.79 s normally, and 19.34 and 19.58 s with
+the prototype. All four runs passed 3/12 tests and hit nine five-second
+timeouts in SqlEventJournal. Timed-out work is truncated, so these runs
+do not establish a speedup for completed journal workloads.
+
+This prototype targets warm round trips. Before enabling it, verify
+timer identity across supported captures, avoid duplicate callbacks,
+and measure guest clock drift, CPU use and throughput under sustained
+traffic. Profile connection setup and the concurrent journal workload
+separately. Keep the existing application deadlines for the baseline.
 
 ## Improvement plan
 
