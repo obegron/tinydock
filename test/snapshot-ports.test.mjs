@@ -58,6 +58,42 @@ test("remap only the host listener and preserve the mapping across restarts", as
   assert.deepEqual(removed, [1, 2, 3, 4, 5, 6]);
 });
 
+test("restore reuses validated port summaries and reconciles changes after startup", async () => {
+  const added = [], removed = [], requests = [];
+  const relay = {
+    api(method, path, rule) {
+      added.push([rule.host_port, rule.port, rule.protocols[0]]);
+      return { id: added.length };
+    },
+    unforward(id) { removed.push(id); },
+  };
+  const f = new AutoForward({ relay, portMap: parsePorts(["5432:25432"]) });
+  f.watch = () => {};
+  f.get = async path => {
+    requests.push(path);
+    if (path === "/containers/json") return [{ Id: "web" }, { Id: "replacement" }];
+    return { NetworkSettings: { Ports: { "5432/tcp": [{ HostPort: "25432" }] } } };
+  };
+  await f.start([
+    { Id: "pg", Names: ["/database"], Ports: [
+      { PublicPort: 25432, Type: "tcp", IP: "0.0.0.0" },
+      { PublicPort: 25432, Type: "tcp", IP: "::" },
+      { PublicPort: 25432, Type: "udp" },
+      { PrivatePort: 80, Type: "tcp" },
+      { PublicPort: 1234, Type: "sctp" },
+    ] },
+    { Id: "web", Ports: [{ PublicPort: 8080, Type: "tcp" }] },
+  ]);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(added, [[5432, 25432, "tcp"], [5432, 25432, "udp"], [8080, 8080, "tcp"]]);
+  await f.reconcile();
+  assert.deepEqual(requests, ["/containers/json", "/containers/replacement/json"]);
+  assert.deepEqual(removed, [1, 2]);
+  assert.deepEqual(added[3], [5432, 25432, "tcp"]);
+  await f.stop();
+  assert.deepEqual(removed, [1, 2, 3, 4]);
+});
+
 test("failed TCP is retried without duplicating successful UDP on the same port", async () => {
   const calls = [];
   const relay = {
@@ -73,7 +109,9 @@ test("failed TCP is retried without duplicating successful UDP on the same port"
   f.get = async p => p === "/containers/json" ? [{ Id: "web" }] : {
     NetworkSettings: { Ports: { "80/tcp": [{ HostPort: "8080" }], "80/udp": [{ HostPort: "8080" }] } },
   };
-  await assert.rejects(f.start(), /Incomplete/);
+  await assert.rejects(f.start([{ Id: "web", Ports: [
+    { PublicPort: 8080, Type: "tcp" }, { PublicPort: 8080, Type: "udp" },
+  ] }]), /Incomplete/);
   await f.reconcile();
   assert.deepEqual(calls, ["tcp", "udp", "tcp"]);
   await f.stop();

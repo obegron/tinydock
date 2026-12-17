@@ -256,6 +256,26 @@ the same tmpfs fixture and Node 26.15.0. All ten PgMigrator tests passed.
 Readiness ranged from 2,446 to 2,549 ms with the changes. Two of five
 runs finished below 2.5 seconds.
 
+### Reusing Docker's published port list
+
+When restore remaps a port, the launcher uses the same Docker container
+list for conflict checks and initial forwarding. For this single-container
+fixture that removes a second list request and one container inspection
+before readiness. The watcher still refreshes the list after connecting
+to the event stream. Containers without a port summary and later start
+events still use inspection.
+
+Five alternating pairs compared commit `1486151` with this change on the
+same tmpfs fixture and Node 26.15.0. All ten Effect PgMigrator tests passed.
+
+| Median | Before | After |
+| --- | ---: | ---: |
+| Port forwarding | 298 ms | 163 ms |
+| Restore through PostgreSQL readiness | 2,483 ms | 2,376 ms |
+
+Readiness ranged from 2,291 to 2,449 ms with the change. These measurements
+include the external `pg_isready` check on the remapped loopback port.
+
 ## Improvement plan
 
 ### 1. Make preparation observable and recoverable
