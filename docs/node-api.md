@@ -121,6 +121,7 @@ the entire snapshot.
 | `decode.partsMs.read` | Reads and input buffer allocation, including time served from the filesystem cache. |
 | `storedHash`, `chunkHash`, `stateHash`, `ramHash` in `partsMs` | Hashing stored bytes, decoded pack chunks, serialized state and restored RAM respectively. |
 | `stateDecompress`, `ramDecompress` | Synchronous Zstandard decompression of state and packed RAM respectively. |
+| `stateWait` | Time starting the state worker and waiting for it after RAM restore. For native v3 snapshots with a recorded state size of at least 32 MiB and multiple available CPUs, the worker handles state reads, decompression and both checksums. Only RAM contributes to `read` and `storedHash` in this case. |
 | `ramWait` | Time waiting for native RAM frames. Decompression on the thread pool overlaps other intervals, so this measures only the wait visible to the VM worker. |
 | `ramHashWait` | Time spent handing frames to the SHA-256 worker, waiting for queue space and collecting the final digest. Replaces `ramHash` for native v3 heaps of at least 64 MiB when Node reports multiple available CPUs. |
 | `allocate`, `stateCopy`, `ramCompare`, `ramCopy` | Heap allocation, packed state assembly, RAM comparison and writes. |

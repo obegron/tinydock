@@ -187,6 +187,32 @@ Most hashing now overlaps decompression and heap writes. Readiness ranged
 from 3,183 to 3,294 ms with the change. These measurements cover a single
 fixture at a time. Concurrent restores can compete for the same CPUs.
 
+### Restoring state and RAM concurrently
+
+The native v3 manifest already records the heap size. On multicore hosts
+with a recorded serialized state size of at least 32 MiB, a separate
+worker reads the state file, checks its stored digest, decompresses it,
+checks the decoded length and digest, then transfers the buffer to the VM
+worker. The paused heap can be populated in parallel. The VM worker
+deserializes state after both streams pass verification and checks that
+the state agrees with the manifest before resuming the guest.
+
+Five alternating pairs compared commit `43b1905` with this change on the
+same tmpfs fixture and Node 26.15.0. All ten Effect PgMigrator tests passed.
+
+| Median | Before | After |
+| --- | ---: | ---: |
+| Worker decode | 1,588 ms | 1,189 ms |
+| Restore through PostgreSQL readiness | 3,239 ms | 2,824 ms |
+| Standalone decode CPU time | 3,249 ms | 3,379 ms |
+| Standalone peak RSS | 1,297 MiB | 1,234 MiB |
+
+Readiness ranged from 2,788 to 2,912 ms with the change. The VM worker
+spent 2.47 ms starting and waiting for the state worker (`stateWait`).
+Standalone CPU time rose 4%, so measure contention before extrapolating
+to parallel fixtures. The longest phase outside decode was `guest-clock`
+at 536 ms, including the guest command that triggers DHCP renewal.
+
 ## Improvement plan
 
 ### 1. Make preparation observable and recoverable

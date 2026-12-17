@@ -69,6 +69,36 @@ test("metadata, memory framing and callbacks are bounded", async t => {
   await assert.rejects(decode(dir, m, Buffer.alloc), /Invalid/);
 });
 
+test("large native state must pass both checks and validation before restore completes", async t => {
+  const { dir, m, state } = fixture(t);
+  const source = dir + "/large-state";
+  fs.mkdirSync(source);
+  const file = new Uint8Array(32 << 20);
+  file[0] = 17;
+  file[file.length - 1] = 42;
+  state.files[2] = file;
+  state.size += 65536;
+  const manifest = encode(source, m, state, (_, n) => Buffer.alloc(n, 5));
+  const profile = decodeTimings();
+  const heap = Buffer.alloc(state.size);
+  const restored = await decode(source, manifest, () => heap, profile);
+  assert.equal(heap.at(-1), 5);
+  assert.deepEqual(restored, state);
+  const { partsMs } = profile.finish();
+  assert.ok((os.availableParallelism() === 1 ? "stateHash" : "stateWait") in partsMs);
+
+  const blobs = [{ ...manifest.blobs[0], digest: sha("wrong") }, manifest.blobs[1]];
+  await assert.rejects(decode(source, { ...manifest, blobs }, Buffer.alloc), /checksum mismatch: state/);
+  await assert.rejects(decode(source, { ...manifest, stateHash: sha("wrong") }, Buffer.alloc), /Invalid snapshot/);
+  await assert.rejects(decode(source, { ...manifest, stateBytes: manifest.stateBytes + 1 }, Buffer.alloc), /Invalid snapshot/);
+  await assert.rejects(decode(source, manifest, () => { throw new Error("allocation failed"); }), /allocation failed/);
+
+  // Both streams are individually valid but describe different heap sizes.
+  fs.copyFileSync(dir + "/memory", source + "/memory");
+  const mixed = { ...manifest, heap: m.heap, memoryHash: m.memoryHash, blobs: [manifest.blobs[0], m.blobs[1]] };
+  await assert.rejects(decode(source, mixed, Buffer.alloc), /Invalid snapshot/);
+});
+
 test("large native restores hash matching, copied and partial frames in order", async t => {
   const { dir, m, state } = fixture(t);
   const source = dir + "/large";
