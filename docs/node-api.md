@@ -122,6 +122,7 @@ the entire snapshot.
 | `storedHash`, `chunkHash`, `stateHash`, `ramHash` in `partsMs` | Hashing stored bytes, decoded pack chunks, serialized state and restored RAM respectively. |
 | `stateDecompress`, `ramDecompress` | Synchronous Zstandard decompression of state and packed RAM respectively. |
 | `ramWait` | Time waiting for native RAM frames. Decompression on the thread pool overlaps other intervals, so this measures only the wait visible to the VM worker. |
+| `ramHashWait` | Time spent handing frames to the SHA-256 worker, waiting for queue space and collecting the final digest. Replaces `ramHash` for native v3 heaps of at least 64 MiB when Node reports multiple available CPUs. |
 | `allocate`, `stateCopy`, `ramCompare`, `ramCopy` | Heap allocation, packed state assembly, RAM comparison and writes. |
 | `deserialize`, `other` | V8 state deserialization and validation (`deserialize`) and remaining bookkeeping (`other`). |
 | `decode.copiedBytes`, `decode.skippedBytes` | RAM bytes written or skipped because the whole frame or chunk already matched. Their sum is the heap size. |

@@ -69,6 +69,27 @@ test("metadata, memory framing and callbacks are bounded", async t => {
   await assert.rejects(decode(dir, m, Buffer.alloc), /Invalid/);
 });
 
+test("large native restores hash matching, copied and partial frames in order", async t => {
+  const { dir, m, state } = fixture(t);
+  const source = dir + "/large";
+  fs.mkdirSync(source);
+  state.size = 16 * block + 65536;
+  const manifest = encode(source, m, state, (offset, n) => Buffer.alloc(n, offset / block));
+  const profile = decodeTimings();
+  const heap = Buffer.alloc(state.size);
+  assert.deepEqual(await decode(source, manifest, () => heap, profile), state);
+  const { partsMs, skippedBytes } = profile.finish();
+  assert.equal(skippedBytes, block);
+  assert.ok((os.availableParallelism() === 1 ? "ramHash" : "ramHashWait") in partsMs);
+  for (let i = 0; i <= 16; i++) assert.equal(heap[i * block], i);
+  assert.equal(heap.at(-1), 16);
+
+  // Reuse a fully matching heap. Verification must still cover every frame.
+  await assert.rejects(decode(source, { ...manifest, memoryHash: sha("wrong") }, () => heap), /RAM checksum/);
+  const blobs = [manifest.blobs[0], { ...manifest.blobs[1], digest: sha("wrong") }];
+  await assert.rejects(decode(source, { ...manifest, blobs }, () => heap), /Memory pack checksum/);
+});
+
 test("native decode checks both streams and rejects corrupt queued frames", async t => {
   const { dir, m } = fixture(t);
   const wrong = "sha256:" + "0".repeat(64);

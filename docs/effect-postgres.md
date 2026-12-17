@@ -161,6 +161,32 @@ with reads, hashing and heap writes. The gain may shrink on a single
 core or with other work using the thread pool. Packed restores still
 use the synchronous chunk decoder.
 
+### Overlapping native RAM verification
+
+For native v3 heaps of at least 64 MiB on multicore hosts, the decoder
+transfers each decompressed frame to a SHA-256 worker after comparing or
+copying it into the paused heap. At most three frames await acknowledgement.
+The worker hashes every byte in order, releases each buffer and returns
+the same whole-RAM digest used by existing snapshots. Both this digest
+and the compressed stream checksum must match before the VM resumes.
+Smaller heaps and single-CPU hosts keep inline hashing.
+
+Five alternating pairs compared commit `813a46a` with this change on the
+same tmpfs fixture and Node 26.15.0. All ten Effect PgMigrator tests passed.
+
+| Median | Before | After |
+| --- | ---: | ---: |
+| Worker decode | 2,365 ms | 1,592 ms |
+| Restore through PostgreSQL readiness | 4,040 ms | 3,228 ms |
+| Standalone decode CPU time | 3,442 ms | 3,266 ms |
+| Standalone peak RSS | 1,297 MiB | 1,294 MiB |
+
+Inline hashing occupied 910 ms of the VM worker's time. With the new
+worker, handoff and waiting for verification took 193 ms (`ramHashWait`).
+Most hashing now overlaps decompression and heap writes. Readiness ranged
+from 3,183 to 3,294 ms with the change. These measurements cover a single
+fixture at a time. Concurrent restores can compete for the same CPUs.
+
 ## Improvement plan
 
 ### 1. Make preparation observable and recoverable
