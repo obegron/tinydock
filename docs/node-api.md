@@ -110,6 +110,27 @@ errors and does not await returned promises.
   two-minute deadline. Pass the supplied signal to host operations so
   they stop on cancellation or shutdown.
 
+On a successful `decode` phase, the `done` event includes a `decode` object.
+Read it from `onTiming` or the same JSON line on stderr. The worker collects
+the breakdown only when timing is enabled. It sends a single summary for
+the entire snapshot.
+
+| Field | What it measures |
+| --- | --- |
+| `decode.durationMs` | Elapsed time in the worker. The outer phase duration also reflects message delivery and scheduling. |
+| `decode.partsMs.read` | Reads and input buffer allocation, including time served from the filesystem cache. |
+| `storedHash`, `chunkHash`, `stateHash`, `ramHash` in `partsMs` | Hashing stored bytes, decoded pack chunks, serialized state and restored RAM respectively. |
+| `stateDecompress`, `ramDecompress` | Zstandard decompression and output buffer allocation. |
+| `allocate`, `stateCopy`, `ramCompare`, `ramCopy` | Heap allocation, packed state assembly, RAM comparison and writes. |
+| `deserialize`, `other` | V8 state deserialization and validation (`deserialize`) and remaining bookkeeping (`other`). |
+| `decode.copiedBytes`, `decode.skippedBytes` | RAM bytes written or skipped because the whole frame or chunk already matched. Their sum is the heap size. |
+
+The worker accumulates non-overlapping elapsed times across frames and
+chunks. A part can include nearby loop or validation work and time spent
+descheduled. Parts that did not run are absent. Rounding can cause small
+differences between the sum of the parts and the total. Skipping a write
+still includes the decoded bytes in the required integrity checks.
+
 The save option `setupTimeoutMs` sets the guest setup deadline. It requires
 `exec` and accepts integer milliseconds from 1 to 2147483647. The default
 is 600000. Image loading has a separate deadline. In setup scripts,

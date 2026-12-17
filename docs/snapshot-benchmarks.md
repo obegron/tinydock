@@ -261,7 +261,9 @@ when the output exactly fills a frame. The decoded size limits still apply.
 To isolate decoding from guest startup, use a trusted local snapshot with
 the same Node and guest distribution. Each invocation allocates a fresh
 WASM heap, loads snapshot data and deserializes state without scheduling
-guest execution. Run from a private working directory or choose a private
+guest execution. The probe prints `partsMs`, `copiedBytes` and `skippedBytes`
+alongside the total. See the [decode timing fields](node-api.md#snapshot-timings-and-setup-progress).
+Run from a private working directory or choose a private
 `--cpu-prof-dir` to store the profiles.
 
 ```sh

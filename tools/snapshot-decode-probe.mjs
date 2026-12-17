@@ -4,6 +4,7 @@ import path from "node:path";
 import { compatibility, checkCompatibility, readManifest } from "../lib/snapshot/format.mjs";
 import { openPacks } from "../lib/snapshot/pack-reader.mjs";
 import { decode, decodePacked } from "../lib/snapshot/codec.mjs";
+import { decodeTimings } from "../lib/snapshot/timing.mjs";
 
 const [dir, pin] = process.argv.slice(2);
 if (!dir || process.argv.length > 4) {
@@ -18,7 +19,8 @@ function allocate(size) {
   return new Uint8Array(new WebAssembly.Memory({ initial: size / 65536 }).buffer);
 }
 
-const start = performance.now();
-const state = packed ? decodePacked(dir, pin, manifest, allocate) : decode(dir, manifest, allocate);
+const profile = decodeTimings();
+const state = packed ? decodePacked(dir, pin, manifest, allocate, profile) : decode(dir, manifest, allocate, profile);
+const { durationMs: decodeMs, partsMs, copiedBytes, skippedBytes } = profile.finish();
 console.log(JSON.stringify({ packed, heap: state.size, peakKiB: process.resourceUsage().maxRSS,
-  decodeMs: Math.round(performance.now() - start) }));
+  decodeMs, partsMs, copiedBytes, skippedBytes }));

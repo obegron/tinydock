@@ -2,7 +2,28 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { save, restore } from "tinydock";
-import { timings } from "../lib/snapshot/timing.mjs";
+import { decodeTimings, timings } from "../lib/snapshot/timing.mjs";
+
+test("worker decode intervals accumulate without double counting or extra phase events", () => {
+  let time = 0;
+  const profile = decodeTimings(() => time);
+  profile.start("read");
+  time += 1.25;
+  profile.start("ramHash");
+  time += 3;
+  profile.start("read");
+  time += 2.75;
+  const events = [];
+  const timer = timings("restore", event => events.push(event));
+  timer.begin("decode");
+  timer.begin("resume", profile.finish());
+  timer.finish();
+  assert.deepEqual(events.filter(e => e.decode).map(e => [e.phase, e.status, e.decode]), [
+    ["decode", "done", { durationMs: 7, partsMs: { other: 0, read: 4, ramHash: 3 },
+      copiedBytes: 0, skippedBytes: 0 }],
+  ]);
+  assert.equal(events.length, 4);
+});
 
 test("timing events are ordered, bounded and stop after a phase fails", t => {
   t.mock.timers.enable({ apis: ["setInterval"] });

@@ -10,6 +10,7 @@ import { filesystem, staging, transfer } from "../lib/snapshot/store.mjs";
 import { layout, registry } from "../lib/snapshot/oci.mjs";
 import { storageCommand } from "../lib/snapshot/transfer.mjs";
 import { SnapshotVM } from "../lib/snapshot/runtime.mjs";
+import { decodeTimings } from "../lib/snapshot/timing.mjs";
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-test-"));
@@ -477,13 +478,21 @@ test("restore skips matching RAM and clears a dirty last byte even in a zero fra
   const dest = dir + "/packed";
   const { revision } = await pack(source, dest);
   for (const restore of [
-    allocate => decode(source, manifest, allocate),
-    allocate => decodePacked(dest, revision, manifest, allocate),
+    (allocate, profile) => decode(source, manifest, allocate, profile),
+    (allocate, profile) => decodePacked(dest, revision, manifest, allocate, profile),
   ]) {
     const heap = new Uint8Array(new WebAssembly.Memory({ initial: state.size / 65536 }).buffer);
     heap[state.size - 1] = 42;
     const writes = t.mock.method(heap, "set");
-    assert.deepEqual(restore(() => heap), state);
+    const profile = decodeTimings();
+    assert.deepEqual(restore(() => heap, profile), state);
+    const { partsMs, copiedBytes, skippedBytes } = profile.finish();
+    assert.equal(copiedBytes, 65536);
+    assert.equal(skippedBytes, block);
+    for (const name of ["read", "storedHash", "stateDecompress", "ramDecompress", "ramHash",
+      "ramCompare", "ramCopy", "allocate", "deserialize", "stateHash"]) {
+      assert.ok(partsMs[name] >= 0, name);
+    }
     assert.equal(writes.mock.callCount(), 1);
     assert.equal(writes.mock.calls[0].arguments[1], block);
     assert.equal(heap[state.size - 1], 0);

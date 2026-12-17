@@ -36,6 +36,7 @@ try {
   assert.deepEqual(phases.slice(-4), ["boot", "setup", "capture", "shutdown"]);
   assert.equal(saved.output.trim(), "ready");
   assert.equal(saved.path, dir);
+  const { heap } = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json")));
   const entry = await alias("demo", saved.path);
   assert.deepEqual(await aliases(), [entry]);
   let stopped;
@@ -47,15 +48,26 @@ try {
   for (const ref of ["@demo", saved.path]) {
     const controller = new AbortController();
     phases.length = 0;
+    const profiles = [];
     const vm = await restore(ref, {
       signal: controller.signal,
-      onTiming(event) { if (event.status === "done") phases.push(event.phase); },
+      onTiming(event) {
+        if (event.status === "done") phases.push(event.phase);
+        if (event.decode) profiles.push(event);
+      },
       waitForReady: ({ exec }) => exec("test -f /tmp/marker"),
     });
     try {
       assert.deepEqual(phases, ["prepare", ...(docker ? ["relay"] : []),
         "worker-start", "decode", "resume", "guest-clock",
         ...(docker ? ["network", "docker-api", "port-forwarding"] : []), "application-ready"]);
+      assert.equal(profiles.length, 1);
+      const [{ phase, status, decode }] = profiles;
+      assert.equal(phase, "decode");
+      assert.equal(status, "done");
+      assert.equal(decode.copiedBytes + decode.skippedBytes, heap);
+      const total = Object.values(decode.partsMs).reduce((a, b) => a + b, 0);
+      assert.ok(Math.abs(total - decode.durationMs) < 1);
       assert.equal((await vm.exec("cat /tmp/marker && rm /tmp/marker")).trim(), "hello");
       await assert.rejects(vm.exec("echo whoops; exit 7"), { exitCode: 7, output: /whoops/ });
       assert.equal((await vm.exec("echo ok")).trim(), "ok");

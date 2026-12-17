@@ -48,6 +48,17 @@ TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" PgMigra
 node "$td/tools/effect-pg/summary.mjs" migration.log
 ```
 
+The summary includes `medianDecodePartsMs` when the log contains detailed
+decode events. To compare packed restores, first pack the same guest and
+pass the trusted revision printed by the pack command as `TD_PG_PACK_DIGEST`.
+
+```bash
+node "$td/bin/tinydock.mjs" snapshot pack "$work/ready" "$work/packed" > "$work/pack.json"
+pin=$(node -p "require('./pack.json').revision")
+TD_PG_PACK_DIGEST="$pin" TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/packed" PgMigrator 2>&1 | tee packed.log
+node "$td/tools/effect-pg/summary.mjs" migration.log packed.log
+```
+
 Run this separate diagnostic if the unchanged suite hits time limits.
 It increases the Vitest default from 5 to 30 seconds and the explicit
 65,536-ID batch deadline from 60 to 300 seconds. It keeps all assertions,

@@ -8,6 +8,7 @@ export async function start() {
   const port = await freePort();
   const host = "127.0.0.1";
   const vm = await restore(process.env.TD_PG_SNAPSHOT, {
+    packDigest: process.env.TD_PG_PACK_DIGEST,
     publish: [port + ":25432"],
     onTiming: process.env.TD_PG_TIMINGS === "1"
       ? event => process.stderr.write("[timing] " + JSON.stringify({ port, ...event }) + "\n")

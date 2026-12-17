@@ -102,9 +102,44 @@ check. They exclude Vitest setup, the migration itself and teardown.
 
 Total times were 4,693, 4,751, 4,692, 4,823 and 4,712 ms. Independent phase
 medians need not sum to the median total. Decode took 63.7–66.1% of startup.
-Break that phase down into reading, integrity checks, decompression and
-memory restoration before choosing an optimization. Keep measuring query
-latency separately. A readiness probe does not run the migration.
+Keep measuring query latency separately. A readiness probe does not run
+the migration.
+
+### Inside decode
+
+We repeated the same migration with detailed worker timings. Five pairs
+alternated which format ran first. All ten migrations passed with the
+original deadlines. The native directory and 35-pack representation
+held the same guest. Both were on tmpfs. For each category we summed the
+relevant intervals within a run, then took the median across five runs.
+
+| Median elapsed time | Native | Packed |
+| --- | ---: | ---: |
+| File reads and input buffers | 124 ms | 113 ms |
+| Integrity hashes | 1,201 ms | 1,848 ms |
+| Zstandard decompression | 1,127 ms | 950 ms |
+| Heap allocation, RAM comparison and writes | 643 ms | 598 ms |
+| State assembly, deserialization and other work | 2 ms | 131 ms |
+| **Worker decode** | **3,093 ms** | **3,645 ms** |
+| **Restore through PostgreSQL readiness** | **4,714 ms** | **5,326 ms** |
+
+Hashing and decompression together accounted for about three quarters of
+native decode. The largest single interval was hashing the decoded RAM
+stream (907 ms). RAM comparison took 213 ms. The worker copied 872 MiB
+and skipped writing 816.75 MiB of matching RAM, while hashing the full
+stream. The timing alone cannot establish how much time skipping saved.
+
+Packed restores spent 595 ms verifying individual decoded chunks in
+addition to checking stored packs and the final streams. Smaller files
+and faster decompression did not offset that cost here. Use native
+snapshots as the local performance baseline. Repeat on disk before
+drawing conclusions about storage bottlenecks elsewhere.
+
+The next experiment should test overlapping independent verification and
+decompression work with a bounded memory budget. Keep the same digest
+checks and wait for every check before resuming the guest. Compare peak
+RSS, CPU time and readiness across paired runs. Worker coordination and
+buffer transfers may cost more than they save.
 
 ## Improvement plan
 
