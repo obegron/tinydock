@@ -431,6 +431,82 @@ the diagnostic 30-second default, both builds passed all 12 tests
 gain did not carry over to the same degree in the concurrent journal
 workload. Profile connection setup and that workload separately.
 
+### Where a fresh connection spends its time
+
+A host proxy timestamped every PostgreSQL message on five fresh
+`postgres.js` connections after restore. Each took 181–185 ms to the first
+result. About 110 ms passed between the startup packet and the
+authentication request, and about 53 ms between the client's SCRAM proof
+and ReadyForQuery. The SCRAM round trip took 2–8 ms and the query 7 ms.
+The relay accepted the host connection in under 1 ms.
+
+Inside the guest, without the relay and with `trust` authentication,
+`pgbench -C` needed 168 ms per connection over TCP loopback and 156 ms over
+a Unix socket. The guest CPU stayed busy, with no idle ticks, at about
+88 ms user and 89 ms system time per connection. A new backend took about
+530 minor page faults and 20–30 ms of its own CPU time. Most of the cost is
+the postmaster's fork, the guest kernel and process exit. Pausing 300 ms
+between connections showed about 100 ms to start a backend. Its exit costs
+about 80 ms more, which delays the next connection if it starts at once.
+Kernel CPU mitigations were already off.
+
+### Why we dropped the warm backend experiment
+
+A prototype captured authenticated PostgreSQL sessions and handled SCRAM
+and access rules in the guest proxy. In three alternating restores its
+first postgres.js query took 25–43 ms versus 196–202 ms directly. The
+full Effect run improved from 239/256 in 4m43s to 242/256 in 4m37s.
+The proxy cached role verifiers and interpreted access rules independently
+of the database. Those results do not justify a second authentication
+implementation or stale permissions.
+
+We also tried preconnecting TCP sockets without sending startup packets.
+On PostgreSQL 14 Alpine a password change took effect, but a pending
+connection still accepted a login after a matching reject rule was
+loaded. A cancel request sent through another pending socket failed
+because its backend did not know the newer process. Keep the direct
+connection path and measure readiness separately from the first query.
+Discard snapshots made with the experimental proxy.
+
+### Cost of the separate readiness connection
+
+Five paired restores of the same PostgreSQL 14 Alpine snapshot alternated
+which mode ran first. Node 26.15.0 on Linux x64 used rootlessrelay 0.6.3
+and the guest with millisecond clock sync. Each run opened five fresh
+postgres.js connections and checked `SELECT 1` on each. Medians in ms follow.
+
+| Mode | Restore | pg_isready | First connection and query | Total to first result |
+| --- | ---: | ---: | ---: | ---: |
+| `connect` | 1,947 | — | 178 | 2,135 |
+| `probe` | 1,946 | 206 | 200 | 2,352 |
+
+Each column has its own median. For a database that was ready at capture,
+skipping the disposable probe saved 217 ms to the first result. The
+[Effect fixture](../tools/effect-pg/README.md) exposes this comparison via
+`TD_SKIP_READY_PROBE=1`. Its default keeps the separate readiness measurement.
+The direct guest also passed query cancellation, password rotation and a
+reloaded host reject rule. PgMigrator and StartupParameters passed three
+consecutive direct runs with all six fixtures closed. These runs did not
+repeat the full Effect suite.
+
+### Guest clock steps
+
+In the first warm snapshot, "measures the delay from an offer made inside a
+transaction" failed three times in seven runs. It saw 2,675–2,706 ms where
+at least 2,900 ms was required. The plain snapshot passed all seven runs.
+Watching `clock_timestamp()` for 130 s after restore showed one step in
+each snapshot: +302 ms after 14.8 s in the warm one and -696 ms after 31.7 s
+in the plain one. The guest re-ran `hwclock -s` every 120 s. The emulated
+RTC has whole-second resolution, so each run stepped the clock by up to a
+second. The loop's timer is part of the snapshot, so the step lands at the
+same point after every restore. A forward step shortens measured delays.
+
+`tdio clock` now reads the launcher's time in milliseconds over the
+`.fscmd` channel and corrects for half the round trip. Restore and the
+periodic loop use it and fall back to `hwclock`. The loop skips steps
+below 20 ms. After the change, the offset stayed within ±6 ms for 130 s
+with no steps. Before, it was a random 17–875 ms behind the host.
+
 ## Improvement plan
 
 ### 1. Make preparation observable and recoverable

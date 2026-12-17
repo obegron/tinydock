@@ -1,6 +1,7 @@
 // Run from the disposable Effect checkout against its local PostgreSQL snapshot.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,8 +9,8 @@ import { restore } from "../../lib/index.mjs";
 import { freePort, RELAY_PROFILE } from "../../lib/relay.mjs";
 
 const [snapshot, mode = "default"] = process.argv.slice(2);
-if (!snapshot || !["default", "ack", "off", "local", "clock"].includes(mode)) {
-  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local|clock]");
+if (!snapshot || !["default", "ack", "off", "local", "clock", "connect", "probe"].includes(mode)) {
+  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local|clock|connect|probe]");
 }
 const { default: postgres } = createRequire(path.resolve("packages/sql/pg/package.json"))("postgres");
 // Isolated process per experiment. Leave Tinydock's normal settings alone.
@@ -96,11 +97,41 @@ async function comparePaths(vm, sql, port) {
 }
 
 const port = await freePort();
+const start = performance.now();
 const vm = await restore(snapshot, { publish: [port + ":25432"] });
+const restoreMs = performance.now() - start;
+const client = () => postgres({ host: "127.0.0.1", port, username: "test", password: "test", database: "test",
+  max: 1, prepare: false });
 let sql;
 try {
-  sql = postgres({ host: "127.0.0.1", port, username: "test", password: "test", database: "test",
-    max: 1, prepare: false });
+  if (mode === "connect" || mode === "probe") {
+    const probeStart = performance.now();
+    if (mode === "probe") {
+      await promisify(execFile)("pg_isready", ["-h", "127.0.0.1", "-p", String(port),
+        "-U", "test", "-d", "test", "-t", "5"], { timeout: 10000 });
+    }
+    const probeMs = mode === "probe" ? performance.now() - probeStart : 0;
+    let timeToQueryMs;
+    const firstQueryMs = [];
+    for (let i = 0; i < 5; i++) {
+      sql = client();
+      firstQueryMs.push(...await sample(1, async () => {
+        assert.equal((await sql.unsafe("select 1 as n"))[0].n, 1);
+      }));
+      timeToQueryMs ??= performance.now() - start;
+      await sql.end({ timeout: 1 });
+      sql = undefined;
+    }
+    console.log(JSON.stringify({ mode, restoreMs, probeMs, timeToQueryMs, firstQueryMs }));
+  } else {
+    sql = client();
+    await connected(sql);
+  }
+} finally {
+  try { await sql?.end({ timeout: 1 }); } finally { await vm.close(); }
+}
+
+async function connected(sql) {
   if (mode === "clock") {
     console.log(JSON.stringify({ mode, results: await clockProbe(sql) }));
   } else if (mode === "local") {
@@ -116,6 +147,4 @@ try {
     });
     console.log(JSON.stringify({ mode, first, query, txn }));
   }
-} finally {
-  try { await sql?.end({ timeout: 1 }); } finally { await vm.close(); }
 }

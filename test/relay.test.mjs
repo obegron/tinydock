@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import net from "node:net";
+import test from "node:test";
+import { Relay } from "../lib/relay.mjs";
+import { AutoForward } from "../lib/autoforward.mjs";
+import { reconnect } from "../lib/snapshot/network.mjs";
+
+const ip = "10.0.2.15";
+
+test("only the default guest network tries ARP before DHCP renewal", () => {
+  assert.match(reconnect(ip, {}), /arping .*&& exit 0[\s\S]*kill -USR1/);
+  const fallback = reconnect("10.0.2.16", {});
+  assert.doesNotMatch(fallback, /arping/);
+  assert.match(fallback, /kill -USR1/);
+  for (const key of ["GATEWAY_IP", "DHCP_START", "DHCP_END", "DNS_SERVER_IP"]) {
+    assert.equal(reconnect(ip, { [key]: "custom" }), fallback);
+  }
+});
+
+test("local relay returns the bound Docker API port", async t => {
+  const relay = new Relay();
+  t.after(() => relay.stop());
+  await relay.start();
+  assert.ok(relay.wsPort && relay.adminPort && relay.proxyPort);
+  const rule = await relay.forwardLocal(ip, 2375);
+  assert.ok(rule.host_port > 0);
+  await relay.unforward(rule.id);
+});
+
+test("IPC handles early assignments, releases, cancellation and shutdown", async t => {
+  const relay = new Relay();
+  t.after(() => relay.stop());
+  await relay.start();
+  const send = (type, vmIP) => relay.child.emit("message", { type, vmIP, sessionId: "vm" });
+  send("vm-ip", ip);
+  await relay.waitForIP(ip);
+  send("vm-ip-released", ip);
+  const cancel = new AbortController();
+  const waiting = relay.waitForIP(ip, cancel.signal);
+  send("vm-ip", "10.0.2.16");
+  cancel.abort(new Error("cancelled"));
+  await assert.rejects(waiting, /cancelled/);
+  const next = relay.waitForIP(ip);
+  send("vm-ip", "10.0.2.17");
+  send("vm-ip", ip);
+  await next;
+  const shutdown = assert.rejects(relay.waitForIP("10.0.2.18"), /Relay stopped/);
+  await relay.stop();
+  await shutdown;
+});
+
+test("IPC restore surfaces a failed bind and leaves no partial batch", async t => {
+  const server = net.createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const relay = new Relay();
+  t.after(() => relay.stop());
+  await relay.start();
+  const f = new AutoForward({ relay, vmIp: ip, portMap: new Map([[25432, server.address().port]]) });
+  f.watch = () => {};
+  const containers = [{ Id: "pg", Ports: ["udp", "tcp"].map(Type => ({ PublicPort: 25432, Type })) }];
+  await assert.rejects(f.start(containers), /409.*EADDRINUSE/);
+  assert.deepEqual(await relay.api("GET", "/api/rules"), []);
+  await new Promise(resolve => server.close(resolve));
+  await f.start(containers);
+  assert.equal((await relay.api("GET", "/api/rules")).length, 2);
+  await f.stop();
+  assert.deepEqual(await relay.api("GET", "/api/rules"), []);
+});

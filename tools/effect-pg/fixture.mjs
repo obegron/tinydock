@@ -8,7 +8,7 @@ import { once } from "node:events";
 export async function start() {
   const host = "127.0.0.1";
   // Hold the ephemeral port while other Vitest processes choose theirs.
-  // Release it before Tinydock checks the binding and installs the rule.
+  // Release it immediately before the relay binds the listener.
   const reservation = net.createServer().listen(0, host);
   await once(reservation, "listening");
   const { port } = reservation.address();
@@ -31,7 +31,7 @@ export async function start() {
       }
       process.stderr.write("[timing] " + JSON.stringify(row) + "\n");
     },
-    waitForReady: ({ signal }) => promisify(execFile)("pg_isready",
+    waitForReady: process.env.TD_SKIP_READY_PROBE === "1" ? undefined : ({ signal }) => promisify(execFile)("pg_isready",
       ["-h", host, "-p", String(port), "-U", "test", "-d", "test", "-t", "5"], { signal }),
   }).finally(release);
   return {

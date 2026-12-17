@@ -133,7 +133,10 @@ through that poll. A new Node process resets performance.now(). The
 worker offsets the emulator's monotonic clock to resume at capture time.
 Without this correction the guest waited almost the entire previous process
 uptime before responding. The launcher also refreshes guest wall time and
-requests DHCP renewal so a fresh relay learns the guest's MAC and IP.
+sends an ARP request to the default gateway so the fresh relay learns
+the guest's MAC and IP. The DHCP client continues its normal renewal
+schedule. Custom network settings or a failed ARP probe trigger immediate
+DHCP renewal instead.
 
 ## Limits
 

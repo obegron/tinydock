@@ -12,9 +12,11 @@
  *
  *   tdio nbd /dev/nbd0 <size-bytes>   serve a block device backed by the host disk image
  *   tdio cat <path> [chunk-bytes]     stream host file http://tinydock.local/<path> to stdout
+ *   tdio agent <poll-path>           receive and supervise guest shell jobs
  *   tdio get <path> <out-file>        one request, response to a file (9p-relative path)
  *   tdio post <path>                  POST stdin to http://tinydock.local/<path>, print reply
  *   tdio share <mountpoint>           FUSE mount of the launcher's --share directory
+ *   tdio clock [min-step-ms]          set the wall clock from the launcher's clock
  */
 #define _GNU_SOURCE
 #define FUSE_USE_VERSION 31
@@ -176,6 +178,128 @@ static int cmd_cat(const char *path, size_t chunk)
     unlink(abs);
     free(buf);
     return 0;
+}
+
+/* ---- tdio clock ----------------------------------------------------------
+ * hwclock -s reads the emulated RTC, which has whole-second resolution, so
+ * each resync stepped the clock by up to a second. Ask the launcher for its
+ * time in milliseconds instead and assume the reply took half the round
+ * trip. Steps smaller than min_step_ms are skipped to avoid jitter. */
+static double now_ms(clockid_t id)
+{
+    struct timespec t;
+    clock_gettime(id, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+static int cmd_clock(double min_step_ms)
+{
+    char rel[256], abs[256], buf[64];
+    setup_workdir("clock", rel, abs, sizeof(rel));
+    double start = now_ms(CLOCK_MONOTONIC);
+    int rc = fscmd_xhr("clock", NULL, rel);
+    double rtt = now_ms(CLOCK_MONOTONIC) - start;
+    ssize_t n = rc == 0 ? slurp(abs, buf, sizeof(buf) - 1) : -1;
+    unlink(abs);
+    if (n <= 0)
+        return 1;
+    buf[n] = 0;
+    char *end;
+    double host = strtod(buf, &end);
+    if (end == buf || *end || !(host >= 1e12 && host < 1e13))
+        return 1;
+    double target = host + rtt / 2;
+    double step = target - now_ms(CLOCK_REALTIME);
+    if (step > -min_step_ms && step < min_step_ms)
+        return 0;
+    struct timespec ts = { .tv_sec = (time_t)(target / 1e3) };
+    ts.tv_nsec = (long)((target - ts.tv_sec * 1e3) * 1e6);
+    if (clock_settime(CLOCK_REALTIME, &ts) != 0) {
+        fprintf(stderr, "tdio: clock_settime: %s\n", strerror(errno));
+        return 1;
+    }
+    return 0;
+}
+
+/* ---- guest agent ---------------------------------------------------------
+ * Keep the long poll in one process. A child supervises each independent
+ * shell, so slow jobs do not block receipt of new work. The response file
+ * is already on 9p and can be posted directly, even for large outputs. */
+static void agent_done(const char *id, int rc, const char *output)
+{
+    char path[128], rel[128], abs[128];
+    setup_workdir("done", rel, abs, sizeof(rel));
+    snprintf(path, sizeof(path), "agent/done?id=%s&rc=%d", id, rc);
+    if (fscmd_xhr(path, output, rel))
+        fprintf(stderr, "tdio: failed to return agent job %s\n", id);
+    unlink(abs);
+}
+
+static void agent_job(const char *job, const char *id)
+{
+    char rel[128], abs[128];
+    setup_workdir("output", rel, abs, sizeof(rel));
+    int out = open(abs, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    int rc = 125, status;
+    signal(SIGCHLD, SIG_DFL);
+    if (out >= 0) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            if (dup2(out, STDOUT_FILENO) < 0 || dup2(out, STDERR_FILENO) < 0)
+                _exit(125);
+            close(out);
+            execl("/bin/sh", "sh", job, (char *)NULL);
+            _exit(126);
+        }
+        close(out);
+        if (pid > 0) {
+            pid_t done;
+            do { done = waitpid(pid, &status, 0); } while (done < 0 && errno == EINTR);
+            if (done == pid) {
+                if (WIFEXITED(status)) rc = WEXITSTATUS(status);
+                else if (WIFSIGNALED(status)) rc = 128 + WTERMSIG(status);
+            }
+        }
+    }
+    unlink(job);
+    agent_done(id, rc, out >= 0 ? rel : NULL);
+    unlink(abs);
+}
+
+static int cmd_agent(const char *poll)
+{
+    char rel[96], abs[128], id[37];
+    signal(SIGCHLD, SIG_IGN);
+    for (unsigned n = 1;; n++) {
+        snprintf(rel, sizeof(rel), WORK_DIR "/agent/run.%u.sh", n);
+        snprintf(abs, sizeof(abs), "/%s", rel);
+        if (fscmd_xhr(poll, NULL, rel)) {
+            unlink(abs);
+            sleep(1);
+            continue;
+        }
+        poll = "agent/poll";
+        // Turn the UUID header into a shell comment in place. No copying
+        // or command-line length limit, and stdin stays separate.
+        int fd = open(abs, O_RDWR);
+        int valid = fd >= 0 && !read_full(fd, id, 37) && id[36] == '\n';
+        if (valid) {
+            id[36] = 0;
+            valid = strspn(id, "0123456789abcdef-") == 36;
+        }
+        int ready = valid && pwrite(fd, "#", 1, 0) == 1;
+        if (fd >= 0) close(fd);
+        if (ready) {
+            pid_t pid = fork();
+            if (pid == 0) {
+                agent_job(abs, id);
+                _exit(0);
+            }
+            if (pid > 0) continue;
+        }
+        unlink(abs);
+        if (valid) agent_done(id, 125, NULL);
+    }
 }
 
 static int cmd_get(const char *path, const char *out_rel)
@@ -670,13 +794,17 @@ int main(int argc, char **argv)
     }
     if (argc >= 3 && !strcmp(argv[1], "cat"))
         return cmd_cat(argv[2], argc >= 4 ? strtoul(argv[3], NULL, 0) : (8u << 20));
+    if (argc == 3 && !strcmp(argv[1], "agent"))
+        return cmd_agent(argv[2]);
     if (argc >= 4 && !strcmp(argv[1], "get"))
         return cmd_get(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "post"))
         return cmd_post(argv[2]);
+    if (argc >= 2 && !strcmp(argv[1], "clock"))
+        return cmd_clock(argc >= 3 ? strtod(argv[2], NULL) : 0);
     if (argc >= 3 && !strcmp(argv[1], "share"))
         return cmd_share(argv[2]);
     fprintf(stderr,
-            "usage: tdio nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt>\n");
+            "usage: tdio nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | agent <poll-path> | clock [min-step-ms]\n");
     return 2;
 }

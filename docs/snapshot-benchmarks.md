@@ -327,3 +327,156 @@ the original saved data on the second restore.
 | Direct packed | 5.712 s | 5.549 s |
 
 These four samples per build and path describe one fixture on one host.
+
+## Verifying the guest image during native restore
+
+On multicore hosts the state worker hashes the kernel, configuration and
+root filesystem while the VM worker restores RAM. The launcher checks
+the emulator before loading it. The state worker verifies the guest
+image before deserializing state. An image mismatch stops restore
+before deserialization or guest execution. Single-CPU hosts check the
+image inline. Packed and legacy snapshots retain their earlier checks.
+
+Five pairs per workload alternated which build ran first, comparing
+`24b71a6` and the parallel check on Linux x64 with Node 26.15.0 and
+rootlessrelay 0.6.3. Each measurement used a new Node process and the
+same local native snapshot for both builds. Times run from calling
+`restore` until it resolves, including Docker ping for Docker guests.
+No application readiness callback or port remapping was requested.
+Peak RSS was sampled at that point. All values are medians.
+
+| Guest | Before | Parallel check | Peak RSS before | Peak RSS after |
+| --- | ---: | ---: | ---: | ---: |
+| Alpine shell, 256 MiB | 747 ms | 557 ms | 336 MiB | 367 MiB |
+| Idle Docker, 1536 MiB | 1,695 ms | 1,502 ms | 736 MiB | 711 MiB |
+| Docker with PostgreSQL 14, 1536 MiB | 1,890 ms | 1,707 ms | 1,393 MiB | 1,403 MiB |
+
+Small guests now start a state worker too, which can increase peak
+memory. The standalone decode probe verifies the image outside its
+timer, so use end-to-end restore timings for this comparison.
+
+## HTTP startup on host Docker and in a VM
+
+Run from the checkout after building the guest with `./build.sh`. The
+probe uses the local `tinydock-rootfs` image and the guest's own BusyBox.
+It needs no registry. The Docker mode creates a disposable container on
+the configured Docker daemon, so use a local development daemon.
+
+```sh
+export TD_DIST="$PWD/dist"
+work=$(mktemp -d)
+node tools/http-startup.mjs save "$work/http"
+node tools/http-startup.mjs docker
+node tools/http-startup.mjs restore "$work/http"
+```
+
+Each invocation measures one startup in a fresh Node process. Alternate
+the last two commands to compare the paths. Both bind a loopback port and
+check the first HTTP response body. The timer excludes port selection,
+snapshot preparation, container creation and cleanup. `startMs` ends at
+return from the Docker CLI or Tinydock restore. `firstResponseMs` ends
+after reading the response and includes startup.
+
+Host Docker starts a previously created container, writes a tiny response
+script and starts the listener. Tinydock restores a full guest with Docker
+and the listener already running, verifies the image and snapshot, syncs
+the clock and forwards the port. The comparison measures these two ways
+to get a working HTTP endpoint. It does not measure a cold Docker daemon
+or application initialization for a larger service.
+
+Five alternating pairs on Linux x64 and Node 26.15.0 gave these medians.
+Both images were local. Docker Engine was already running. The five-pair
+measurements here and below preceded a shutdown-only change that keeps
+the agent alive while disk and sharing helpers exit.
+
+| Startup path | Start returned | First successful HTTP response |
+| --- | ---: | ---: |
+| Host Docker | 194 ms | 214 ms |
+| Tinydock, 1536 MiB guest | 1,471 ms | 1,575 ms |
+
+## Guest command dispatch
+
+The `guest-clock` phase includes sending the first shell command to the
+guest and waiting for its reply. The shell agent used to launch several
+utilities to process every job. The new `tdio agent` keeps polling in
+one process, runs each job in its own shell and posts its output file
+directly. The job UUID becomes a comment on line one of the shell script,
+so shell diagnostic line numbers can increase by one. The wire protocol
+is unchanged. Use each snapshot with the guest image that created it.
+Capture again with the rebuilt root filesystem to use the faster agent.
+
+Five alternating pairs per workload compared the guest built from
+`e8ccb3c` with the new agent. Both builds used the same Node launcher
+and separate local captures. Times are medians in milliseconds. Restore
+runs through the return of `restore()`, including explicit port forwarding
+for HTTP and PostgreSQL. The clock phase includes network setup for Docker
+guests. The last column times an empty shell command after exercising the
+guest and clock once more.
+
+| Guest | Clock phase, old → new | Restore, old → new | Empty command, old → new |
+| --- | ---: | ---: | ---: |
+| Alpine shell | 329 → 132 | 569 → 368 | 123 → 42 |
+| Idle Docker | 358 → 207 | 1,503 → 1,349 | 119 → 38 |
+| BusyBox HTTP | 374 → 220 | 1,577 → 1,448 | 127 → 35 |
+| PostgreSQL 14 | 372 → 206 | 1,779 → 1,697 | 129 → 37 |
+
+In this comparison the first HTTP response arrived in 1,541 ms, down
+from 1,674 ms. The PostgreSQL fixture took 2,015 ms to the first successful
+`psql` result, up from 1,920 ms. Both measurements include restore.
+
+A follow-up compared two PostgreSQL captures made with the new agent.
+One was captured immediately after the final checkpoint and removal of
+the temporary forward. The other ran for two more seconds before capture.
+Across five alternating pairs, median restore times were 1,627 and
+1,619 ms respectively. The first successful `psql` result arrived at
+1,967 and 1,732 ms. PgMigrator and StartupParameters passed with both
+captures. There was only one capture per condition, so background work
+and differences between boots may affect the result. The Effect fixture
+builder now includes this pause. The general snapshot API has no delay.
+
+## Block checksums and zero-filled RAM
+
+The 1536 MiB Docker fixture had 351 full zero blocks, or 1,404 MiB.
+Hashing all of them in sequence took longer than restoring the useful
+data. New native snapshots use [block checksums](oci-snapshots.md#native-format-3).
+The decoder compares each compressed frame byte for byte with the local
+encoding of a 4 MiB zero block. On a match it reuses the zero block's
+digest. It also skips the destination read if the entire range was newly
+allocated by WASM memory growth. Previously allocated memory still gets
+compared and cleared if needed. Other encodings and partial final frames
+take the ordinary decompression path.
+
+Five pairs per workload alternated which build ran first on Linux x64,
+Node 26.15.0, with 16 available CPUs. Each trial used a fresh Node process
+and a local snapshot. The baseline was `cc7fd12`. Both versions used the
+same state and memory files. For the new index we verified the original
+streams and independently computed the ordered block checksum and new ID.
+The state worker also overlapped guest image verification with state
+decompression. Times are medians in milliseconds.
+
+| Guest | Restore before | Restore after | First response before | First response after |
+| --- | ---: | ---: | ---: | ---: |
+| Alpine shell | 376 | 355 | — | — |
+| Idle Docker | 1,348 | 684 | — | — |
+| BusyBox HTTP | 1,440 | 891 | 1,535 | 986 |
+| PostgreSQL 14 | 1,659 | 1,222 | 1,772 | 1,337 |
+
+Docker restore includes the API ping. HTTP and PostgreSQL restore also
+include explicit port forwarding. First response includes restore and
+a successful HTTP GET or a fresh authenticated `psql` query. HTTP ranged
+from 968 to 1,000 ms. The PostgreSQL fixture had only 206 zero blocks.
+Its RAM copy alone took a median 486 ms. These measurements depend on
+guest contents, host CPU and filesystem cache.
+
+For idle Docker, block verification alone reduced median restore to 824 ms.
+Overlapping state decompression with image verification brought that to
+684 ms. Median process CPU through restore went from 3,517 to 2,205 ms
+and peak RSS from 721 to 722 MiB across the two builds.
+
+A separate run of the HTTP startup tool used a freshly captured v2 guest
+and five alternating pairs with host Docker. Median first response was
+986 ms for Tinydock (984–1,001 ms) and 212 ms for a precreated container
+on the running host daemon (209–223 ms). A fresh idle Docker capture also
+restored in 692 ms. A direct restore from its deduplicated pack passed
+the marker check but took 2.84 s to Docker readiness in one CLI run.
+The zero-frame shortcut applies to native snapshots only.

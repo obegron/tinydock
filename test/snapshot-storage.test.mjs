@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { encode, decode, validateState } from "../lib/snapshot/codec.mjs";
-import { block, identity, parseIndex, sha, digest, emulator } from "../lib/snapshot/format.mjs";
+import { block, identity, imageDigest, parseIndex, sha, digest, emulator } from "../lib/snapshot/format.mjs";
 import { filesystem, staging, transfer } from "../lib/snapshot/store.mjs";
 import { layout, registry } from "../lib/snapshot/oci.mjs";
 import { storageCommand } from "../lib/snapshot/transfer.mjs";
@@ -63,6 +63,7 @@ test("metadata, memory framing and callbacks are bounded", async t => {
   const { dir, m, state } = fixture(t);
   assert.throws(() => validateState({ ...state, timers: [[7,0,Infinity]] }, state.size));
   assert.throws(() => parseIndex(JSON.stringify({ ...m, heap: 2 ** 32 })));
+  assert.throws(() => parseIndex(JSON.stringify({ ...m, warm: [] })), /Experimental warm snapshot/);
   const pack = fs.readFileSync(dir + "/memory");
   pack.writeUInt32LE(0xffffffff);
   fs.writeFileSync(dir + "/memory", pack);
@@ -97,6 +98,73 @@ test("large native state must pass both checks and validation before restore com
   fs.copyFileSync(dir + "/memory", source + "/memory");
   const mixed = { ...manifest, heap: m.heap, memoryHash: m.memoryHash, blobs: [manifest.blobs[0], m.blobs[1]] };
   await assert.rejects(decode(source, mixed, Buffer.alloc), /Invalid snapshot/);
+});
+
+test("native restore verifies guest files before deserializing state", async t => {
+  const { dir, m, state } = fixture(t);
+  fs.mkdirSync(dir + "/rootfs/files", { recursive: true });
+  for (const name of ["tinydock.cfg", "kernel-tinydock.bin", "rootfs/head", "rootfs/files/1"]) {
+    fs.writeFileSync(dir + "/" + name, name);
+  }
+  const manifest = { ...m, image: imageDigest(dir) };
+  manifest.id = identity(manifest);
+  assert.deepEqual(await decode(dir, manifest, Buffer.alloc, undefined, { distDir: dir }), state);
+  fs.appendFileSync(dir + "/rootfs/files/1", "changed");
+  const timing = decodeTimings();
+  await assert.rejects(decode(dir, manifest, Buffer.alloc, timing, { distDir: dir }), /Incompatible snapshot: image differs/);
+  assert.equal(timing.finish().partsMs.deserialize, undefined);
+});
+
+test("v2 binds the ordered block digests and keeps v1 native and packed snapshots readable", async t => {
+  const { pack } = await import("../lib/snapshot/packs.mjs");
+  const { decodePacked } = await import("../lib/snapshot/codec.mjs");
+  const { dir, m, state } = fixture(t);
+  const frames = [Buffer.alloc(block, 1), Buffer.alloc(65536, 2)];
+  const leaves = frames.map(bytes => Buffer.from(digest(bytes), "hex"));
+  assert.equal(m.codec, "v8-zstd-v2");
+  assert.equal(m.memoryHash, sha(Buffer.concat(leaves)));
+  assert.notEqual(m.memoryHash, sha(Buffer.concat(leaves.reverse())));
+  assert.throws(() => parseIndex(JSON.stringify({ ...m, codec: "v8-zstd-v1" })), /identity/);
+  assert.throws(() => parseIndex(JSON.stringify({ ...m, codec: "v8-zstd-v3" })), /Unsupported/);
+
+  const old = { ...m, codec: "v8-zstd-v1", memoryHash: sha(Buffer.concat(frames)) };
+  old.id = identity(old);
+  fs.writeFileSync(dir + "/manifest.json", JSON.stringify(old));
+  assert.deepEqual(await decode(dir, old, Buffer.alloc), state);
+  const packed = dir + "/packed";
+  const { revision } = await pack(dir, packed);
+  assert.deepEqual(decodePacked(packed, revision, old, Buffer.alloc), state);
+});
+
+test("zero blocks preserve checksums and clear dirty bytes in the original WASM pages", async t => {
+  const { dir, m, state } = fixture(t);
+  const source = dir + "/sparse";
+  fs.mkdirSync(source);
+  state.size = 16 * block + 65536;
+  const manifest = encode(source, m, state, (_, length) => Buffer.alloc(length));
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  const dirty = new Uint8Array(memory.buffer);
+  dirty[65535] = 123;
+  const profile = decodeTimings();
+  const allocate = size => {
+    memory.grow(size / 65536 - 1);
+    return new Uint8Array(memory.buffer);
+  };
+  assert.deepEqual(await decode(source, manifest, allocate, profile, { zeroFrom: dirty.length }), state);
+  assert.equal(new Uint8Array(memory.buffer)[65535], 0);
+  assert.equal(profile.finish().copiedBytes, block);
+
+  // A changed nonzero frame with a valid stored digest cannot impersonate
+  // a zero frame, even when its destination is entirely fresh memory.
+  const changed = dir + "/changed";
+  fs.mkdirSync(changed);
+  const other = encode(changed, m, state, (offset, length) => {
+    const bytes = Buffer.alloc(length);
+    if (offset === block) bytes[length - 1] = 1;
+    return bytes;
+  });
+  await assert.rejects(decode(changed, { ...other, memoryHash: manifest.memoryHash },
+    Buffer.alloc, undefined, { zeroFrom: 0 }), /RAM checksum/);
 });
 
 test("large native restores hash matching, copied and partial frames in order", async t => {
@@ -621,6 +689,7 @@ test("public API rejects invalid options and pre-aborted calls before starting a
   await assert.rejects(save("unused", { signal }), { name: "AbortError" });
   await assert.rejects(restore("unused", { signal }), { name: "AbortError" });
   await assert.rejects(save("unused", { pull: "alpine" }), /docker: true/);
+  await assert.rejects(save("unused", { docker: true, warm: {} }), /warm connections/);
   await assert.rejects(save("@demo"), /directory/);
   await assert.rejects(restore("unused", { publish: ["5432:25432"], autoForward: false }), /forwarding/);
   await assert.rejects(restore("unused", { packDigest: "bad" }), /digest/);

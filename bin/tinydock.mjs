@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { Relay, freePort } from "../lib/relay.mjs";
+import { Relay } from "../lib/relay.mjs";
 import { prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
@@ -199,8 +199,7 @@ async function onReady(info) {
   if (opt["no-docker"]) {
     say(`ready in ${elapsed()}s: VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
   } else {
-    const upstreamPort = await freePort();
-    await relay.forward(info.ip, 2375, upstreamPort);
+    const { host_port: upstreamPort } = await relay.forwardLocal(info.ip, 2375);
 
     const dockerPort = Number(opt["docker-port"]);
     try {

@@ -38,10 +38,12 @@ hostname -F /etc/hostname
 ip link set lo up
 
 # Clock: the emulator's TSC counts instructions, not time, so the cfg boots with
-# tsc=unstable (jiffies clocksource). The emulated RTC follows the host clock;
-# resync from it periodically in case timer ticks get lost under load.
-hwclock -s -u 2>/dev/null
-( while sleep 120; do hwclock -s -u 2>/dev/null; done ) &
+# tsc=unstable (jiffies clocksource). Resync periodically in case timer ticks
+# get lost under load. tdio asks the launcher for its time in milliseconds;
+# the emulated RTC (hwclock) is the fallback but only has whole seconds, so
+# each resync could step the clock by up to a second. Only correct real drift.
+tdio clock 2>/dev/null || hwclock -s -u 2>/dev/null
+( while sleep 120; do tdio clock 20 2>/dev/null || hwclock -s -u 2>/dev/null; done ) &
 
 # Data disk. tdio serves /dev/nbd0 from the host disk image through /.fscmd.
 DATA=tmpfs

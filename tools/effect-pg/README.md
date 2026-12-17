@@ -33,8 +33,12 @@ node "$td/tools/effect-pg/summary.mjs" docker.log snapshot.log
 echo "Snapshot suite exit code $status"
 ```
 
-The builder checks that the image IDs match. It uses the checkout's
-`dist/` unless you set `TD_DIST`. Append file stems such as
+The builder checks that the image IDs match. It leaves the guest running
+for two seconds after the final checkpoint before capturing the snapshot.
+This one-time delay reduced first-query latency in the local comparison.
+See the [guest command benchmarks](../../docs/snapshot-benchmarks.md#guest-command-dispatch).
+
+The builder uses the checkout's `dist/` unless you set `TD_DIST`. Append file stems such as
 `PgMigrator StartupParameters` to either run command for a smaller sample.
 Keep the snapshot in a private location and delete the disposable archive
 and guest when finished. The snapshot contains credentials and memory.
@@ -47,6 +51,13 @@ phase includes the host `pg_isready` check. The first SQL query runs later.
 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" PgMigrator 2>&1 | tee migration.log
 node "$td/tools/effect-pg/summary.mjs" migration.log
 ```
+
+For snapshots prepared here, `TD_SKIP_READY_PROBE=1` skips the separate
+`pg_isready` connection. The first application query checks PostgreSQL.
+This mode reports fixture startup through port forwarding and omits the
+`application-ready` phase. Compare time through the first query with the
+`connect` and `probe` measurements below. The concurrent benchmark always
+uses the readiness check so its timings stay comparable.
 
 The summary includes `medianDecodePartsMs` when the log contains detailed
 decode events. Timestamped readiness events also give the peak number
@@ -110,6 +121,8 @@ for order in 'default ack off' 'off ack default' 'ack default off' \
 done > latency.jsonl
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" local
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" clock
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" connect
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" probe
 ```
 
 `default` uses Tinydock's relay profile. `ack` sets the relay's
@@ -117,6 +130,13 @@ node "$td/tools/effect-pg/latency.mjs" "$work/ready" clock
 contains milliseconds for the first query including connection setup,
 100 sequential queries on that connection and 20 transactions. Each
 transaction sends BEGIN, SELECT and COMMIT separately.
+
+`connect` reports restore time and the first authenticated SELECT on each
+of five fresh connections. It skips pg_isready so the first connection
+measures the cost immediately after restore. Closing each client happens
+outside its measurement. `probe` adds the fixture's pg_isready call before
+the first query. Both modes report `timeToQueryMs` from the start of restore
+through the first authenticated result, including `probeMs` when enabled.
 
 `local` compares TCP loopback inside the database container with the
 forwarded host port. Both use psql to issue 200 separate SELECTs per
