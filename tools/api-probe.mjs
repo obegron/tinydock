@@ -86,6 +86,16 @@ try {
   }
   assert.deepEqual(await unalias("demo"), entry);
   assert.ok(fs.existsSync(dir));
+  // Corrupt the first Zstd frame in this disposable capture. No guest
+  // callback or guest Ethernet setup may run after an asynchronous decode failure.
+  const fd = fs.openSync(path.join(dir, "memory"), "r+");
+  try { fs.writeSync(fd, Buffer.alloc(4), 0, 4, 4); }
+  finally { fs.closeSync(fd); }
+  const failed = [];
+  await assert.rejects(restore(dir, { onTiming(event) {
+    if (event.status === "start") failed.push(event.phase);
+  } }), /Unknown frame descriptor/);
+  assert.equal(failed.at(-1), "decode");
   assert.equal(process.listenerCount("SIGINT"), listeners);
   console.log("API restore, isolation, failed commands, abort and shutdown passed");
 } finally { fs.rmSync(home, { recursive: true, force: true }); }

@@ -40,7 +40,7 @@ test("native to OCI to native works without an emulator, preserving logical and 
     assert.deepEqual(fs.readFileSync(dir + "/" + name), fs.readFileSync(dir + "/out/" + name));
   }
   let ram;
-  assert.deepEqual(decode(dir + "/out", m, size => ram = Buffer.alloc(size)), state);
+  assert.deepEqual(await decode(dir + "/out", m, size => ram = Buffer.alloc(size)), state);
   assert.equal(ram[0], 1);
   assert.equal(ram[block], 2);
 });
@@ -59,14 +59,32 @@ test("corruption, cancellation and incompatible runtimes never publish a partial
   assert.throws(() => staging(dir), /exists/);
 });
 
-test("metadata, memory framing and callbacks are bounded", t => {
+test("metadata, memory framing and callbacks are bounded", async t => {
   const { dir, m, state } = fixture(t);
   assert.throws(() => validateState({ ...state, timers: [[7,0,Infinity]] }, state.size));
   assert.throws(() => parseIndex(JSON.stringify({ ...m, heap: 2 ** 32 })));
   const pack = fs.readFileSync(dir + "/memory");
   pack.writeUInt32LE(0xffffffff);
   fs.writeFileSync(dir + "/memory", pack);
-  assert.throws(() => decode(dir, m, Buffer.alloc), /Invalid/);
+  await assert.rejects(decode(dir, m, Buffer.alloc), /Invalid/);
+});
+
+test("native decode checks both streams and rejects corrupt queued frames", async t => {
+  const { dir, m } = fixture(t);
+  const wrong = "sha256:" + "0".repeat(64);
+  await assert.rejects(decode(dir, { ...m, memoryHash: wrong }, Buffer.alloc), /RAM checksum/);
+  const blobs = [m.blobs[0], { ...m.blobs[1], digest: wrong }];
+  await assert.rejects(decode(dir, { ...m, blobs }, Buffer.alloc), /Memory pack checksum/);
+
+  const pack = fs.readFileSync(dir + "/memory");
+  const second = 4 + pack.readUInt32LE();
+  pack[second + 4] ^= 0xff;
+  fs.writeFileSync(dir + "/memory", pack);
+  await assert.rejects(decode(dir, m, Buffer.alloc), { code: "ZSTD_error_prefix_unknown" });
+  // Both jobs can fail before the first result is consumed.
+  pack[4] ^= 0xff;
+  fs.writeFileSync(dir + "/memory", pack);
+  await assert.rejects(decode(dir, m, Buffer.alloc));
 });
 
 test("reject an OCI layer substitution even with a recomputed manifest digest", async t => {
@@ -477,19 +495,19 @@ test("restore skips matching RAM and clears a dirty last byte even in a zero fra
   fs.writeFileSync(source + "/manifest.json", JSON.stringify(manifest));
   const dest = dir + "/packed";
   const { revision } = await pack(source, dest);
-  for (const restore of [
-    (allocate, profile) => decode(source, manifest, allocate, profile),
-    (allocate, profile) => decodePacked(dest, revision, manifest, allocate, profile),
-  ]) {
+  for (const [part, restore] of Object.entries({
+    ramWait: (allocate, profile) => decode(source, manifest, allocate, profile),
+    ramDecompress: (allocate, profile) => decodePacked(dest, revision, manifest, allocate, profile),
+  })) {
     const heap = new Uint8Array(new WebAssembly.Memory({ initial: state.size / 65536 }).buffer);
     heap[state.size - 1] = 42;
     const writes = t.mock.method(heap, "set");
     const profile = decodeTimings();
-    assert.deepEqual(restore(() => heap, profile), state);
+    assert.deepEqual(await restore(() => heap, profile), state);
     const { partsMs, copiedBytes, skippedBytes } = profile.finish();
     assert.equal(copiedBytes, 65536);
     assert.equal(skippedBytes, block);
-    for (const name of ["read", "storedHash", "stateDecompress", "ramDecompress", "ramHash",
+    for (const name of ["read", "storedHash", "stateDecompress", part, "ramHash",
       "ramCompare", "ramCopy", "allocate", "deserialize", "stateHash"]) {
       assert.ok(partsMs[name] >= 0, name);
     }

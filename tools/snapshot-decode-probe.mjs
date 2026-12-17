@@ -19,8 +19,10 @@ function allocate(size) {
   return new Uint8Array(new WebAssembly.Memory({ initial: size / 65536 }).buffer);
 }
 
+const cpu = process.cpuUsage();
 const profile = decodeTimings();
-const state = packed ? decodePacked(dir, pin, manifest, allocate, profile) : decode(dir, manifest, allocate, profile);
+const state = packed ? decodePacked(dir, pin, manifest, allocate, profile) : await decode(dir, manifest, allocate, profile);
 const { durationMs: decodeMs, partsMs, copiedBytes, skippedBytes } = profile.finish();
-console.log(JSON.stringify({ packed, heap: state.size, peakKiB: process.resourceUsage().maxRSS,
+const { user, system } = process.cpuUsage(cpu);
+console.log(JSON.stringify({ packed, cpuMs: Math.round((user + system) / 1000), heap: state.size, peakKiB: process.resourceUsage().maxRSS,
   decodeMs, partsMs, copiedBytes, skippedBytes }));

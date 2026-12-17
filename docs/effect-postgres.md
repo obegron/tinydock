@@ -135,11 +135,31 @@ and faster decompression did not offset that cost here. Use native
 snapshots as the local performance baseline. Repeat on disk before
 drawing conclusions about storage bottlenecks elsewhere.
 
-The next experiment should test overlapping independent verification and
-decompression work with a bounded memory budget. Keep the same digest
-checks and wait for every check before resuming the guest. Compare peak
-RSS, CPU time and readiness across paired runs. Worker coordination and
-buffer transfers may cost more than they save.
+### Overlapping native RAM decompression
+
+We compared commit `46866a4` with a native decoder that queues up to three
+4 MiB RAM frames on Node's shared thread pool. The VM worker still checks
+and restores frames in order. It waits for all integrity checks before
+connecting guest Ethernet or scheduling callbacks. When the snapshot
+records the serialized state length, Zstandard can decode it into one
+buffer, avoiding a final concatenation.
+
+Five pairs alternated which build ran first on the same tmpfs snapshot
+with Node 26.15.0. All ten Effect migrations passed. Each migration was
+followed by a separate fresh-process decode probe for CPU and memory.
+
+| Median | Before | After |
+| --- | ---: | ---: |
+| Worker decode | 3,083 ms | 2,343 ms |
+| Restore through PostgreSQL readiness | 4,719 ms | 4,022 ms |
+| Standalone decode CPU time | 3,360 ms | 3,403 ms |
+| Standalone peak RSS | 1,381 MiB | 1,299 MiB |
+
+State decompression fell from 366 to 239 ms. The VM worker spent 50 ms
+waiting for RAM frames. The remaining decompression ran concurrently
+with reads, hashing and heap writes. The gain may shrink on a single
+core or with other work using the thread pool. Packed restores still
+use the synchronous chunk decoder.
 
 ## Improvement plan
 
