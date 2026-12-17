@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { SnapshotVM } from "../../lib/snapshot/runtime.mjs";
 import { compatibility } from "../../lib/snapshot/format.mjs";
-import { Relay, freePort } from "../../lib/relay.mjs";
+import { Relay } from "../../lib/relay.mjs";
 import { dockerClient } from "../../lib/docker-proxy.mjs";
 import { fastPull } from "../../lib/fast-pull.mjs";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,6 @@ const manifest = { ...compatibility(distDir), docker: true };
 const log = (...args) => console.log(Math.round(performance.now() / 1000), ...args);
 const signal = AbortSignal.timeout(1200000);
 const relay = new Relay();
-const port = await freePort();
 let vm;
 try {
   await relay.start(signal);
@@ -28,7 +27,7 @@ try {
   signal.addEventListener("abort", () => vm.terminate(), { once: true });
   const { ip } = await vm.start().ready;
   log("Docker ready");
-  const rule = await relay.forward(ip, 2375, port);
+  const { id: rule, host_port: port } = await relay.forwardLocal(ip, 2375);
   const docker = dockerClient(port);
   let last;
   await fastPull({ fromImage: "postgres:14-alpine", vm, docker, signal,

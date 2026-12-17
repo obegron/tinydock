@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import net from "node:net";
-import { once } from "node:events";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { parsePorts, checkPorts } from "../tools/snapshot-ports.mjs";
 
@@ -16,26 +14,17 @@ test("parse repeated HOST:VM options and reject ambiguous assignments", () => {
 
 const published = (...ports) => [{ Ports: ports.map(PublicPort => ({ PublicPort, Type: "tcp" })) }];
 
-test("reject missing VM ports and collisions with other published ports", async () => {
+test("reject missing VM ports and collisions with other published ports", () => {
   const map = parsePorts(["5432:25432"]);
-  await assert.rejects(checkPorts(map, published(5432)), /No running container/);
-  await assert.rejects(checkPorts(map, published(5432, 25432)), /conflicts/);
-});
-
-test("reject an occupied localhost port before advertising the restore", async t => {
-  const server = net.createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => server.close());
-  const map = parsePorts([server.address().port + ":25432"]);
-  await assert.rejects(checkPorts(map, published(25432)), { code: "EADDRINUSE" });
+  assert.throws(() => checkPorts(map, published(5432)), /No running container/);
+  assert.throws(() => checkPorts(map, published(5432, 25432)), /conflicts/);
 });
 
 test("remap only the host listener and preserve the mapping across restarts", async () => {
   const added = [], removed = [];
   const relay = {
-    api(method, path, rule) {
-      added.push([rule.host_port, rule.port, rule.protocols[0]]);
-      return { id: added.length };
+    api(method, path, batch) {
+      return batch.map(rule => ({ id: added.push([rule.host_port, rule.port, rule.protocols[0]]) }));
     },
     unforward(id) { removed.push(id); },
   };
@@ -61,9 +50,8 @@ test("remap only the host listener and preserve the mapping across restarts", as
 test("restore reuses validated port summaries and reconciles changes after startup", async () => {
   const added = [], removed = [], requests = [];
   const relay = {
-    api(method, path, rule) {
-      added.push([rule.host_port, rule.port, rule.protocols[0]]);
-      return { id: added.length };
+    api(method, path, batch) {
+      return batch.map(rule => ({ id: added.push([rule.host_port, rule.port, rule.protocols[0]]) }));
     },
     unforward(id) { removed.push(id); },
   };
@@ -94,13 +82,13 @@ test("restore reuses validated port summaries and reconciles changes after start
   assert.deepEqual(removed, [1, 2, 3, 4]);
 });
 
-test("failed TCP is retried without duplicating successful UDP on the same port", async () => {
+test("retry the whole atomic batch after a failed bind", async () => {
   const calls = [];
   const relay = {
-    api(method, path, rule) {
-      calls.push(rule.protocols[0]);
+    api(method, path, batch) {
+      calls.push(batch.map(rule => rule.protocols[0]));
       if (calls.length === 1) throw new Error("temporary failure");
-      return { id: calls.length };
+      return batch.map((_, id) => ({ id }));
     },
     unforward() {},
   };
@@ -111,8 +99,27 @@ test("failed TCP is retried without duplicating successful UDP on the same port"
   };
   await assert.rejects(f.start([{ Id: "web", Ports: [
     { PublicPort: 8080, Type: "tcp" }, { PublicPort: 8080, Type: "udp" },
-  ] }]), /Incomplete/);
+  ] }]), /temporary failure/);
   await f.reconcile();
-  assert.deepEqual(calls, ["tcp", "udp", "tcp"]);
+  assert.deepEqual(calls, [["tcp", "udp"], ["tcp", "udp"]]);
   await f.stop();
+});
+
+test("remove all batch listeners if a container stops during binding", async () => {
+  const pending = Promise.withResolvers();
+  const removed = [];
+  const relay = {
+    api(method, path, batch) {
+      assert.deepEqual(batch.map(r => r.host_port), [8000, 9000]);
+      return pending.promise;
+    },
+    unforward(id) { removed.push(id); },
+  };
+  const f = new AutoForward({ relay });
+  const adding = f.add("app", published(8000, 9000)[0]);
+  await f.remove("app");
+  pending.resolve([{ id: 1 }, { id: 2 }]);
+  await adding;
+  assert.deepEqual(removed, [1, 2]);
+  assert.equal(f.byContainer.size, 0);
 });

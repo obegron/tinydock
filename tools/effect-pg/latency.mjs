@@ -8,8 +8,8 @@ import { restore } from "../../lib/index.mjs";
 import { freePort, RELAY_PROFILE } from "../../lib/relay.mjs";
 
 const [snapshot, mode = "default"] = process.argv.slice(2);
-if (!snapshot || !["default", "ack", "off", "local", "clock"].includes(mode)) {
-  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local|clock]");
+if (!snapshot || !["default", "ack", "off", "local", "clock", "connect"].includes(mode)) {
+  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local|clock|connect]");
 }
 const { default: postgres } = createRequire(path.resolve("packages/sql/pg/package.json"))("postgres");
 // Isolated process per experiment. Leave Tinydock's normal settings alone.
@@ -96,11 +96,33 @@ async function comparePaths(vm, sql, port) {
 }
 
 const port = await freePort();
+const start = performance.now();
 const vm = await restore(snapshot, { publish: [port + ":25432"] });
+const restoreMs = performance.now() - start;
+const client = () => postgres({ host: "127.0.0.1", port, username: "test", password: "test", database: "test",
+  max: 1, prepare: false });
 let sql;
 try {
-  sql = postgres({ host: "127.0.0.1", port, username: "test", password: "test", database: "test",
-    max: 1, prepare: false });
+  if (mode === "connect") {
+    const firstQueryMs = [];
+    for (let i = 0; i < 5; i++) {
+      sql = client();
+      firstQueryMs.push(...await sample(1, async () => {
+        assert.equal((await sql.unsafe("select 1 as n"))[0].n, 1);
+      }));
+      await sql.end({ timeout: 1 });
+      sql = undefined;
+    }
+    console.log(JSON.stringify({ mode, restoreMs, firstQueryMs }));
+  } else {
+    sql = client();
+    await connected(sql);
+  }
+} finally {
+  try { await sql?.end({ timeout: 1 }); } finally { await vm.close(); }
+}
+
+async function connected(sql) {
   if (mode === "clock") {
     console.log(JSON.stringify({ mode, results: await clockProbe(sql) }));
   } else if (mode === "local") {
@@ -116,6 +138,4 @@ try {
     });
     console.log(JSON.stringify({ mode, first, query, txn }));
   }
-} finally {
-  try { await sql?.end({ timeout: 1 }); } finally { await vm.close(); }
 }

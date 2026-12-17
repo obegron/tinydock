@@ -110,6 +110,7 @@ for order in 'default ack off' 'off ack default' 'ack default off' \
 done > latency.jsonl
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" local
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" clock
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" connect
 ```
 
 `default` uses Tinydock's relay profile. `ack` sets the relay's
@@ -117,6 +118,11 @@ node "$td/tools/effect-pg/latency.mjs" "$work/ready" clock
 contains milliseconds for the first query including connection setup,
 100 sequential queries on that connection and 20 transactions. Each
 transaction sends BEGIN, SELECT and COMMIT separately.
+
+`connect` reports restore time and the first authenticated SELECT on each
+of five fresh connections. It skips pg_isready so the first connection
+measures the cost immediately after restore. Closing each client happens
+outside its measurement.
 
 `local` compares TCP loopback inside the database container with the
 forwarded host port. Both use psql to issue 200 separate SELECTs per

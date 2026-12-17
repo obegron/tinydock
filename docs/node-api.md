@@ -101,8 +101,11 @@ errors and does not await returned promises.
   archive assembly, guest image import, setup, capture and shutdown.
 - Restore separates preparation and compatibility checks, relay startup,
   worker startup, decoding, resumption, guest clock sync, network readiness,
-  Docker API readiness and port forwarding. Clock sync includes the DHCP
-  renewal request. The network phase waits for the relay to learn the IP.
+  Docker API readiness and port forwarding. Clock sync includes guest
+  network setup. The network phase waits for the relay to learn the IP.
+  The relay phase measures the fork.
+  The child starts concurrently with the worker and any remaining wait
+  for its bound WebSocket port is included in resume.
   Phases that do not apply are omitted.
 - `waitForReady({ dockerHost, exec, signal })` runs once after restore and
   optional forwarding. Resolve on readiness or throw to fail startup.
