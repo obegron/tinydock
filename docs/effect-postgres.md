@@ -392,11 +392,44 @@ the prototype. All four runs passed 3/12 tests and hit nine five-second
 timeouts in SqlEventJournal. Timed-out work is truncated, so these runs
 do not establish a speedup for completed journal workloads.
 
-This prototype targets warm round trips. Before enabling it, verify
-timer identity across supported captures, avoid duplicate callbacks,
-and measure guest clock drift, CPU use and throughput under sustained
-traffic. Profile connection setup and the concurrent journal workload
-separately. Keep the existing application deadlines for the baseline.
+### Packet wakeups in restored VMs
+
+The implementation limits wakeups to the pinned emulator's CPU loop
+(table entry 7). The capture must contain one timer for that function.
+Only a new 10 ms sleep scheduled by the loop itself with the same argument
+is eligible. A packet can shorten that sleep if it is the only pending
+callback and has more than 1 ms left. The replacement runs asynchronously
+and subsequent packets leave it alone. Saved deadlines remain unchanged.
+
+Five alternating pairs compared commit `e82258b` with this implementation
+using the same PostgreSQL image and Node 26.15.0. The relay configuration
+was unchanged. Medians pool 500 warm queries, 100 transactions and five
+first queries per build.
+
+| Median | Before | After |
+| --- | ---: | ---: |
+| Warm SELECT | 13.36 ms | 3.20 ms |
+| Three-command transaction | 38.50 ms | 8.64 ms |
+| First query including connection setup | 334 ms | 340 ms |
+
+Three additional pairs measured CPU and guest clock behavior in roughly
+three-second windows. On a single saturated connection the median rate
+rose from 78 to 317 queries/s. Host process CPU time per window went
+from 966 to 2,052 ms. At 20 queries/s it went from 551 to 562 ms, and
+at idle from 371 to 350 ms. CPU includes the client and VM worker and
+excludes the relay child.
+
+With wakeups, the largest absolute difference between host and guest
+elapsed time was 6.4 ms across nine windows. PostgreSQL clock readings
+advanced in 10 ms steps. Sampling and clock resolution limit precision,
+and short windows cannot establish long-term drift.
+
+The packed PgMigrator smoke test passed. The native PgMigrator and
+SqlEventJournal run still hit nine five-second journal timeouts. With
+the diagnostic 30-second default, both builds passed all 12 tests
+(23.00 s before and 22.17 s after, one run each). The large warm-query
+gain did not carry over to the same degree in the concurrent journal
+workload. Profile connection setup and that workload separately.
 
 ## Improvement plan
 

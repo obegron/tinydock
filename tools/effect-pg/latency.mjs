@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { restore } from "../../lib/index.mjs";
 import { freePort, RELAY_PROFILE } from "../../lib/relay.mjs";
 
 const [snapshot, mode = "default"] = process.argv.slice(2);
-if (!snapshot || !["default", "ack", "off", "local"].includes(mode)) {
-  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local]");
+if (!snapshot || !["default", "ack", "off", "local", "clock"].includes(mode)) {
+  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local|clock]");
 }
 const { default: postgres } = createRequire(path.resolve("packages/sql/pg/package.json"))("postgres");
 // Isolated process per experiment. Leave Tinydock's normal settings alone.
@@ -23,6 +24,36 @@ async function sample(count, fn) {
     values.push(Number((performance.now() - start).toFixed(3)));
   }
   return values;
+}
+
+// Compare elapsed times, independent of the guest's initial wall-clock offset.
+// The midpoint bounds the timestamp uncertainty to half the round trip.
+async function clockProbe(sql) {
+  async function stamp() {
+    const before = performance.now();
+    const [{ ms }] = await sql.unsafe("SELECT extract(epoch FROM clock_timestamp()) * 1000 AS ms");
+    const after = performance.now();
+    return { guest: Number(ms), host: (before + after) / 2, uncertainty: (after - before) / 2 };
+  }
+  await stamp(); // Establish the connection outside the measurement.
+  const rows = [];
+  for (const load of ["idle", "paced", "saturated"]) {
+    const start = await stamp();
+    const cpu = process.cpuUsage();
+    let queries = 0;
+    if (load === "idle") await sleep(3000);
+    else while (performance.now() - start.host < 3000) {
+      assert.equal((await sql.unsafe("SELECT 1 AS n"))[0].n, 1);
+      queries++;
+      if (load === "paced") await sleep(Math.max(0, start.host + queries * 50 - performance.now()));
+    }
+    const end = await stamp();
+    const { user, system } = process.cpuUsage(cpu);
+    const hostMs = end.host - start.host, guestMs = end.guest - start.guest;
+    rows.push({ load, queries, hostMs, guestMs, driftMs: guestMs - hostMs,
+      uncertaintyMs: start.uncertainty + end.uncertainty, cpuMs: (user + system) / 1000 });
+  }
+  return rows;
 }
 
 // Use a separate listener on the host as a stopwatch. This excludes docker
@@ -70,7 +101,9 @@ let sql;
 try {
   sql = postgres({ host: "127.0.0.1", port, username: "test", password: "test", database: "test",
     max: 1, prepare: false });
-  if (mode === "local") {
+  if (mode === "clock") {
+    console.log(JSON.stringify({ mode, results: await clockProbe(sql) }));
+  } else if (mode === "local") {
     console.log(JSON.stringify({ mode, results: await comparePaths(vm, sql, port) }));
   } else {
     const get = async () => assert.equal((await sql.unsafe("select 1 as n"))[0].n, 1);

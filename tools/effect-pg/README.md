@@ -109,6 +109,7 @@ for order in 'default ack off' 'off ack default' 'ack default off' \
   done
 done > latency.jsonl
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" local
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" clock
 ```
 
 `default` uses Tinydock's relay profile. `ack` sets the relay's
@@ -123,6 +124,15 @@ batch. A second connection receives PostgreSQL notifications on the host
 to time the batch after warmup. This avoids guest clock drift and excludes
 client launch. Notification delivery adds some jitter. The two paths
 also differ in client build, CPU emulation and guest networking.
+
+`clock` compares elapsed PostgreSQL wall time with the host's monotonic
+clock across three approximately three-second windows. It measures idle,
+one query every 50 ms, then sequential queries with no pause. Each row
+reports completed queries, process CPU time (excluding the separate relay),
+and guest elapsed time minus host elapsed time. The host timestamps use
+the midpoint of each clock query. `uncertaintyMs` covers the two sampling
+round trips only. Guest clock granularity and periodic wall-clock corrections
+can also affect the difference.
 
 ### Deadline diagnostics
 
