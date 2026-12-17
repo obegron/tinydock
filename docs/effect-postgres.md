@@ -450,38 +450,44 @@ between connections showed about 100 ms to start a backend. Its exit costs
 about 80 ms more, which delays the next connection if it starts at once.
 Kernel CPU mitigations were already off.
 
-### Warm connections
+### Why we dropped the warm backend experiment
 
-[Warm connections](node-api.md#warm-postgresql-connections) keep started
-backends in the snapshot. `tdwarm` answers SCRAM itself and hands each
-client an unused backend opened with the same startup packet. Other
-clients are authenticated the same way and get a newly opened backend.
-In the guest, `pgbench -C` through a pooler that reused one backend took
-20 ms per connection instead of 172 ms, which bounded the possible gain.
+A prototype captured authenticated PostgreSQL sessions and handled SCRAM
+and access rules in the guest proxy. In three alternating restores its
+first postgres.js query took 25–43 ms versus 196–202 ms directly. The
+full Effect run improved from 239/256 in 4m43s to 242/256 in 4m37s.
+The proxy cached role verifiers and interpreted access rules independently
+of the database. Those results do not justify a second authentication
+implementation or stale permissions.
 
-`TD_PG_WARM=4` captured four backends each for Effect's `PgPool` and
-`postgres.js`. Three alternating restores per snapshot used the same image
-and Node 26.15.0 and paused 300 ms between connections. The table shows
-ranges across those restores.
+We also tried preconnecting TCP sockets without sending startup packets.
+On PostgreSQL 14 Alpine a password change took effect, but a pending
+connection still accepted a login after a matching reject rule was
+loaded. A cancel request sent through another pending socket failed
+because its backend did not know the newer process. Keep the direct
+connection path and measure readiness separately from the first query.
+Discard snapshots made with the experimental proxy.
 
-| Measurement | Plain | Warm |
-| --- | ---: | ---: |
-| `pg_isready` during restore | 194–207 ms | 109–127 ms |
-| First query, first `postgres.js` connection | 196–202 ms | 25–43 ms |
-| First query, first `PgPool` connection | 117–125 ms | 39–42 ms |
-| Next three connections | 98–106 ms | 20–30 ms |
-| Connections after the warm backends run out | 92–106 ms | 92–101 ms |
-| Restore including readiness | 2,017–2,023 ms | 1,936–1,951 ms |
+### Cost of the separate readiness connection
 
-`pg_isready` disconnects after the authentication request, so `tdwarm`
-answers it without starting a backend. The full suite took 4m37s with
-242 of 256 tests passing on the warm snapshot. The plain snapshot took
-4m43s with 239 passing. All 14 warm failures also failed on the plain
-snapshot.
+Five paired restores of the same PostgreSQL 14 Alpine snapshot alternated
+which mode ran first. Node 26.15.0 on Linux x64 used rootlessrelay 0.6.3
+and the guest with millisecond clock sync. Each run opened five fresh
+postgres.js connections and checked `SELECT 1` on each. Medians in ms follow.
 
-The proxy reproduced the server's behavior for wrong passwords, missing
-databases, startup options, `RESET ALL`, cancellation and `pg_isready`.
-Effect's `StartupParameters` test passed.
+| Mode | Restore | pg_isready | First connection and query | Total to first result |
+| --- | ---: | ---: | ---: | ---: |
+| `connect` | 1,947 | — | 178 | 2,135 |
+| `probe` | 1,946 | 206 | 200 | 2,352 |
+
+Each column has its own median. For a database that was ready at capture,
+skipping the disposable probe saved 217 ms to the first result. The
+[Effect fixture](../tools/effect-pg/README.md) exposes this comparison via
+`TD_PG_DIRECT=1`. Its default keeps the separate readiness measurement.
+The direct guest also passed query cancellation, password rotation and a
+reloaded host reject rule. PgMigrator and StartupParameters passed three
+consecutive direct runs with all six fixtures closed. These runs did not
+repeat the full Effect suite.
 
 ### Guest clock steps
 

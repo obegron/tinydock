@@ -63,6 +63,7 @@ test("metadata, memory framing and callbacks are bounded", async t => {
   const { dir, m, state } = fixture(t);
   assert.throws(() => validateState({ ...state, timers: [[7,0,Infinity]] }, state.size));
   assert.throws(() => parseIndex(JSON.stringify({ ...m, heap: 2 ** 32 })));
+  assert.throws(() => parseIndex(JSON.stringify({ ...m, warm: [] })), /Experimental warm snapshot/);
   const pack = fs.readFileSync(dir + "/memory");
   pack.writeUInt32LE(0xffffffff);
   fs.writeFileSync(dir + "/memory", pack);
@@ -621,6 +622,7 @@ test("public API rejects invalid options and pre-aborted calls before starting a
   await assert.rejects(save("unused", { signal }), { name: "AbortError" });
   await assert.rejects(restore("unused", { signal }), { name: "AbortError" });
   await assert.rejects(save("unused", { pull: "alpine" }), /docker: true/);
+  await assert.rejects(save("unused", { docker: true, warm: {} }), /warm connections/);
   await assert.rejects(save("@demo"), /directory/);
   await assert.rejects(restore("unused", { publish: ["5432:25432"], autoForward: false }), /forwarding/);
   await assert.rejects(restore("unused", { packDigest: "bad" }), /digest/);

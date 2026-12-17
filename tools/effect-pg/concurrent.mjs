@@ -10,7 +10,7 @@ if (!snapshot || !output || process.argv.length !== 4) {
 }
 fs.mkdirSync(output, { mode: 0o700 });
 const runner = path.join(import.meta.dirname, "run.sh");
-const env = { ...process.env, TD_PG_TIMINGS: "1", TD_PG_LONG_TIMEOUTS: "0" };
+const env = { ...process.env, TD_PG_TIMINGS: "1", TD_PG_DIRECT: "0", TD_PG_LONG_TIMEOUTS: "0" };
 
 async function migration(file) {
   const fd = fs.openSync(file, "wx", 0o600);

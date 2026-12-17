@@ -123,3 +123,24 @@ test("remove all batch listeners if a container stops during binding", async () 
   assert.deepEqual(removed, [1, 2]);
   assert.equal(f.byContainer.size, 0);
 });
+
+test("retry only the failed batch when a container publishes more than 256 ports", async () => {
+  const calls = [], removed = [];
+  const relay = {
+    api(method, path, batch) {
+      calls.push(batch.length);
+      if (calls.length === 2) throw new Error("temporary failure");
+      return batch.map(({ port }) => ({ id: port }));
+    },
+    unforward(port) { removed.push(port); },
+  };
+  const ports = Array.from({ length: 257 }, (_, i) => 10000 + i);
+  const f = new AutoForward({ relay });
+  const [summary] = published(...ports);
+  await f.add("app", summary);
+  await f.add("app", summary);
+  await f.add("app", summary);
+  assert.deepEqual(calls, [256, 1, 1]);
+  await f.stop();
+  assert.deepEqual(removed, ports);
+});

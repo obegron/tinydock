@@ -205,7 +205,7 @@ static int cmd_clock(double min_step_ms)
     buf[n] = 0;
     char *end;
     double host = strtod(buf, &end);
-    if (end == buf || host < 1e12)
+    if (end == buf || *end || !(host >= 1e12 && host < 1e13))
         return 1;
     double target = host + rtt / 2;
     double step = target - now_ms(CLOCK_REALTIME);
@@ -721,6 +721,6 @@ int main(int argc, char **argv)
     if (argc >= 3 && !strcmp(argv[1], "share"))
         return cmd_share(argv[2]);
     fprintf(stderr,
-            "usage: tdio nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt>\n");
+            "usage: tdio nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | clock [min-step-ms]\n");
     return 2;
 }

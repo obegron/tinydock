@@ -1,6 +1,7 @@
 // Run from the disposable Effect checkout against its local PostgreSQL snapshot.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,8 +9,8 @@ import { restore } from "../../lib/index.mjs";
 import { freePort, RELAY_PROFILE } from "../../lib/relay.mjs";
 
 const [snapshot, mode = "default"] = process.argv.slice(2);
-if (!snapshot || !["default", "ack", "off", "local", "clock", "connect"].includes(mode)) {
-  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local|clock|connect]");
+if (!snapshot || !["default", "ack", "off", "local", "clock", "connect", "probe"].includes(mode)) {
+  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local|clock|connect|probe]");
 }
 const { default: postgres } = createRequire(path.resolve("packages/sql/pg/package.json"))("postgres");
 // Isolated process per experiment. Leave Tinydock's normal settings alone.
@@ -103,17 +104,25 @@ const client = () => postgres({ host: "127.0.0.1", port, username: "test", passw
   max: 1, prepare: false });
 let sql;
 try {
-  if (mode === "connect") {
+  if (mode === "connect" || mode === "probe") {
+    const probeStart = performance.now();
+    if (mode === "probe") {
+      await promisify(execFile)("pg_isready", ["-h", "127.0.0.1", "-p", String(port),
+        "-U", "test", "-d", "test", "-t", "5"], { timeout: 10000 });
+    }
+    const probeMs = mode === "probe" ? performance.now() - probeStart : 0;
+    let timeToQueryMs;
     const firstQueryMs = [];
     for (let i = 0; i < 5; i++) {
       sql = client();
       firstQueryMs.push(...await sample(1, async () => {
         assert.equal((await sql.unsafe("select 1 as n"))[0].n, 1);
       }));
+      timeToQueryMs ??= performance.now() - start;
       await sql.end({ timeout: 1 });
       sql = undefined;
     }
-    console.log(JSON.stringify({ mode, restoreMs, firstQueryMs }));
+    console.log(JSON.stringify({ mode, restoreMs, probeMs, timeToQueryMs, firstQueryMs }));
   } else {
     sql = client();
     await connected(sql);

@@ -39,17 +39,6 @@ The builder checks that the image IDs match. It uses the checkout's
 Keep the snapshot in a private location and delete the disposable archive
 and guest when finished. The snapshot contains credentials and memory.
 
-Set `TD_PG_WARM=4` on the prepare command to capture
-[warm connections](../../docs/node-api.md#warm-postgresql-connections).
-The builder connects once with Effect's `PgPool` and with `postgres.js`,
-then keeps four started backends for each. Run it from the Effect workspace
-so both clients resolve. Tests that change startup parameters still connect
-normally.
-
-```bash
-TD_PG_WARM=4 node "$td/tools/effect-pg/prepare.mjs" "$work/seed.tar" "$work/warm"
-```
-
 To time a short run, enable phase events on stderr. The fixture records
 the host port on each event to distinguish concurrent restores. The final
 phase includes the host `pg_isready` check. The first SQL query runs later.
@@ -58,6 +47,13 @@ phase includes the host `pg_isready` check. The first SQL query runs later.
 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" PgMigrator 2>&1 | tee migration.log
 node "$td/tools/effect-pg/summary.mjs" migration.log
 ```
+
+For snapshots prepared here, `TD_PG_DIRECT=1` skips the separate
+`pg_isready` connection. The first application query checks PostgreSQL.
+This mode reports fixture startup through port forwarding and omits the
+`application-ready` phase. Compare time through the first query with the
+`connect` and `probe` measurements below. The concurrent benchmark always
+uses the readiness check so its timings stay comparable.
 
 The summary includes `medianDecodePartsMs` when the log contains detailed
 decode events. Timestamped readiness events also give the peak number
@@ -122,6 +118,7 @@ done > latency.jsonl
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" local
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" clock
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" connect
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" probe
 ```
 
 `default` uses Tinydock's relay profile. `ack` sets the relay's
@@ -133,7 +130,9 @@ transaction sends BEGIN, SELECT and COMMIT separately.
 `connect` reports restore time and the first authenticated SELECT on each
 of five fresh connections. It skips pg_isready so the first connection
 measures the cost immediately after restore. Closing each client happens
-outside its measurement.
+outside its measurement. `probe` adds the fixture's pg_isready call before
+the first query. Both modes report `timeToQueryMs` from the start of restore
+through the first authenticated result, including `probeMs` when enabled.
 
 `local` compares TCP loopback inside the database container with the
 forwarded host port. Both use psql to issue 200 separate SELECTs per

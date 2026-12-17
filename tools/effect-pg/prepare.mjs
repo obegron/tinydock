@@ -1,17 +1,12 @@
 // Disposable fixture builder. Feed a stopped PostgreSQL 14 Alpine data tar
 // to the guest privately over 9p. No host paths survive capture.
-// TD_PG_WARM=N captures N warm connections for each client the Effect tests
-// and probes use (Effect's PgPool and postgres.js). Run from the Effect
-// workspace so those clients resolve.
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
 import { SnapshotVM } from "../../lib/snapshot/runtime.mjs";
 import { compatibility } from "../../lib/snapshot/format.mjs";
 import { Relay } from "../../lib/relay.mjs";
 import { dockerClient } from "../../lib/docker-proxy.mjs";
 import { fastPull } from "../../lib/fast-pull.mjs";
-import { captureWarm, parseWarmOption } from "../../lib/snapshot/warm.mjs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
@@ -22,22 +17,6 @@ const distDir = process.env.TD_DIST || fileURLToPath(new URL("../../dist", impor
 const manifest = { ...compatibility(distDir), docker: true };
 const log = (...args) => console.log(Math.round(performance.now() / 1000), ...args);
 const signal = AbortSignal.timeout(1200000);
-const warm = process.env.TD_PG_WARM ? parseWarmOption({ port: 25432, connections: Number(process.env.TD_PG_WARM), learn }, true) : [];
-
-// Connect once with each client so tdwarm records its startup packet.
-async function learn({ host, port }) {
-  const req = createRequire(path.resolve("packages/sql/pg/package.json"));
-  const { PgPool } = await import(req.resolve("@effect/sql-pg"));
-  const { Effect, Redacted } = await import(req.resolve("effect"));
-  const url = Redacted.make(`postgres://test:test@${host}:${port}/test`);
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const pool = yield* PgPool.make({ url, maxConnections: 1 });
-    yield* (yield* pool.get).query("select 1");
-  })));
-  const { default: postgres } = req("postgres");
-  const sql = postgres({ host, port, username: "test", password: "test", database: "test", max: 1, prepare: false });
-  try { await sql.unsafe("select 1"); } finally { await sql.end({ timeout: 1 }); }
-}
 const relay = new Relay();
 let vm;
 try {
@@ -79,23 +58,8 @@ try {
     await sleep(1000);
   }
   await run('docker exec pg psql -X -U test -d test -v ON_ERROR_STOP=1 -Atc "SELECT version(); SHOW fsync; CHECKPOINT;"');
-  const warmed = await captureWarm(warm, {
-    docker,
-    run: async script => {
-      const { output, rc } = await vm.run("set -eu\n" + script);
-      if (rc) throw new Error(`Guest command failed with ${rc}: ${output}`);
-      return output;
-    },
-    forward: async vmPort => {
-      const { id, host_port } = await relay.forwardLocal(ip, vmPort);
-      return { id, port: host_port };
-    },
-    unforward: id => relay.unforward(id),
-    wait: promise => promise,
-    log,
-  });
   await relay.unforward(rule);
-  log("Captured", (await vm.capture(dest, signal, { warm: warmed })).id);
+  log("Captured", (await vm.capture(dest, signal)).id);
 } finally {
   await vm?.terminate();
   await relay.stop();
