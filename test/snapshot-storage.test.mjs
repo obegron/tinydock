@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { encode, decode, validateState } from "../lib/snapshot/codec.mjs";
-import { block, identity, parseIndex, sha, digest, emulator } from "../lib/snapshot/format.mjs";
+import { block, identity, imageDigest, parseIndex, sha, digest, emulator } from "../lib/snapshot/format.mjs";
 import { filesystem, staging, transfer } from "../lib/snapshot/store.mjs";
 import { layout, registry } from "../lib/snapshot/oci.mjs";
 import { storageCommand } from "../lib/snapshot/transfer.mjs";
@@ -98,6 +98,21 @@ test("large native state must pass both checks and validation before restore com
   fs.copyFileSync(dir + "/memory", source + "/memory");
   const mixed = { ...manifest, heap: m.heap, memoryHash: m.memoryHash, blobs: [manifest.blobs[0], m.blobs[1]] };
   await assert.rejects(decode(source, mixed, Buffer.alloc), /Invalid snapshot/);
+});
+
+test("native restore verifies guest files before deserializing state", async t => {
+  const { dir, m, state } = fixture(t);
+  fs.mkdirSync(dir + "/rootfs/files", { recursive: true });
+  for (const name of ["tinydock.cfg", "kernel-tinydock.bin", "rootfs/head", "rootfs/files/1"]) {
+    fs.writeFileSync(dir + "/" + name, name);
+  }
+  const manifest = { ...m, image: imageDigest(dir) };
+  manifest.id = identity(manifest);
+  assert.deepEqual(await decode(dir, manifest, Buffer.alloc, undefined, dir), state);
+  fs.appendFileSync(dir + "/rootfs/files/1", "changed");
+  const timing = decodeTimings();
+  await assert.rejects(decode(dir, manifest, Buffer.alloc, timing, dir), /Incompatible snapshot: image differs/);
+  assert.equal(timing.finish().partsMs.deserialize, undefined);
 });
 
 test("large native restores hash matching, copied and partial frames in order", async t => {

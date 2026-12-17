@@ -327,3 +327,30 @@ the original saved data on the second restore.
 | Direct packed | 5.712 s | 5.549 s |
 
 These four samples per build and path describe one fixture on one host.
+
+## Verifying the guest image during native restore
+
+On multicore hosts the state worker hashes the kernel, configuration and
+root filesystem while the VM worker restores RAM. The launcher checks
+the emulator before loading it. The state worker verifies the guest
+image before reading serialized state. An image mismatch stops restore
+before deserialization or guest execution. Single-CPU hosts check the
+image inline. Packed and legacy snapshots retain their earlier checks.
+
+Five pairs per workload alternated which build ran first, comparing
+`24b71a6` and the parallel check on Linux x64 with Node 26.15.0 and
+rootlessrelay 0.6.3. Each measurement used a new Node process and the
+same local native snapshot for both builds. Times run from calling
+`restore` until it resolves, including Docker ping for Docker guests.
+No application readiness callback or port remapping was requested.
+Peak RSS was sampled at that point. All values are medians.
+
+| Guest | Before | Parallel check | Peak RSS before | Peak RSS after |
+| --- | ---: | ---: | ---: | ---: |
+| Alpine shell, 256 MiB | 747 ms | 557 ms | 336 MiB | 367 MiB |
+| Idle Docker, 1536 MiB | 1,695 ms | 1,502 ms | 736 MiB | 711 MiB |
+| Docker with PostgreSQL 14, 1536 MiB | 1,890 ms | 1,707 ms | 1,393 MiB | 1,403 MiB |
+
+Small guests now start a state worker too, which can increase peak
+memory. The standalone decode probe verifies the image outside its
+timer, so use end-to-end restore timings for this comparison.

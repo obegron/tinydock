@@ -103,6 +103,9 @@ errors and does not await returned promises.
   worker startup, decoding, resumption, guest clock sync, network readiness,
   Docker API readiness and port forwarding. Clock sync includes guest
   network setup. The network phase waits for the relay to learn the IP.
+  Preparation checks the host runtime and emulator. Native format 3 restores
+  verify the guest image during decode, before state deserialization.
+  Packed and legacy restores verify the image during preparation.
   The relay phase measures the fork.
   The child starts concurrently with the worker and any remaining wait
   for its bound WebSocket port is included in resume.
@@ -124,7 +127,7 @@ the entire snapshot.
 | `decode.partsMs.read` | Reads and input buffer allocation, including time served from the filesystem cache. |
 | `storedHash`, `chunkHash`, `stateHash`, `ramHash` in `partsMs` | Hashing stored bytes, decoded pack chunks, serialized state and restored RAM respectively. |
 | `stateDecompress`, `ramDecompress` | Synchronous Zstandard decompression of state and packed RAM respectively. |
-| `stateWait` | Time starting the state worker and waiting for it after RAM restore. For native v3 snapshots with a recorded state size of at least 32 MiB and multiple available CPUs, the worker handles state reads, decompression and both checksums. Only RAM contributes to `read` and `storedHash` in this case. |
+| `stateWait` | Time starting the state worker and waiting for it after RAM restore. For native v3 restores on multiple CPUs, the worker verifies the guest image, reads and decompresses state, and checks both state digests. Only RAM contributes to `read` and `storedHash` in this case. |
 | `ramWait` | Time waiting for native RAM frames. Decompression on the thread pool overlaps other intervals, so this measures only the wait visible to the VM worker. |
 | `ramHashWait` | Time spent handing frames to the SHA-256 worker, waiting for queue space and collecting the final digest. Replaces `ramHash` for native v3 heaps of at least 64 MiB when Node reports multiple available CPUs. |
 | `allocate`, `stateCopy`, `ramCompare`, `ramCopy` | Heap allocation, packed state assembly, RAM comparison and writes. |
@@ -171,8 +174,30 @@ disable container port forwarding and keep only the Docker API.
 `vm.dockerHost` is the loopback Docker API endpoint, or `undefined` for an
 Alpine-only guest. Pass it to your client or set `DOCKER_HOST` in a child
 process. The library leaves your environment and signal handlers alone.
-The Docker API has answered a ping when restore resolves. Wait separately
-for application readiness, for example with a database query.
+The Docker API has answered a ping when restore resolves. For a service
+that was ready at capture, you can make the first real request immediately
+and handle any startup errors in the client. If callers need a readiness
+guarantee before they receive the VM, supply `waitForReady`. This works
+for any service. For example, with an HTTP server published on VM port 80,
+
+```js
+const web = await restore("./web", {
+  publish: ["8080:80"],
+  async waitForReady({ signal }) {
+    const response = await fetch("http://127.0.0.1:8080/health", { method: "HEAD", signal });
+    if (!response.ok) throw new Error(`Health check failed (${response.status})`);
+  },
+});
+try {
+  // Use the service on localhost:8080.
+} finally {
+  await web.close();
+}
+```
+
+The callback runs once. Include retry logic there if the service needs time
+to start. Omitting it skips only the application check. Tinydock still
+verifies the snapshot and waits for Docker and explicit port mappings.
 
 ## Local aliases
 

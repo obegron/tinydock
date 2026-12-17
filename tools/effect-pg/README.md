@@ -48,7 +48,7 @@ TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" PgMigra
 node "$td/tools/effect-pg/summary.mjs" migration.log
 ```
 
-For snapshots prepared here, `TD_PG_DIRECT=1` skips the separate
+For snapshots prepared here, `TD_SKIP_READY_PROBE=1` skips the separate
 `pg_isready` connection. The first application query checks PostgreSQL.
 This mode reports fixture startup through port forwarding and omits the
 `application-ready` phase. Compare time through the first query with the

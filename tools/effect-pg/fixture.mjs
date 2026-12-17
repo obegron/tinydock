@@ -31,7 +31,7 @@ export async function start() {
       }
       process.stderr.write("[timing] " + JSON.stringify(row) + "\n");
     },
-    waitForReady: process.env.TD_PG_DIRECT === "1" ? undefined : ({ signal }) => promisify(execFile)("pg_isready",
+    waitForReady: process.env.TD_SKIP_READY_PROBE === "1" ? undefined : ({ signal }) => promisify(execFile)("pg_isready",
       ["-h", host, "-p", String(port), "-U", "test", "-d", "test", "-t", "5"], { signal }),
   }).finally(release);
   return {

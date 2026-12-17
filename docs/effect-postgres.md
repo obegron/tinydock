@@ -483,7 +483,7 @@ postgres.js connections and checked `SELECT 1` on each. Medians in ms follow.
 Each column has its own median. For a database that was ready at capture,
 skipping the disposable probe saved 217 ms to the first result. The
 [Effect fixture](../tools/effect-pg/README.md) exposes this comparison via
-`TD_PG_DIRECT=1`. Its default keeps the separate readiness measurement.
+`TD_SKIP_READY_PROBE=1`. Its default keeps the separate readiness measurement.
 The direct guest also passed query cancellation, password rotation and a
 reloaded host reject rule. PgMigrator and StartupParameters passed three
 consecutive direct runs with all six fixtures closed. These runs did not
