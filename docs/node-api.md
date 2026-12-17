@@ -127,7 +127,7 @@ the entire snapshot.
 | `decode.partsMs.read` | Reads and input buffer allocation, including time served from the filesystem cache. |
 | `storedHash`, `chunkHash`, `stateHash`, `ramHash` in `partsMs` | Hashing stored bytes, decoded pack chunks, serialized state and restored RAM respectively. |
 | `stateDecompress`, `ramDecompress` | Synchronous Zstandard decompression of state and packed RAM respectively. |
-| `stateWait` | Time starting the state worker and waiting for it after RAM restore. For native v3 restores on multiple CPUs, the worker verifies the guest image, reads and decompresses state, and checks both state digests. Only RAM contributes to `read` and `storedHash` in this case. |
+| `stateWait` | Time starting the state worker and waiting for it after RAM restore. For native v3 restores on multiple CPUs, the worker checks the stored state, overlaps image verification with decompression, and checks the raw state digest. Only RAM contributes to `read` and `storedHash` in this case. |
 | `ramWait` | Time waiting for native RAM frames. Decompression on the thread pool overlaps other intervals, so this measures only the wait visible to the VM worker. |
 | `ramHashWait` | Time spent handing frames to the SHA-256 worker, waiting for queue space and collecting the final digest. Replaces `ramHash` for native v3 heaps of at least 64 MiB when Node reports multiple available CPUs. |
 | `allocate`, `stateCopy`, `ramCompare`, `ramCopy` | Heap allocation, packed state assembly, RAM comparison and writes. |
@@ -138,7 +138,10 @@ The worker accumulates non-overlapping elapsed times across frames and
 chunks. A part can include nearby loop or validation work and time spent
 descheduled. Parts that did not run are absent. Rounding can cause small
 differences between the sum of the parts and the total. Skipping a write
-still includes the decoded bytes in the required integrity checks.
+still includes the block in the required integrity checks. New captures
+use [block checksums](oci-snapshots.md#native-format-3). An exact match
+with the compressed encoding of a full zero block lets the native reader
+reuse its digest without decompressing the same bytes again.
 
 The save option `setupTimeoutMs` sets the guest setup deadline. It requires
 `exec` and accepts integer milliseconds from 1 to 2147483647. The default

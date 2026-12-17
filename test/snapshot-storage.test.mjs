@@ -108,11 +108,63 @@ test("native restore verifies guest files before deserializing state", async t =
   }
   const manifest = { ...m, image: imageDigest(dir) };
   manifest.id = identity(manifest);
-  assert.deepEqual(await decode(dir, manifest, Buffer.alloc, undefined, dir), state);
+  assert.deepEqual(await decode(dir, manifest, Buffer.alloc, undefined, { distDir: dir }), state);
   fs.appendFileSync(dir + "/rootfs/files/1", "changed");
   const timing = decodeTimings();
-  await assert.rejects(decode(dir, manifest, Buffer.alloc, timing, dir), /Incompatible snapshot: image differs/);
+  await assert.rejects(decode(dir, manifest, Buffer.alloc, timing, { distDir: dir }), /Incompatible snapshot: image differs/);
   assert.equal(timing.finish().partsMs.deserialize, undefined);
+});
+
+test("v2 binds the ordered block digests and keeps v1 native and packed snapshots readable", async t => {
+  const { pack } = await import("../lib/snapshot/packs.mjs");
+  const { decodePacked } = await import("../lib/snapshot/codec.mjs");
+  const { dir, m, state } = fixture(t);
+  const frames = [Buffer.alloc(block, 1), Buffer.alloc(65536, 2)];
+  const leaves = frames.map(bytes => Buffer.from(digest(bytes), "hex"));
+  assert.equal(m.codec, "v8-zstd-v2");
+  assert.equal(m.memoryHash, sha(Buffer.concat(leaves)));
+  assert.notEqual(m.memoryHash, sha(Buffer.concat(leaves.reverse())));
+  assert.throws(() => parseIndex(JSON.stringify({ ...m, codec: "v8-zstd-v1" })), /identity/);
+  assert.throws(() => parseIndex(JSON.stringify({ ...m, codec: "v8-zstd-v3" })), /Unsupported/);
+
+  const old = { ...m, codec: "v8-zstd-v1", memoryHash: sha(Buffer.concat(frames)) };
+  old.id = identity(old);
+  fs.writeFileSync(dir + "/manifest.json", JSON.stringify(old));
+  assert.deepEqual(await decode(dir, old, Buffer.alloc), state);
+  const packed = dir + "/packed";
+  const { revision } = await pack(dir, packed);
+  assert.deepEqual(decodePacked(packed, revision, old, Buffer.alloc), state);
+});
+
+test("zero blocks preserve checksums and clear dirty bytes in the original WASM pages", async t => {
+  const { dir, m, state } = fixture(t);
+  const source = dir + "/sparse";
+  fs.mkdirSync(source);
+  state.size = 16 * block + 65536;
+  const manifest = encode(source, m, state, (_, length) => Buffer.alloc(length));
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  const dirty = new Uint8Array(memory.buffer);
+  dirty[65535] = 123;
+  const profile = decodeTimings();
+  const allocate = size => {
+    memory.grow(size / 65536 - 1);
+    return new Uint8Array(memory.buffer);
+  };
+  assert.deepEqual(await decode(source, manifest, allocate, profile, { zeroFrom: dirty.length }), state);
+  assert.equal(new Uint8Array(memory.buffer)[65535], 0);
+  assert.equal(profile.finish().copiedBytes, block);
+
+  // A changed nonzero frame with a valid stored digest cannot impersonate
+  // a zero frame, even when its destination is entirely fresh memory.
+  const changed = dir + "/changed";
+  fs.mkdirSync(changed);
+  const other = encode(changed, m, state, (offset, length) => {
+    const bytes = Buffer.alloc(length);
+    if (offset === block) bytes[length - 1] = 1;
+    return bytes;
+  });
+  await assert.rejects(decode(changed, { ...other, memoryHash: manifest.memoryHash },
+    Buffer.alloc, undefined, { zeroFrom: 0 }), /RAM checksum/);
 });
 
 test("large native restores hash matching, copied and partial frames in order", async t => {

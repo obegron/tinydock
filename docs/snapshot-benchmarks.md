@@ -333,7 +333,7 @@ These four samples per build and path describe one fixture on one host.
 On multicore hosts the state worker hashes the kernel, configuration and
 root filesystem while the VM worker restores RAM. The launcher checks
 the emulator before loading it. The state worker verifies the guest
-image before reading serialized state. An image mismatch stops restore
+image before deserializing state. An image mismatch stops restore
 before deserialization or guest execution. Single-CPU hosts check the
 image inline. Packed and legacy snapshots retain their earlier checks.
 
@@ -433,3 +433,50 @@ Across five alternating pairs, median restore times were 1,627 and
 captures. There was only one capture per condition, so background work
 and differences between boots may affect the result. The Effect fixture
 builder now includes this pause. The general snapshot API has no delay.
+
+## Block checksums and zero-filled RAM
+
+The 1536 MiB Docker fixture had 351 full zero blocks, or 1,404 MiB.
+Hashing all of them in sequence took longer than restoring the useful
+data. New native snapshots use [block checksums](oci-snapshots.md#native-format-3).
+The decoder compares each compressed frame byte for byte with the local
+encoding of a 4 MiB zero block. On a match it reuses the zero block's
+digest. It also skips the destination read if the entire range was newly
+allocated by WASM memory growth. Previously allocated memory still gets
+compared and cleared if needed. Other encodings and partial final frames
+take the ordinary decompression path.
+
+Five pairs per workload alternated which build ran first on Linux x64,
+Node 26.15.0, with 16 available CPUs. Each trial used a fresh Node process
+and a local snapshot. The baseline was `cc7fd12`. Both versions used the
+same state and memory files. For the new index we verified the original
+streams and independently computed the ordered block checksum and new ID.
+The state worker also overlapped guest image verification with state
+decompression. Times are medians in milliseconds.
+
+| Guest | Restore before | Restore after | First response before | First response after |
+| --- | ---: | ---: | ---: | ---: |
+| Alpine shell | 376 | 355 | — | — |
+| Idle Docker | 1,348 | 684 | — | — |
+| BusyBox HTTP | 1,440 | 891 | 1,535 | 986 |
+| PostgreSQL 14 | 1,659 | 1,222 | 1,772 | 1,337 |
+
+Docker restore includes the API ping. HTTP and PostgreSQL restore also
+include explicit port forwarding. First response includes restore and
+a successful HTTP GET or a fresh authenticated `psql` query. HTTP ranged
+from 968 to 1,000 ms. The PostgreSQL fixture had only 206 zero blocks.
+Its RAM copy alone took a median 486 ms. These measurements depend on
+guest contents, host CPU and filesystem cache.
+
+For idle Docker, block verification alone reduced median restore to 824 ms.
+Overlapping state decompression with image verification brought that to
+684 ms. Median process CPU through restore went from 3,517 to 2,205 ms
+and peak RSS from 721 to 722 MiB across the two builds.
+
+A separate run of the HTTP startup tool used a freshly captured v2 guest
+and five alternating pairs with host Docker. Median first response was
+986 ms for Tinydock (984–1,001 ms) and 212 ms for a precreated container
+on the running host daemon (209–223 ms). A fresh idle Docker capture also
+restored in 692 ms. A direct restore from its deduplicated pack passed
+the marker check but took 2.84 s to Docker readiness in one CLI run.
+The zero-frame shortcut applies to native snapshots only.

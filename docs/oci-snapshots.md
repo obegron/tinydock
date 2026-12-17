@@ -280,6 +280,20 @@ its credentials. Only the locally configured built-in adapters are selectable.
   block may be shorter. The reader verifies the packed and raw RAM hashes
   before scheduling the restored callbacks.
 
+New captures use `v8-zstd-v2`. The RAM checksum is SHA-256 over the
+concatenation of the raw 32-byte SHA-256 digests of the ordered 4 MiB
+blocks. The final block is hashed without padding. Each block contributes
+once per occurrence, including repeated all-zero blocks. Native and
+packed readers compute the same result regardless of pack chunk sizes.
+The checksum of the compressed memory blob still covers every stored byte.
+
+The logical ID includes the tag `sha256-blocks-4MiB` after the two hashes
+for this codec. Existing `v8-zstd-v1` captures retain their original
+whole-stream SHA-256 and untagged IDs. They remain readable. Older
+Tinydock builds reject the new codec. Upgrade readers before publishing
+new captures, and capture again to get the block verification speedup.
+Copying or packing an existing snapshot preserves its codec and ID.
+
 Three identities serve different purposes. The logical ID hashes an ordered
 tuple of runtime compatibility, VM mode, IP, heap length and uncompressed
 state and RAM hashes. It survives compression changes and relabeling of the
