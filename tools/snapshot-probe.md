@@ -127,8 +127,9 @@ alongside the stack pointer, timer arguments and remaining delays, JavaScript
 filesystem buffers, request counters and the agent poll continuation.
 
 A fresh instance initializes the runtime with vm_start skipped. It restores
-the heap and JavaScript state, schedules saved callbacks and completes the
-poll with an empty reply. A new Node process resets performance.now(). The
+the heap and JavaScript state, schedules saved callbacks and reconnects
+the saved poll to the job queue. The guest receives the clock sync command
+through that poll. A new Node process resets performance.now(). The
 worker offsets the emulator's monotonic clock to resume at capture time.
 Without this correction the guest waited almost the entire previous process
 uptime before responding. The launcher also refreshes guest wall time and

@@ -55,7 +55,13 @@ try {
         if (event.status === "done") phases.push(event.phase);
         if (event.decode) profiles.push(event);
       },
-      waitForReady: ({ exec }) => exec("test -f /tmp/marker"),
+      async waitForReady({ exec }) {
+        const before = Date.now();
+        const seconds = Number(await exec("test -f /tmp/marker && date -u +%s"));
+        // The emulated RTC and date command both have whole-second resolution.
+        assert.ok(seconds * 1000 >= before - 3000 && seconds * 1000 <= Date.now() + 1000,
+          "Guest wall clock should follow the host after restore");
+      },
     });
     try {
       assert.deepEqual(phases, ["prepare", ...(docker ? ["relay"] : []),

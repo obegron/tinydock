@@ -213,6 +213,30 @@ Standalone CPU time rose 4%, so measure contention before extrapolating
 to parallel fixtures. The longest phase outside decode was `guest-clock`
 at 536 ms, including the guest command that triggers DHCP renewal.
 
+### Reusing the agent poll and finding the DHCP client
+
+The guest agent was receiving an empty reply on restore and polling
+again for the clock command. It now receives that command on the saved
+poll. For Docker guests, shell builtins scan process names and check
+the command arguments for the `udhcpc -i eth0` client started by
+`rootfs/init`. This avoids a separate `pidof` process and stops the scan
+at the first match. The guest still runs `hwclock -s -u` and signals
+lease renewal. The launcher checks the relay session and pings Docker.
+
+Five alternating pairs compared commit `cda4596` with both changes on
+the same tmpfs fixture and Node 26.15.0. All ten PgMigrator tests passed.
+
+| Median | Before | After |
+| --- | ---: | ---: |
+| Guest clock sync and DHCP trigger | 541 ms | 322 ms |
+| Relay session check | 2 ms | 3 ms |
+| Docker API readiness | 44 ms | 79 ms |
+| Restore through PostgreSQL readiness | 2,846 ms | 2,657 ms |
+
+The relay check measures the remaining wait after the guest command
+returns. DHCP processing can overlap that command. The new readiness
+range was 2,601–2,685 ms. No relay or guest image changes were needed.
+
 ## Improvement plan
 
 ### 1. Make preparation observable and recoverable
