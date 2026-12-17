@@ -3,13 +3,22 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { digest, readManifest, verifiedFile } from "../tools/snapshot-format.mjs";
+import { digest, fileDigest, readManifest, verifiedFile } from "../tools/snapshot-format.mjs";
 
 function temporaryDirectory(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-format-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("image hashing covers short final reads without including bytes from earlier files", t => {
+  const file = path.join(temporaryDirectory(t), "image");
+  const buffer = Buffer.alloc(8, 255);
+  for (const data of ["12345678abcdefgh!", "12345678abcdefgh?", "12345678", "a", ""]) {
+    fs.writeFileSync(file, data);
+    assert.equal(fileDigest(file, buffer), digest(data));
+  }
+});
 
 test("refuse incompatible or incomplete snapshots before boot", t => {
   const dir = temporaryDirectory(t);

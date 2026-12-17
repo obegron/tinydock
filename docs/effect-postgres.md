@@ -237,6 +237,25 @@ The relay check measures the remaining wait after the guest command
 returns. DHCP processing can overlap that command. The new readiness
 range was 2,601–2,685 ms. No relay or guest image changes were needed.
 
+### Image verification and relay startup
+
+The launcher now hashes the emulator and guest image files through one
+reusable 1 MiB buffer. Every restore still checks all files in the original
+order before starting the relay or VM. Relay readiness retries start at
+10 ms and back off to 100 ms within the ten-second startup window.
+
+Five alternating pairs compared commit `2454214` with these changes on
+the same tmpfs fixture and Node 26.15.0. All ten PgMigrator tests passed.
+
+| Median | Before | After |
+| --- | ---: | ---: |
+| Preparation | 287 ms | 146 ms |
+| Relay startup | 128 ms | 101 ms |
+| Restore through PostgreSQL readiness | 2,660 ms | 2,502 ms |
+
+Readiness ranged from 2,446 to 2,549 ms with the changes. Two of five
+runs finished below 2.5 seconds.
+
 ## Improvement plan
 
 ### 1. Make preparation observable and recoverable
