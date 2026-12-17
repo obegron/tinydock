@@ -15,6 +15,7 @@
  *   tdio get <path> <out-file>        one request, response to a file (9p-relative path)
  *   tdio post <path>                  POST stdin to http://tinydock.local/<path>, print reply
  *   tdio share <mountpoint>           FUSE mount of the launcher's --share directory
+ *   tdio clock [min-step-ms]          set the wall clock from the launcher's clock
  */
 #define _GNU_SOURCE
 #define FUSE_USE_VERSION 31
@@ -175,6 +176,47 @@ static int cmd_cat(const char *path, size_t chunk)
     }
     unlink(abs);
     free(buf);
+    return 0;
+}
+
+/* ---- tdio clock ----------------------------------------------------------
+ * hwclock -s reads the emulated RTC, which has whole-second resolution, so
+ * each resync stepped the clock by up to a second. Ask the launcher for its
+ * time in milliseconds instead and assume the reply took half the round
+ * trip. Steps smaller than min_step_ms are skipped to avoid jitter. */
+static double now_ms(clockid_t id)
+{
+    struct timespec t;
+    clock_gettime(id, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+static int cmd_clock(double min_step_ms)
+{
+    char rel[256], abs[256], buf[64];
+    setup_workdir("clock", rel, abs, sizeof(rel));
+    double start = now_ms(CLOCK_MONOTONIC);
+    int rc = fscmd_xhr("clock", NULL, rel);
+    double rtt = now_ms(CLOCK_MONOTONIC) - start;
+    ssize_t n = rc == 0 ? slurp(abs, buf, sizeof(buf) - 1) : -1;
+    unlink(abs);
+    if (n <= 0)
+        return 1;
+    buf[n] = 0;
+    char *end;
+    double host = strtod(buf, &end);
+    if (end == buf || host < 1e12)
+        return 1;
+    double target = host + rtt / 2;
+    double step = target - now_ms(CLOCK_REALTIME);
+    if (step > -min_step_ms && step < min_step_ms)
+        return 0;
+    struct timespec ts = { .tv_sec = (time_t)(target / 1e3) };
+    ts.tv_nsec = (long)((target - ts.tv_sec * 1e3) * 1e6);
+    if (clock_settime(CLOCK_REALTIME, &ts) != 0) {
+        fprintf(stderr, "tdio: clock_settime: %s\n", strerror(errno));
+        return 1;
+    }
     return 0;
 }
 
@@ -674,6 +716,8 @@ int main(int argc, char **argv)
         return cmd_get(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "post"))
         return cmd_post(argv[2]);
+    if (argc >= 2 && !strcmp(argv[1], "clock"))
+        return cmd_clock(argc >= 3 ? strtod(argv[2], NULL) : 0);
     if (argc >= 3 && !strcmp(argv[1], "share"))
         return cmd_share(argv[2]);
     fprintf(stderr,
