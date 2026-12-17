@@ -431,6 +431,76 @@ the diagnostic 30-second default, both builds passed all 12 tests
 gain did not carry over to the same degree in the concurrent journal
 workload. Profile connection setup and that workload separately.
 
+### Where a fresh connection spends its time
+
+A host proxy timestamped every PostgreSQL message on five fresh
+`postgres.js` connections after restore. Each took 181–185 ms to the first
+result. About 110 ms passed between the startup packet and the
+authentication request, and about 53 ms between the client's SCRAM proof
+and ReadyForQuery. The SCRAM round trip took 2–8 ms and the query 7 ms.
+The relay accepted the host connection in under 1 ms.
+
+Inside the guest, without the relay and with `trust` authentication,
+`pgbench -C` needed 168 ms per connection over TCP loopback and 156 ms over
+a Unix socket. The guest CPU stayed busy, with no idle ticks, at about
+88 ms user and 89 ms system time per connection. A new backend took about
+530 minor page faults and 20–30 ms of its own CPU time. Most of the cost is
+the postmaster's fork, the guest kernel and process exit. Pausing 300 ms
+between connections showed about 100 ms to start a backend. Its exit costs
+about 80 ms more, which delays the next connection if it starts at once.
+Kernel CPU mitigations were already off.
+
+### Warm connections
+
+[Warm connections](node-api.md#warm-postgresql-connections) keep started
+backends in the snapshot. `tdwarm` answers SCRAM itself and hands each
+client an unused backend opened with the same startup packet. Other
+clients are authenticated the same way and get a newly opened backend.
+In the guest, `pgbench -C` through a pooler that reused one backend took
+20 ms per connection instead of 172 ms, which bounded the possible gain.
+
+`TD_PG_WARM=4` captured four backends each for Effect's `PgPool` and
+`postgres.js`. Three alternating restores per snapshot used the same image
+and Node 26.15.0 and paused 300 ms between connections. The table shows
+ranges across those restores.
+
+| Measurement | Plain | Warm |
+| --- | ---: | ---: |
+| `pg_isready` during restore | 194–207 ms | 109–127 ms |
+| First query, first `postgres.js` connection | 196–202 ms | 25–43 ms |
+| First query, first `PgPool` connection | 117–125 ms | 39–42 ms |
+| Next three connections | 98–106 ms | 20–30 ms |
+| Connections after the warm backends run out | 92–106 ms | 92–101 ms |
+| Restore including readiness | 2,017–2,023 ms | 1,936–1,951 ms |
+
+`pg_isready` disconnects after the authentication request, so `tdwarm`
+answers it without starting a backend. The full suite took 4m37s with
+242 of 256 tests passing on the warm snapshot. The plain snapshot took
+4m43s with 239 passing. All 14 warm failures also failed on the plain
+snapshot.
+
+The proxy reproduced the server's behavior for wrong passwords, missing
+databases, startup options, `RESET ALL`, cancellation and `pg_isready`.
+Effect's `StartupParameters` test passed.
+
+### Guest clock steps
+
+In the first warm snapshot, "measures the delay from an offer made inside a
+transaction" failed three times in seven runs. It saw 2,675–2,706 ms where
+at least 2,900 ms was required. The plain snapshot passed all seven runs.
+Watching `clock_timestamp()` for 130 s after restore showed one step in
+each snapshot: +302 ms after 14.8 s in the warm one and -696 ms after 31.7 s
+in the plain one. The guest re-ran `hwclock -s` every 120 s. The emulated
+RTC has whole-second resolution, so each run stepped the clock by up to a
+second. The loop's timer is part of the snapshot, so the step lands at the
+same point after every restore. A forward step shortens measured delays.
+
+`tdio clock` now reads the launcher's time in milliseconds over the
+`.fscmd` channel and corrects for half the round trip. Restore and the
+periodic loop use it and fall back to `hwclock`. The loop skips steps
+below 20 ms. After the change, the offset stayed within ±6 ms for 130 s
+with no steps. Before, it was a random 17–875 ms behind the host.
+
 ## Improvement plan
 
 ### 1. Make preparation observable and recoverable

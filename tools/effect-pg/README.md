@@ -39,6 +39,17 @@ The builder checks that the image IDs match. It uses the checkout's
 Keep the snapshot in a private location and delete the disposable archive
 and guest when finished. The snapshot contains credentials and memory.
 
+Set `TD_PG_WARM=4` on the prepare command to capture
+[warm connections](../../docs/node-api.md#warm-postgresql-connections).
+The builder connects once with Effect's `PgPool` and with `postgres.js`,
+then keeps four started backends for each. Run it from the Effect workspace
+so both clients resolve. Tests that change startup parameters still connect
+normally.
+
+```bash
+TD_PG_WARM=4 node "$td/tools/effect-pg/prepare.mjs" "$work/seed.tar" "$work/warm"
+```
+
 To time a short run, enable phase events on stderr. The fixture records
 the host port on each event to distinguish concurrent restores. The final
 phase includes the host `pg_isready` check. The first SQL query runs later.

@@ -174,6 +174,61 @@ process. The library leaves your environment and signal handlers alone.
 The Docker API has answered a ping when restore resolves. Wait separately
 for application readiness, for example with a database query.
 
+### Warm PostgreSQL connections
+
+PostgreSQL starts a backend process for each connection. Under emulation
+that takes about 100 ms, and its exit later costs about 80 ms more. With
+`warm`, the snapshot keeps backends that are already started, so a
+restored guest can hand them out at once.
+
+```js
+import postgres from "postgres";
+
+await save("./pg", {
+  docker: true,
+  pull: "postgres:14-alpine",
+  exec: `docker run -d --name pg -e POSTGRES_PASSWORD=test -p 25432:5432 postgres:14-alpine
+until docker exec pg pg_isready -q -h 127.0.0.1; do sleep 1; done`,
+  warm: {
+    port: 25432,        // VM port the database container publishes
+    connections: 4,     // idle backends per client startup packet
+    async learn({ host, port }) {
+      // Connect once with each client your tests use.
+      const sql = postgres({ host, port, username: "postgres", password: "test" });
+      await sql`select 1`;
+      await sql.end();
+    },
+  },
+});
+```
+
+`warm` also takes an array of up to 8 entries, one per published port.
+Restore needs no extra options. Forwards for that container's port go
+through `tdwarm`, a small proxy in the guest. Other containers and later
+replacements on the same port use the normal path.
+
+Clients see a normal PostgreSQL server:
+
+- `tdwarm` authenticates each client with SCRAM-SHA-256 against the role's
+  stored password and the `pg_hba.conf` rule the server would apply. Wrong
+  passwords fail with the server's usual error.
+- A client then gets an unused backend started with byte-for-byte the same
+  startup packet. If none is left, or its startup parameters differ, a
+  backend is opened for it after authentication. Each backend serves one
+  client, so session settings, `RESET ALL` and query cancellation work as
+  they do on a direct connection.
+- SSL and GSS requests, other authentication methods, roles without a SCRAM
+  password and replication connections pass through to the server
+  unchanged.
+
+`learn` must connect with exactly the clients you will use. Use the
+same library, version and connection options, such as `application_name`.
+Warming needs a superuser role, to read `pg_authid` and
+`pg_hba_file_rules`, and `trust` authentication on the container's loopback
+interface. The official image provides both. Backends report 127.0.0.1 as
+their client address. Each warm backend adds a few MiB of guest memory to
+the snapshot.
+
 ## Local aliases
 
 ```sh
