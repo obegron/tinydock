@@ -33,8 +33,11 @@ node "$td/tools/effect-pg/summary.mjs" docker.log snapshot.log
 echo "Snapshot suite exit code $status"
 ```
 
-The builder checks that the image IDs match. It leaves the guest running
-for two seconds after the final checkpoint before capturing the snapshot.
+The builder checks that the image IDs match. It runs the host's `psql`
+through a temporary loopback relay port to verify authenticated TCP access
+and issue `CHECKPOINT`. The host enforces a 60-second readiness deadline
+even if the guest stops responding. The builder closes the SQL forward,
+checks Docker's live port list and waits two seconds before capture.
 This one-time delay reduced first-query latency in the local comparison.
 See the [guest command benchmarks](../../docs/snapshot-benchmarks.md#guest-command-dispatch).
 

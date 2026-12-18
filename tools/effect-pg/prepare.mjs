@@ -1,5 +1,7 @@
 // Disposable fixture builder. Feed a stopped PostgreSQL 14 Alpine data tar
 // to the guest privately over 9p. No host paths survive capture.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import { SnapshotVM } from "../../lib/snapshot/runtime.mjs";
@@ -46,25 +48,43 @@ try {
     await run("mkdir /tmp/pgdata; tdio cat file/" + id + " 8388608 | tar -xf - -C /tmp/pgdata; ls -ld /tmp/pgdata; cat /tmp/pgdata/PG_VERSION");
   } finally { vm.unshareFile(id); }
   await run("docker run -d --name pg -e POSTGRES_DB=test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -v /tmp/pgdata:/var/lib/postgresql/data -p 25432:5432 postgres:14-alpine postgres -c fsync=off");
-  // Give the emulated daemon a chance to finish container startup.
-  // Bound both CLI calls so a stalled probe can reach the retry loop.
-  await sleep(3500);
-  for (let i = 0; i < 30; i++) {
-    const { output, rc } = await vm.run("timeout 15 docker logs --tail 4 pg; " +
-      "timeout 20 docker exec pg pg_isready -h 127.0.0.1 -U test -d test");
-    log(output);
-    if (!rc) break;
-    // Right after `docker run` the state can lag; fail only once it has stopped.
-    const state = (await docker("GET", "/containers/pg/json")).json?.State;
-    if (i === 29 || ["exited", "dead"].includes(state?.Status)) {
-      throw new Error(`PostgreSQL unavailable (container ${state?.Status ?? "unknown"})`);
+  // Exercise the same TCP path as the restored tests. Host deadlines
+  // still fire when a guest Docker CLI or its timeout process stalls.
+  const pg = await relay.forwardLocal(ip, 25432);
+  try {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
+    const execute = promisify(execFile);
+    const args = ["-XwAt", "-h", "127.0.0.1", "-p", String(pg.host_port),
+      "-U", "test", "-d", "test", "-v", "ON_ERROR_STOP=1"];
+    const options = { signal: deadline, timeout: 10000,
+      env: { PATH: process.env.PATH, PGPASSWORD: "test", PGSSLMODE: "disable" } };
+    log("Waiting for PostgreSQL through the relay");
+    for (;;) {
+      try {
+        const { stdout } = await execute("psql", [...args, "-c", "SELECT version()"], options);
+        log(stdout.trim());
+        break;
+      } catch (error) {
+        if (deadline.aborted || error.code !== 2) throw error;
+        log("PostgreSQL connection unavailable, retrying");
+        await sleep(1000, undefined, { signal: deadline });
+      }
     }
-    await sleep(1000);
+    const { stdout } = await execute("psql", [...args, "-c", "SHOW fsync", "-c", "CHECKPOINT"], options);
+    log(stdout.trim());
+  } finally { await relay.unforward(pg.id); }
+  const list = await fetch("http://127.0.0.1:" + port + "/containers/json", {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]), redirect: "error",
+    headers: { Connection: "close" },
+  });
+  if (!list.ok || !(await list.json()).some(c => c.Names.includes("/pg") &&
+      c.Ports.some(p => p.PublicPort === 25432 && p.Type === "tcp"))) {
+    throw new Error("PostgreSQL port missing from the Docker container list");
   }
-  await run('docker exec pg psql -X -U test -d test -v ON_ERROR_STOP=1 -Atc "SELECT version(); SHOW fsync; CHECKPOINT;"');
+  log("Verified Docker port mapping");
   await relay.unforward(rule);
   // Give the guest time to finish background work after CHECKPOINT and
-  // docker exec. Capturing immediately can delay the first restored query.
+  // client shutdown. Capturing immediately can delay the first restored query.
   await sleep(2000);
   log("Captured", (await vm.capture(dest, signal)).id);
 } finally {
