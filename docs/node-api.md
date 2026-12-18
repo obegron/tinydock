@@ -143,6 +143,13 @@ use [block checksums](oci-snapshots.md#native-format-3). An exact match
 with the compressed encoding of a full zero block lets the native reader
 reuse its digest without decompressing the same bytes again.
 
+On Linux, `ramCopy` includes time spent allocating physical pages for new
+WASM memory. With at least eight available CPUs and a native `v8-zstd-v2`
+memory blob of at least 128 MiB, the VM can write half a block while a
+thread prepares the other half using `/dev/zero`. If that device cannot
+be opened, the VM copies blocks directly. Both paths write all bytes of
+each changed block from the verified snapshot stream.
+
 The save option `setupTimeoutMs` sets the guest setup deadline. It requires
 `exec` and accepts integer milliseconds from 1 to 2147483647. The default
 is 600000. Image loading has a separate deadline. In setup scripts,

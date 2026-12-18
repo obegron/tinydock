@@ -167,6 +167,31 @@ test("zero blocks preserve checksums and clear dirty bytes in the original WASM 
     Buffer.alloc, undefined, { zeroFrom: 0 }), /RAM checksum/);
 });
 
+test("fresh WASM writes replace both halves even after short or failed preallocation", async t => {
+  const { openZero, copyFreshBlock } = await import("../lib/snapshot/ram-copy.mjs");
+  const { dir } = fixture(t);
+  const bytes = Buffer.alloc(block, 17);
+  bytes.fill(29, block / 2);
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  memory.grow(block / 65536 + 1);
+  const heap = new Uint8Array(memory.buffer);
+  heap[65535] = 45;
+  heap[65536 + block] = 46;
+  const file = dir + "/short";
+  fs.writeFileSync(file, "short");
+  for (const mode of [null, "r", "a"]) {
+    const fd = mode ? fs.openSync(file, mode) : openZero();
+    if (fd === undefined) continue;
+    try {
+      heap.fill(0, 65536, 65536 + block);
+      await copyFreshBlock(fd, heap, 65536, bytes);
+      assert.ok(bytes.equals(heap.subarray(65536, 65536 + block)));
+      assert.equal(heap[65535], 45);
+      assert.equal(heap[65536 + block], 46);
+    } finally { fs.closeSync(fd); }
+  }
+});
+
 test("parallel RAM reader preserves zero frames and requires verified completion", async t => {
   const { parallelFrames } = await import("../lib/snapshot/memory-reader.mjs");
   const { dir, m, state } = fixture(t);

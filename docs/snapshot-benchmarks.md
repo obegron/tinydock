@@ -508,3 +508,31 @@ All five PostgreSQL restores improved, with the new times ranging from
 1,087 to 1,147 ms. Copying 868 MiB into WASM still took 550 ms at the
 median. The three smaller workloads stayed on the inline reader and
 showed small increases within the spread of the five runs.
+
+### Allocating fresh WASM pages during the copy
+
+Five alternating pairs per guest compared the Linux split write with
+`4836c67` on the same host and local snapshots. Only PostgreSQL met the
+128 MiB stored RAM threshold. Times are medians in milliseconds.
+
+| Guest | Restore before | Restore after | First response before | First response after |
+| --- | ---: | ---: | ---: | ---: |
+| Alpine shell | 367 | 361 | — | — |
+| Idle Docker | 692 | 701 | — | — |
+| BusyBox HTTP | 902 | 899 | 999 | 996 |
+| PostgreSQL 14 | 1,101 | 1,031 | 1,215 | 1,150 |
+
+On the PostgreSQL fixture, `ramCopy` fell from 549 to 430 ms. Waiting
+for frames and their checksums took longer as copying sped up, so
+the total decode improvement was smaller (646 to 581 ms). Restore
+improved in all five pairs and ranged from 1,029 to 1,061 ms after
+the change. Median process CPU rose from 4,314 to 4,545 ms while
+peak RSS stayed close to 1,419 MiB.
+
+The Linux path uses an asynchronous read from `/dev/zero` to allocate
+the second half of a fresh 4 MiB block while copying the first half.
+Only full, changed blocks in newly grown WASM memory qualify. The VM
+waits for the read to finish before overwriting all of the second half.
+We separately read back and hashed the full 1,770,782,720-byte heap
+after decode with 16 available CPUs and again with affinity restricted
+to four CPUs to exercise the direct copy fallback. Both digests matched.
