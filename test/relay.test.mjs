@@ -68,3 +68,35 @@ test("IPC restore surfaces a failed bind and leaves no partial batch", async t =
   await f.stop();
   assert.deepEqual(await relay.api("GET", "/api/rules"), []);
 });
+
+test("explicit remaps use one live Docker list for readiness and port checks", async t => {
+  const { probeDocker, checkPorts } = await import("../lib/snapshot/ports.mjs");
+  const calls = [];
+  const signal = new AbortController().signal;
+  const ports = new Map([[25432, 5432]]);
+  const containers = [{ Id: "db", Ports: [{ PublicPort: 25432, Type: "tcp" }] }];
+  let reply = Response.json(containers);
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    calls.push(url);
+    assert.equal(opts.redirect, "error");
+    assert.ok(opts.signal instanceof AbortSignal);
+    return reply;
+  });
+
+  const list = await probeDocker(1234, ports, signal);
+  assert.deepEqual(list, containers);
+  checkPorts(ports, list);
+  assert.deepEqual(calls, ["http://127.0.0.1:1234/containers/json"]);
+
+  reply = Response.json([]);
+  const empty = await probeDocker(1234, ports, signal);
+  assert.throws(() => checkPorts(ports, empty), /No running container/);
+  for (reply of [Response.json({}), Response.json(containers, { status: 500 })]) {
+    await assert.rejects(probeDocker(1234, ports, signal), /Cannot list/);
+  }
+  reply = new Response("OK");
+  assert.equal(await probeDocker(1234, new Map(), signal), undefined);
+  assert.equal(calls.at(-1), "http://127.0.0.1:1234/_ping");
+  reply = new Response("not ready");
+  await assert.rejects(probeDocker(1234, new Map(), signal), /ping failed/);
+});

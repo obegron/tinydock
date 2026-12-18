@@ -102,7 +102,11 @@ errors and does not await returned promises.
 - Restore separates preparation and compatibility checks, relay startup,
   worker startup, decoding, resumption, guest clock sync, network readiness,
   Docker API readiness and port forwarding. Clock sync includes guest
-  network setup. The network phase waits for the relay to learn the IP.
+  network setup. Binding the private Docker API listener runs concurrently
+  with clock sync. The network phase waits for the relay to learn the IP.
+  With explicit port mappings, `docker-api` includes the live container
+  list request. `port-forwarding` covers checking that list, binding the
+  application ports and starting the event watcher.
   Preparation checks the host runtime and emulator. Native format 3 restores
   verify the guest image during decode, before state deserialization.
   Packed and legacy restores verify the image during preparation.
@@ -121,7 +125,7 @@ when the snapshot records support for it. On the default Docker network,
 the agent checks DNS, MTU and the default route before announcing the
 guest IP with ARP. Older snapshots, custom network settings and failed
 agent checks use the shell recovery path, which supports DHCP renewal.
-The relay must still learn the expected IP and Docker must answer its ping.
+The relay must still learn the expected IP before the launcher probes Docker.
 
 To use direct resume, capture a new snapshot with the updated guest image
 and launcher. Keep the matching image for older snapshots. The launcher
@@ -196,8 +200,10 @@ disable container port forwarding and keep only the Docker API.
 `vm.dockerHost` is the loopback Docker API endpoint, or `undefined` for an
 Alpine-only guest. Pass it to your client or set `DOCKER_HOST` in a child
 process. The library leaves your environment and signal handlers alone.
-The Docker API has answered a ping when restore resolves. For a service
-that was ready at capture, you can make the first real request immediately
+When restore resolves, Docker has answered `GET /containers/json` for
+explicit mappings or `GET /_ping` otherwise. Tinydock checks the live
+list for missing ports and conflicts before binding mapped ports.
+For a service that was ready at capture, you can make the first request immediately
 and handle any startup errors in the client. If callers need a readiness
 guarantee before they receive the VM, supply `waitForReady`. This works
 for any service. For example, with an HTTP server published on VM port 80,

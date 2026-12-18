@@ -569,3 +569,38 @@ probing and used guest timeouts on Docker logs and `pg_isready`. These
 changes affect fixture creation only. A guest with a changed DNS setting
 also exercised the agent's refusal and the DHCP fallback. The original
 PostgreSQL snapshot restored with its original image and shell commands.
+
+### Docker readiness and explicit port mappings
+
+On the PostgreSQL snapshot, the original forwarding phase took a median
+114.5 ms. Fetching the live Docker container list took about 108 ms and
+the application rule request to the relay took 2.8 ms. Relay IPC already
+reports listener readiness and the guest IP. Docker supplies the current
+container IDs, published ports and protocols.
+
+The launcher now starts binding the private Docker API port during guest
+clock sync. It waits for the relay to learn the expected IP before sending
+a Docker request. With explicit mappings the list request also checks
+Docker readiness. Restores without mappings still ping Docker. This moves
+the list into `docker-api`, so compare the **sum** of `docker-api` and
+`port-forwarding` across versions.
+
+Six runs per variant and guest used all six orderings of three variants
+in fresh Node 26.15.0 processes. The snapshots were identical across
+variants and no fixture builds ran during the comparison. Times are
+medians in milliseconds. First response includes restore and an HTTP GET
+or an authenticated `psql` query.
+
+| Guest | Variant | API + forwarding | Restore | First response |
+| --- | --- | ---: | ---: | ---: |
+| BusyBox HTTP | `19a6950` | 127 | 833.5 | 959 |
+| BusyBox HTTP | Earlier bind only | 111 | 815 | 945 |
+| BusyBox HTTP | Earlier bind and live list probe | 90.5 | 796.5 | 941 |
+| PostgreSQL 14 | `19a6950` | 162 | 944 | 1,080 |
+| PostgreSQL 14 | Earlier bind only | 143 | 937.5 | 1,079 |
+| PostgreSQL 14 | Earlier bind and live list probe | 119 | 902 | 1,055 |
+
+A separate HTTP capture that requested the container list once before save
+reduced the list request time, with little change to first response.
+An additional PostgreSQL fixture stalled during container readiness
+before that experiment could run. Capture behavior remains unchanged.
