@@ -480,3 +480,31 @@ on the running host daemon (209–223 ms). A fresh idle Docker capture also
 restored in 692 ms. A direct restore from its deduplicated pack passed
 the marker check but took 2.84 s to Docker readiness in one CLI run.
 The zero-frame shortcut applies to native snapshots only.
+
+### Overlapping native RAM reads and heap writes
+
+Five alternating pairs per guest compared the same local v2 snapshots
+against `367f0b5` in fresh Node 26.15.0 processes on the same Linux x64
+host. Each run checked the shell marker, HTTP response or authenticated
+SQL result. Times are medians in milliseconds.
+
+| Guest | Restore before | Restore after | First response before | First response after |
+| --- | ---: | ---: | ---: | ---: |
+| Alpine shell | 367 | 373 | — | — |
+| Idle Docker | 697 | 704 | — | — |
+| BusyBox HTTP | 899 | 909 | 994 | 1,006 |
+| PostgreSQL 14 | 1,280 | 1,091 | 1,397 | 1,206 |
+
+The extra worker runs when the stored native RAM blob is at least
+128 MiB and Node reports at least four available CPUs. Only PostgreSQL
+qualified here (286 MiB). Reading, checking and decompressing frames
+overlapped copying RAM into WASM. The worker waits for the VM to accept
+each frame before sending another. Restore still requires both the stored
+and logical checksums to match.
+
+PostgreSQL decode fell from 821 to 639 ms. Median process CPU through
+restore rose from 4,164 to 4,288 ms and peak RSS from 1,384 to 1,417 MiB.
+All five PostgreSQL restores improved, with the new times ranging from
+1,087 to 1,147 ms. Copying 868 MiB into WASM still took 550 ms at the
+median. The three smaller workloads stayed on the inline reader and
+showed small increases within the spread of the five runs.

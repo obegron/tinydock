@@ -127,8 +127,8 @@ the entire snapshot.
 | `decode.partsMs.read` | Reads and input buffer allocation, including time served from the filesystem cache. |
 | `storedHash`, `chunkHash`, `stateHash`, `ramHash` in `partsMs` | Hashing stored bytes, decoded pack chunks, serialized state and restored RAM respectively. |
 | `stateDecompress`, `ramDecompress` | Synchronous Zstandard decompression of state and packed RAM respectively. |
-| `stateWait` | Time starting the state worker and waiting for it after RAM restore. For native v3 restores on multiple CPUs, the worker checks the stored state, overlaps image verification with decompression, and checks the raw state digest. Only RAM contributes to `read` and `storedHash` in this case. |
-| `ramWait` | Time waiting for native RAM frames. Decompression on the thread pool overlaps other intervals, so this measures only the wait visible to the VM worker. |
+| `stateWait` | Time starting the state worker and waiting for it after RAM restore. For native v3 restores on multiple CPUs, the worker checks the stored state, overlaps image verification with decompression, and checks the raw state digest. The worker’s reads and hashing are excluded from `read` and `storedHash`. |
+| `ramWait` | Time the VM waits for native RAM frames and final verification. For native v3 memory blobs of at least 128 MiB on four or more available CPUs, a separate worker reads, hashes and decompresses frames. Its reads and hashing are also excluded from `read` and `storedHash`. |
 | `ramHashWait` | Time spent handing frames to the SHA-256 worker, waiting for queue space and collecting the final digest. Replaces `ramHash` for native v3 heaps of at least 64 MiB when Node reports multiple available CPUs. |
 | `allocate`, `stateCopy`, `ramCompare`, `ramCopy` | Heap allocation, packed state assembly, RAM comparison and writes. |
 | `deserialize`, `other` | V8 state deserialization and validation (`deserialize`) and remaining bookkeeping (`other`). |

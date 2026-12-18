@@ -167,6 +167,36 @@ test("zero blocks preserve checksums and clear dirty bytes in the original WASM 
     Buffer.alloc, undefined, { zeroFrom: 0 }), /RAM checksum/);
 });
 
+test("parallel RAM reader preserves zero frames and requires verified completion", async t => {
+  const { parallelFrames } = await import("../lib/snapshot/memory-reader.mjs");
+  const { dir, m, state } = fixture(t);
+  const source = dir + "/parallel";
+  fs.mkdirSync(source);
+  state.size = 5 * block + 65536;
+  const manifest = encode(source, m, state, (offset, n) => Buffer.alloc(n, offset / block));
+  const file = source + "/memory";
+  const data = fs.readFileSync(file);
+  const zeroFrame = data.subarray(4, 4 + data.readUInt32LE());
+  const options = { dir: source, size: state.size, blob: manifest.blobs[1], zeroFrame };
+  const frames = await Array.fromAsync(parallelFrames(options));
+  assert.equal(frames.length, 6);
+  assert.equal(frames[0], null);
+  for (let i = 1; i < frames.length; i++) {
+    assert.ok(frames[i].equals(Buffer.alloc(i === 5 ? 65536 : block, i)));
+  }
+  // An early return must also stop the worker waiting for its next acknowledgement.
+  const reader = parallelFrames(options);
+  await reader.next();
+  await reader.return();
+  const read = blob => Array.fromAsync(parallelFrames({ ...options, blob }));
+  await assert.rejects(read({ ...options.blob, digest: sha("wrong") }), /Memory pack checksum/);
+  fs.appendFileSync(file, "!");
+  await assert.rejects(read({ ...options.blob, size: data.length + 1 }), /trailing bytes/);
+  data.writeUInt32LE(0xffffffff);
+  fs.writeFileSync(file, data);
+  await assert.rejects(read(options.blob), /Invalid snapshot/);
+});
+
 test("large native restores hash matching, copied and partial frames in order", async t => {
   const { dir, m, state } = fixture(t);
   const source = dir + "/large";
