@@ -604,3 +604,46 @@ A separate HTTP capture that requested the container list once before save
 reduced the list request time, with little change to first response.
 An additional PostgreSQL fixture stalled during container readiness
 before that experiment could run. Capture behavior remains unchanged.
+
+### Scheduling restored CPU callbacks and checking PostgreSQL from the host
+
+The Effect fixture now verifies the database through the relay with a
+host-side deadline. Two early connection failures were followed by a
+successful authenticated query, checkpoint and Docker port check. Preparing
+this snapshot took 213 seconds with cached layers. The previous guest-side
+readiness command sometimes stalled even with a guest timeout. The cause
+of that stall remains unknown.
+
+Five alternating pairs per snapshot compared `60acc63` with immediate
+scheduling of fresh zero-delay CPU continuations and packet wakeups.
+Saved timers keep their original deadlines. Numbers are medians in ms on
+the same Linux x64 host with Node 26.15.0. First response includes restore
+and a successful HTTP request or authenticated `psql` query.
+
+| Snapshot | Docker API before → after | Restore before → after | First response before → after |
+| --- | ---: | ---: | ---: |
+| BusyBox HTTP | 84 → 82 | 800 → 787 | 944 → 933 |
+| Original PostgreSQL 14 | 111 → 108 | 905 → 900 | 1,057 → 1,054 |
+| Host-checked PostgreSQL 14 | 97 → 94 | 862 → 853 | 1,062 → 1,043 |
+
+The two PostgreSQL captures differ in readiness checks, checkpoint client,
+time of capture and whether Docker served a list request before capture.
+The list check alone cannot explain the difference. Restore continues to
+query Docker for live mappings. Neither capture reached a one-second median
+through the first SQL result.
+
+Six alternating pairs of the Effect latency probe on the host-checked
+snapshot measured established postgres.js connections. Each variant ran
+600 single SELECTs and 120 transactions consisting of BEGIN, SELECT and
+COMMIT. Values are pooled latencies in ms with nearest-rank p95.
+
+| Operation | Median before → after | p95 before → after |
+| --- | ---: | ---: |
+| SELECT | 3.35 → 2.00 | 4.50 → 5.21 |
+| Transaction | 8.94 → 5.08 | 12.03 → 8.94 |
+
+A separate three-second saturated run completed 938 → 1,487 queries,
+using 2,079 → 2,921 ms of process CPU. Across idle, paced and saturated
+three-second samples, the largest absolute guest versus host elapsed-time
+difference was 5.5 ms. The Effect migration and startup-parameter tests
+passed with the separate readiness probe disabled.
