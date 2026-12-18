@@ -348,13 +348,19 @@ Default runs still use Effect's scheduling.
 | Scheduling | Passed | Vitest duration | Median start | Median teardown | Peak restores |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Default | 242/256 | 264.08 s | 1.427 s | 83 ms | 5 |
+| Two tests at a time | 255/256 | 267.57 s | 1.134 s | 88 ms | 2 |
 | Serial | 255/256 | 295.52 s | 1.077 s | 89 ms | 1 |
 
-Both runs started and closed 31 VMs. All 13 five-second timeouts cleared
-in the serial run, including nine in SqlEventJournal. The encrypted storage
-test with 65,536 IDs still exceeded 60 seconds. Serial execution spent
-33.35 s with a restore in progress versus 26.23 s by default. It also
-completed more work, so the duration difference mixes several effects.
+Each run started and closed 31 VMs. Both limited runs cleared all 13
+five-second timeouts, including nine in SqlEventJournal. The encrypted
+storage test with 65,536 IDs still exceeded 60 seconds. Wall time with
+a restore in progress was 26.23 s by default, 28.61 s at two and 33.35 s
+at one. The limited runs also completed more work.
+
+With `TD_PG_CONCURRENCY=2`, the reporter recorded 256 tests and confirmed
+a peak of two. This run finished 27.95 s sooner than serial execution
+with the same failure. Use two for local diagnostics on this machine
+and keep the default run for comparisons with upstream scheduling.
 
 In isolated journal runs, Vitest hooks measured five simultaneous tests
 both by default and with `--maxConcurrency=1` alone. Each run passed 1/11.
@@ -370,6 +376,36 @@ first five tests use distinct table names. These wall times include waits
 and cannot identify a particular database lock or separate guest CPU
 time from I/O. They explain how the first test can use nearly its entire
 five-second budget before writing an entry.
+
+### Profiling the 65,536-ID batch
+
+The two-test run recorded no other test overlapping the batch. To measure
+the whole operation, we ran only `stores a batch with more ids than one
+statement can bind` in SqlEventLogServerEncrypted with a diagnostic 300 s
+deadline. Temporary Vitest transforms timed the test steps and each
+`insertNew` call in the ID loop. Node sampled CPU profiles at 5 ms
+intervals. The original assertions passed in 128.19 s on the same VM
+snapshot. This single profiled run includes instrumentation overhead.
+
+| Test step | Wall time | Time inside ID inserts | Median per insert |
+| --- | ---: | ---: | ---: |
+| Initialize storage and build batch | 1.42 s | | |
+| First write | 74.49 s | 67.74 s | 202 ms |
+| Retry identical batch | 51.67 s | 51.55 s | 151 ms |
+| Read and check results | 0.61 s | | |
+
+Effect splits each pass into 328 statements of up to 200 IDs. The first
+pass inserted 65,536 IDs and the retry inserted zero. Together the calls
+accounted for 119.28 s (93% of test time). Even eliminating all other
+work would leave the test well over its original 60 s deadline.
+
+Across the VM worker's lifetime, 24,879 of 25,329 CPU samples (98.2%)
+landed in WebAssembly. The test thread used 1.38 CPU seconds during the
+two writes. This points to sustained guest execution. The profile cannot
+separate PostgreSQL, guest kernel and emulator costs. A useful next probe
+is a controlled comparison of guest-local and forwarded bulk inserts
+with the same schema, conflict handling and row counts. Keep Effect's
+chunk size and assertions intact for the suite comparison.
 
 ## PostgreSQL latency and rootlessRelay
 

@@ -187,6 +187,18 @@ node "$td/tools/effect-pg/summary.mjs" serial.log
 TD_PG_SERIAL=1 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" docker SqlEventJournal
 ```
 
+For an intermediate limit on snapshot runs, refresh the copied config
+and set `TD_PG_CONCURRENCY` to a positive integer. This sets the limit
+on the sql-pg project itself. Leave `TD_PG_SERIAL` unset. Check
+`peakTests` in the summary to verify the observed overlap. The limit
+applies to test cases, so the count of live fixtures can differ.
+
+```bash
+cp "$td/tools/effect-pg/config.ts" "$work/td.config.ts"
+TD_PG_CONCURRENCY=2 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" 2>&1 | tee two.log
+node "$td/tools/effect-pg/summary.mjs" two.log
+```
+
 ## What changes
 
 The original in-guest initialization attempt reached the ten-minute

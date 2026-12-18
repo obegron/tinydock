@@ -5,7 +5,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 export EFFECT_INTEGRATION_TESTS=1 TESTCONTAINERS_RYUK_DISABLED=true PG_LIFECYCLE_DIAGNOSTICS=1
 args=()
 case ${1:-} in
-  docker) shift ;;
+  docker)
+    if [[ -v TD_PG_CONCURRENCY ]]; then
+      echo "TD_PG_CONCURRENCY requires the snapshot Vitest config" >&2
+      exit 2
+    fi
+    shift ;;
   snapshot)
     export TD_PG_FIXTURE="$here/fixture.mjs"
     TD_PG_SNAPSHOT=$(realpath -e "${2:?Expected a PostgreSQL snapshot}")
