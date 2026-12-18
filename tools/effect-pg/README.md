@@ -127,6 +127,8 @@ for order in 'default ack off' 'off ack default' 'ack default off' \
   done
 done > latency.jsonl
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" local
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" bulk 4000 6 | tee bulk.jsonl
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" bulk 65536 1 | tee bulk-full.jsonl
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" clock
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" connect
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" probe
@@ -151,6 +153,36 @@ batch. A second connection receives PostgreSQL notifications on the host
 to time the batch after warmup. This avoids guest clock drift and excludes
 client launch. Notification delivery adds some jitter. The two paths
 also differ in client build, CPU emulation and guest networking.
+
+`bulk [ids] [rounds]` compares the ID inserts from the encrypted storage
+test. The defaults are 4,000 IDs and six rounds. Each round tries three
+paths in a different order. Six rounds cover every ordering. Use a fresh
+restore for each invocation and allow several minutes for the full size.
+This mode sets the relay's reverse TCP idle timeout to ten minutes in
+the probe process. The server loop can run silently for longer than the
+45-second default. The separate notification connection can also be idle
+throughout a transaction.
+
+* `guest` runs psql over TCP loopback in the database container.
+* `forwarded` runs host psql through the published port.
+* `server` executes the same SQL in a PL/pgSQL loop. PostgreSQL discards
+  the returned rows internally. Only the loop invocation and transaction
+  control cross the relay during the timed work.
+
+Each path creates an empty table with a BYTEA primary key and an integer
+sequence. Each transaction inserts deterministic 16-byte IDs in groups
+of 200 with `ON CONFLICT DO NOTHING RETURNING entry_id`. The two psql
+clients consume the returned IDs and send their output to `/dev/null`.
+The probe checks the row count, distinct sequences and every ID mapping
+after the first transaction and again after retrying the same IDs.
+
+Each JSON line gives both elapsed times in milliseconds. A second host
+connection times notifications around each transaction, including commit.
+Client startup, SQL generation and verification are outside the intervals.
+The client paths fetch the statements before starting the timer. The server
+loop reads them from a temporary table during the measurement. This uses
+literal SQL and deterministic data. Effect uses bound parameters and also
+writes the encrypted batch, so compare paths within this probe.
 
 `clock` compares elapsed PostgreSQL wall time with the host's monotonic
 clock across three approximately three-second windows. It measures idle,

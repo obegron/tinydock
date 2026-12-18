@@ -9,13 +9,16 @@ import { restore } from "../../lib/index.mjs";
 import { freePort, RELAY_PROFILE } from "../../lib/relay.mjs";
 
 const [snapshot, mode = "default"] = process.argv.slice(2);
-if (!snapshot || !["default", "ack", "off", "local", "clock", "connect", "probe"].includes(mode)) {
-  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local|clock|connect|probe]");
+if (!snapshot || !["default", "ack", "off", "local", "bulk", "clock", "connect", "probe"].includes(mode)) {
+  throw new Error("Usage: node latency.mjs SNAPSHOT [default|ack|off|local|bulk|clock|connect|probe]");
 }
 const { default: postgres } = createRequire(path.resolve("packages/sql/pg/package.json"))("postgres");
 // Isolated process per experiment. Leave Tinydock's normal settings alone.
 if (mode === "ack") RELAY_PROFILE.TCP_ACK_DELAY_MS = "0";
 if (mode === "off") RELAY_PROFILE.TCP_PACING_MODE = "off";
+// The server-side loop and the notification listener can both be silent
+// for longer than the relay's default 45 s idle timeout.
+if (mode === "bulk") RELAY_PROFILE.REVERSE_TCP_IDLE_TIMEOUT_MS = "600000";
 
 async function sample(count, fn) {
   const values = [];
@@ -57,11 +60,23 @@ async function clockProbe(sql) {
   return rows;
 }
 
+function psql(vm, port, guest, script) {
+  const args = ["-X", "-w", "-qAt", "-h", "127.0.0.1", "-U", "test", "-d", "test", "-v", "ON_ERROR_STOP=1"];
+  return guest
+    ? vm.exec("docker exec -i -e PGPASSWORD=test pg psql " + args.join(" ") + " <<'SQL'\n" + script + "SQL\n")
+    : new Promise((resolve, reject) => {
+      const child = execFile("psql", [...args, "-p", String(port)], {
+        env: { PATH: process.env.PATH, PGPASSWORD: "test", PGSSLMODE: "disable" },
+        timeout: mode === "bulk" ? 600000 : 30000,
+      }, (error, stdout) => error ? reject(error) : resolve(stdout));
+      child.stdin.end(script);
+    });
+}
+
 // Use a separate listener on the host as a stopwatch. This excludes docker
 // exec, psql startup and authentication, and avoids using the guest clock.
 async function comparePaths(vm, sql, port) {
   const count = 200;
-  const args = ["-X", "-w", "-qAt", "-h", "127.0.0.1", "-U", "test", "-d", "test", "-v", "ON_ERROR_STOP=1"];
   const script = [
     "select 1;",
     "notify td_latency, 'start';",
@@ -77,14 +92,7 @@ async function comparePaths(vm, sql, port) {
   for (const guest of [true, false, false, true]) {
     start = undefined;
     finish = Promise.withResolvers();
-    const text = guest
-      ? await vm.exec("docker exec -i -e PGPASSWORD=test pg psql " + args.join(" ") + " <<'SQL'\n" + script + "SQL\n")
-      : await new Promise((resolve, reject) => {
-        const child = execFile("psql", [...args, "-p", String(port)], {
-          env: { PATH: process.env.PATH, PGPASSWORD: "test", PGSSLMODE: "disable" }, timeout: 30000,
-        }, (error, stdout) => error ? reject(error) : resolve(stdout));
-        child.stdin.end(script);
-      });
+    const text = await psql(vm, port, guest, script);
     assert.equal(text.trim(), Array(count + 1).fill("1").join("\n"));
     const end = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("Missing end notification")), 5000);
@@ -134,6 +142,9 @@ try {
 async function connected(sql) {
   if (mode === "clock") {
     console.log(JSON.stringify({ mode, results: await clockProbe(sql) }));
+  } else if (mode === "bulk") {
+    const { bulk } = await import("./bulk.mjs");
+    await bulk(sql, (guest, script) => psql(vm, port, guest, script), ...process.argv.slice(4));
   } else if (mode === "local") {
     console.log(JSON.stringify({ mode, results: await comparePaths(vm, sql, port) }));
   } else {

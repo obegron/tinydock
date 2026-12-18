@@ -402,10 +402,48 @@ work would leave the test well over its original 60 s deadline.
 Across the VM worker's lifetime, 24,879 of 25,329 CPU samples (98.2%)
 landed in WebAssembly. The test thread used 1.38 CPU seconds during the
 two writes. This points to sustained guest execution. The profile cannot
-separate PostgreSQL, guest kernel and emulator costs. A useful next probe
-is a controlled comparison of guest-local and forwarded bulk inserts
-with the same schema, conflict handling and row counts. Keep Effect's
-chunk size and assertions intact for the suite comparison.
+separate PostgreSQL, guest kernel and emulator costs.
+
+### Bulk writes over three connection paths
+
+The [bulk probe](../tools/effect-pg/README.md) isolates the ID inserts
+and duplicate retry. It keeps the BYTEA primary key, integer sequence,
+200-row chunks, conflict handling and `RETURNING entry_id`. It uses
+deterministic IDs and literal SQL. Effect uses bound parameters and
+performs additional operations, so compare paths within this experiment.
+
+At 4,000 IDs, six rounds covered every order on one restored VM. Each
+path started with a new table. The total is the median of paired write
+and retry times. All times are in seconds.
+
+| Path | Median write | Median retry | Median total | Total range |
+| --- | ---: | ---: | ---: | ---: |
+| Guest psql over TCP loopback | 4.62 | 3.24 | 7.93 | 7.80–8.07 |
+| Host psql through the relay | 4.57 | 3.20 | 7.77 | 7.74–8.13 |
+| Server loop | 4.57 | 3.23 | 7.92 | 7.74–9.34 |
+
+At 65,536 IDs the first attempt lost its connection during the server
+loop. A single silent statement can exceed rootlessRelay 0.6.3's 45 s
+reverse TCP idle timeout. We repeated all three paths on a fresh restore
+with a ten-minute relay idle timeout scoped to this probe. The following
+times in seconds come from that one complete round. All ID and sequence
+checks passed after both transactions on every path.
+
+| Path | Write | Retry | Total |
+| --- | ---: | ---: | ---: |
+| Guest psql over TCP loopback | 80.09 | 57.32 | 137.41 |
+| Host psql through the relay | 79.72 | 55.84 | 135.56 |
+| Server loop | 75.28 | 55.95 | 131.23 |
+
+The server loop issued 328 dynamic SQL statements per pass without
+per-statement client round trips or returning rows to psql. Its total
+was 4.33 s below the forwarded run. This difference includes execution
+and result handling changes. Guest psql 14 also runs under emulation
+while host psql 18 runs natively. These comparisons cannot isolate relay
+overhead, but the server loop alone spent over 60 s on its first write.
+For this workload, profile guest database execution next. Start with
+PostgreSQL execution plans and buffer counts on fresh inserts and retries
+to separate time spent planning from index conflict checks and writes.
 
 ## PostgreSQL latency and rootlessRelay
 
