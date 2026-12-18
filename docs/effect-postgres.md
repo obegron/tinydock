@@ -72,8 +72,9 @@ lock after one second and checks the second consumer after 1.5 seconds.
 With the longer default, the lock test passed three isolated runs and all
 four related tests passed together. With `--maxConcurrency=1` and the same
 extended deadlines, all 256 tests passed in one run. We changed no lock
-settings or assertions. Limiting test concurrency still allowed overlapping
-fixture setup. Contention is a plausible contributor.
+settings or assertions. A later trace showed that this CLI flag alone left
+five journal tests running concurrently. Treat the earlier rows as runs
+with that flag, without assuming that tests ran serially.
 The observations do not distinguish scheduling delays, query latency,
 guest clock behavior or application logic. Keep the original assertion
 and deadlines in the baseline.
@@ -335,6 +336,40 @@ during that interval. Peak overlap was five, with median readiness of
 4.160 s for those five compared with 2.367 s for 15 non-overlapping
 restores. These fixtures share a process and run different workloads,
 so use the separate PgMigrator batches above for controlled comparisons.
+
+### Measuring actual test concurrency
+
+On Tinydock `d31de4f`, the same local PostgreSQL 14.25 snapshot, forwarded
+`pg_isready` check and original deadlines gave the following single runs.
+The [benchmark helper](../tools/effect-pg/README.md#concurrency-diagnostics)
+now disables Effect's `sequence.concurrent` setting for `TD_PG_SERIAL=1`.
+Default runs still use Effect's scheduling.
+
+| Scheduling | Passed | Vitest duration | Median start | Median teardown | Peak restores |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 242/256 | 264.08 s | 1.427 s | 83 ms | 5 |
+| Serial | 255/256 | 295.52 s | 1.077 s | 89 ms | 1 |
+
+Both runs started and closed 31 VMs. All 13 five-second timeouts cleared
+in the serial run, including nine in SqlEventJournal. The encrypted storage
+test with 65,536 IDs still exceeded 60 seconds. Serial execution spent
+33.35 s with a restore in progress versus 26.23 s by default. It also
+completed more work, so the duration difference mixes several effects.
+
+In isolated journal runs, Vitest hooks measured five simultaneous tests
+both by default and with `--maxConcurrency=1` alone. Each run passed 1/11.
+Disabling concurrent scheduling reduced the peak to one and passed 11/11.
+Setting `maxConcurrency` directly on the sql-pg project to two also passed
+11/11, with a measured peak of two.
+
+Separate temporary probes timed schema setup in Effect's SqlEventJournal.
+For the local entry round trip, opening the journal took 4,968 ms at
+default concurrency, 2,151 ms at two and 1,130 ms at one. Creating the
+schema accounted for 3,734 ms, 1,477 ms and 793 ms respectively. The
+first five tests use distinct table names. These wall times include waits
+and cannot identify a particular database lock or separate guest CPU
+time from I/O. They explain how the first test can use nearly its entire
+five-second budget before writing an entry.
 
 ## PostgreSQL latency and rootlessRelay
 

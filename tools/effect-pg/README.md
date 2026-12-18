@@ -49,6 +49,10 @@ and guest when finished. The snapshot contains credentials and memory.
 To time a short run, enable phase events on stderr. The fixture records
 the host port on each event to distinguish concurrent restores. The final
 phase includes the host `pg_isready` check. The first SQL query runs later.
+On either backend the Vitest reporter also records test names, start times
+and durations. The summary distinguishes overlapping test cases (`peakTests`)
+from overlapping VM startups (`peakRestores`). Test overlap is an estimate
+at whole-millisecond resolution. Sub-millisecond tests do not contribute.
 
 ```bash
 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" PgMigrator 2>&1 | tee migration.log
@@ -169,12 +173,18 @@ TD_PG_LONG_TIMEOUTS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" 2
 node "$td/tools/effect-pg/summary.mjs" longer.log
 ```
 
-For the concurrency comparison, set `TD_PG_SERIAL=1` on both commands.
-This passes `--maxConcurrency=1` to Vitest. Fixture setup can still overlap.
+### Concurrency diagnostics
+
+Set `TD_PG_SERIAL=1` to disable Effect's concurrent test scheduling and
+set the Vitest concurrency limit to one. The limit alone left five tests
+running together on Vitest 5.1.2. Operations within a test can still overlap.
+Compare these runs with the default by omitting `TD_PG_SERIAL`. Both keep
+the original deadlines.
 
 ```bash
-TD_PG_SERIAL=1 TD_PG_LONG_TIMEOUTS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready"
-TD_PG_SERIAL=1 bash "$td/tools/effect-pg/run.sh" docker
+TD_PG_SERIAL=1 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" SqlEventJournal 2>&1 | tee serial.log
+node "$td/tools/effect-pg/summary.mjs" serial.log
+TD_PG_SERIAL=1 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" docker SqlEventJournal
 ```
 
 ## What changes
@@ -196,8 +206,8 @@ fixture. The saved server has the same database, user and `fsync=off`
 setting as Effect's container. The snapshot fixture checks readiness with
 the host's `pg_isready`. Each release closes the whole VM.
 
-Both runs use one Vitest worker with file parallelism off. Tests within
-a file can still run concurrently. Timings include Vitest startup, tests
+Both runs use one Vitest worker with file parallelism off. By default,
+tests within a file run concurrently. Timings include Vitest startup, tests
 and cleanup. Fixture durations overlap, so their sum is not wall time.
 A valid complete run should show 256 passing tests, 31 starts, 31 removals,
 and 31 VM markers for the snapshot run. A timing from a failed run only

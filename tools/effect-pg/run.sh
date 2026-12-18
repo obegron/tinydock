@@ -20,7 +20,15 @@ case ${1:-} in
     shift 2 ;;
   *) echo "Usage: $0 docker | snapshot SNAPSHOT_DIR [TestName ...]" >&2; exit 2 ;;
 esac
-if [[ ${TD_PG_SERIAL:-0} == 1 ]]; then args+=(--maxConcurrency=1); fi
+if [[ ${TD_PG_TIMINGS:-0} == 1 ]]; then
+  args+=(--reporter=default --reporter="$here/reporter.mjs")
+fi
+if [[ ${TD_PG_SERIAL:-0} == 1 ]]; then
+  # Effect enables sequence.concurrent. Vitest 5.1.2 still ran five tests
+  # at once in the sql-pg project with the CLI concurrency limit alone.
+  echo "Diagnostic run with serial test scheduling" >&2
+  args+=(--sequence.concurrent=false --maxConcurrency=1)
+fi
 files=()
 for name in "$@"; do
   [[ $name =~ ^[A-Za-z0-9]+$ ]] || exit 2
