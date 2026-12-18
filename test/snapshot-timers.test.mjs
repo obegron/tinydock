@@ -3,7 +3,7 @@ import test from "node:test";
 import { snapshotTimers } from "../lib/snapshot/timers.mjs";
 
 function setup(t, next = [[7, 42, 10]], saved = [[7, 42, 0]]) {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100 });
+  t.mock.timers.enable({ apis: ["setTimeout", "setImmediate", "Date"], now: 100 });
   const calls = [];
   const timers = snapshotTimers((fn, arg) => {
     calls.push([fn, arg]);
@@ -70,3 +70,27 @@ for (const [label, next, saved] of [
     assert.equal(calls.length, count);
   });
 }
+
+test("only fresh zero-delay CPU work uses the immediate queue and stop cancels it", t => {
+  const timers = [];
+  const immediate = [];
+  t.mock.method(globalThis, "setTimeout", fn => timers.push(fn));
+  t.mock.method(globalThis, "setImmediate", fn => immediate.push(fn));
+  const cancel = t.mock.method(globalThis, "clearImmediate", () => {});
+  let calls = 0;
+  const cpu = snapshotTimers((fn, arg) => {
+    calls++;
+    cpu.schedule(fn, arg, 0);
+  });
+  cpu.resume([[7, 42, 0]]);
+  assert.equal(immediate.length, 0);
+  assert.equal(timers.length, 1);
+  timers.shift()();
+  assert.equal(calls, 1);
+  assert.equal(immediate.length, 1);
+  assert.deepEqual(cpu.capture(), [[7, 42, 0]]);
+  cpu.stop();
+  assert.equal(cancel.mock.callCount(), 1);
+  immediate.shift()();
+  assert.equal(calls, 1);
+});

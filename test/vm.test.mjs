@@ -43,3 +43,29 @@ test("intentional termination cancels jobs without reporting a crash", async (t)
   await vm.terminate();
   await pending;
 });
+
+test("snapshot resume commands require guest support and stay separate from shell jobs", async () => {
+  const { SnapshotVM } = await import("../lib/snapshot/runtime.mjs");
+  const vm = new SnapshotVM({ manifest: { docker: true }, restoreDir: "fixture" });
+  vm.phase = "ready";
+  vm.info = {};
+  const payloads = [];
+  let rc = 0;
+  vm.worker = { postMessage({ job }) {
+    const id = job.slice(0, 36);
+    assert.match(id, /^[0-9a-f-]{36}$/);
+    payloads.push(job.slice(36));
+    vm._onMessage({ type: "agent-done", id, rc, output: "" });
+  } };
+  assert.equal(await vm.resumeGuest(true), false);
+  assert.deepEqual(payloads, []);
+  vm.info.resumeAgent = true;
+  assert.equal(await vm.resumeGuest(false), true);
+  assert.equal(await vm.resumeGuest(true), true);
+  rc = 1;
+  assert.equal(await vm.resumeGuest(true), false);
+  await vm.run("N");
+  await vm.run("C");
+  assert.deepEqual(payloads, ["C", "N", "N", "\nN\n", "\nC\n"]);
+  assert.equal(vm.jobs.size, 0);
+});

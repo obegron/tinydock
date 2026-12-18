@@ -266,6 +266,57 @@ static void agent_job(const char *job, const char *id)
     unlink(abs);
 }
 
+/* Only restore uses these synchronous jobs. Keep the same network checks
+ * as lib/snapshot/network.mjs and let the launcher fall back to the full
+ * shell script on any mismatch, failed clock step or missing ARP reply. */
+static int resume_guest(int network)
+{
+    if (cmd_clock(0))
+        return 1;
+    if (!network)
+        return 0;
+
+    char line[256];
+    FILE *f = fopen("/etc/resolv.conf", "r");
+    if (!f) return 1;
+    int ok = fgets(line, sizeof(line), f) && !strcmp(line, "nameserver 8.8.8.8\n");
+    fclose(f);
+    if (!ok) return 1;
+    f = fopen("/sys/class/net/eth0/mtu", "r");
+    if (!f) return 1;
+    ok = fgets(line, sizeof(line), f) && !strcmp(line, "1500\n");
+    fclose(f);
+    if (!ok) return 1;
+    f = fopen("/proc/net/route", "r");
+    if (!f) return 1;
+    ok = 0;
+    while (fgets(line, sizeof(line), f)) {
+        char iface[16], dest[16], gateway[16];
+        if (sscanf(line, "%15s %15s %15s", iface, dest, gateway) == 3 &&
+            !strcmp(iface, "eth0") && !strcmp(dest, "00000000") && !strcmp(gateway, "0202000A")) {
+            ok = 1;
+            break;
+        }
+    }
+    fclose(f);
+    if (!ok) return 1;
+
+    signal(SIGCHLD, SIG_DFL);
+    pid_t pid = fork();
+    if (pid == 0) {
+        execl("/bin/busybox", "arping", "-q", "-f", "-I", "eth0", "-s",
+              "10.0.2.15", "-c", "1", "-w", "1", "10.0.2.2", (char *)NULL);
+        _exit(126);
+    }
+    int status;
+    pid_t done = -1;
+    if (pid > 0) {
+        do { done = waitpid(pid, &status, 0); } while (done < 0 && errno == EINTR);
+    }
+    signal(SIGCHLD, SIG_IGN);
+    return done <= 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+}
+
 static int cmd_agent(const char *poll)
 {
     char rel[96], abs[128], id[37];
@@ -282,12 +333,22 @@ static int cmd_agent(const char *poll)
         // Turn the UUID header into a shell comment in place. No copying
         // or command-line length limit, and stdin stays separate.
         int fd = open(abs, O_RDWR);
-        int valid = fd >= 0 && !read_full(fd, id, 37) && id[36] == '\n';
+        int valid = fd >= 0 && !read_full(fd, id, 37);
+        char op = valid ? id[36] : 0;
         if (valid) {
             id[36] = 0;
             valid = strspn(id, "0123456789abcdef-") == 36;
         }
-        int ready = valid && pwrite(fd, "#", 1, 0) == 1;
+        // A UUID followed by C (clock) or N (clock and network) is
+        // distinct from shell jobs, which always use a newline.
+        if (valid && (op == 'C' || op == 'N')) {
+            close(fd);
+            unlink(abs);
+            int rc = resume_guest(op == 'N');
+            agent_done(id, rc, NULL);
+            continue;
+        }
+        int ready = valid && op == '\n' && pwrite(fd, "#", 1, 0) == 1;
         if (fd >= 0) close(fd);
         if (ready) {
             pid_t pid = fork();

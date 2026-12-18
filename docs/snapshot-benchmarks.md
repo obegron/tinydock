@@ -480,3 +480,170 @@ on the running host daemon (209–223 ms). A fresh idle Docker capture also
 restored in 692 ms. A direct restore from its deduplicated pack passed
 the marker check but took 2.84 s to Docker readiness in one CLI run.
 The zero-frame shortcut applies to native snapshots only.
+
+### Overlapping native RAM reads and heap writes
+
+Five alternating pairs per guest compared the same local v2 snapshots
+against `367f0b5` in fresh Node 26.15.0 processes on the same Linux x64
+host. Each run checked the shell marker, HTTP response or authenticated
+SQL result. Times are medians in milliseconds.
+
+| Guest | Restore before | Restore after | First response before | First response after |
+| --- | ---: | ---: | ---: | ---: |
+| Alpine shell | 367 | 373 | — | — |
+| Idle Docker | 697 | 704 | — | — |
+| BusyBox HTTP | 899 | 909 | 994 | 1,006 |
+| PostgreSQL 14 | 1,280 | 1,091 | 1,397 | 1,206 |
+
+The extra worker runs when the stored native RAM blob is at least
+128 MiB and Node reports at least four available CPUs. Only PostgreSQL
+qualified here (286 MiB). Reading, checking and decompressing frames
+overlapped copying RAM into WASM. The worker waits for the VM to accept
+each frame before sending another. Restore still requires both the stored
+and logical checksums to match.
+
+PostgreSQL decode fell from 821 to 639 ms. Median process CPU through
+restore rose from 4,164 to 4,288 ms and peak RSS from 1,384 to 1,417 MiB.
+All five PostgreSQL restores improved, with the new times ranging from
+1,087 to 1,147 ms. Copying 868 MiB into WASM still took 550 ms at the
+median. The three smaller workloads stayed on the inline reader and
+showed small increases within the spread of the five runs.
+
+### Allocating fresh WASM pages during the copy
+
+Five alternating pairs per guest compared the Linux split write with
+`4836c67` on the same host and local snapshots. Only PostgreSQL met the
+128 MiB stored RAM threshold. Times are medians in milliseconds.
+
+| Guest | Restore before | Restore after | First response before | First response after |
+| --- | ---: | ---: | ---: | ---: |
+| Alpine shell | 367 | 361 | — | — |
+| Idle Docker | 692 | 701 | — | — |
+| BusyBox HTTP | 902 | 899 | 999 | 996 |
+| PostgreSQL 14 | 1,101 | 1,031 | 1,215 | 1,150 |
+
+On the PostgreSQL fixture, `ramCopy` fell from 549 to 430 ms. Waiting
+for frames and their checksums took longer as copying sped up, so
+the total decode improvement was smaller (646 to 581 ms). Restore
+improved in all five pairs and ranged from 1,029 to 1,061 ms after
+the change. Median process CPU rose from 4,314 to 4,545 ms while
+peak RSS stayed close to 1,419 MiB.
+
+The Linux path uses an asynchronous read from `/dev/zero` to allocate
+the second half of a fresh 4 MiB block while copying the first half.
+Only full, changed blocks in newly grown WASM memory qualify. The VM
+waits for the read to finish before overwriting all of the second half.
+We separately read back and hashed the full 1,770,782,720-byte heap
+after decode with 16 available CPUs and again with affinity restricted
+to four CPUs to exercise the direct copy fallback. Both digests matched.
+
+### Direct guest resume
+
+In three fresh restores of the previous PostgreSQL fixture, a shell
+no-op took a median 90 ms, clock sync took 135 ms and clock sync with
+network setup took 203 ms. The updated guest agent handles clock sync
+in its polling process and launches BusyBox arping directly for the
+default Docker network. Ordinary shell jobs keep their own processes.
+
+Five alternating pairs per guest compared launcher `5461f67` with direct
+resume on Node 26.15.0. Each pair used the same newly captured snapshot
+and guest image in fresh Node processes. The previous launcher ran the
+original shell commands. Times are medians in milliseconds.
+
+| Guest | Clock and network before → after | Restore before → after | First response before → after |
+| --- | ---: | ---: | ---: |
+| Alpine shell | 143 → 62 | 378 → 299 | — |
+| BusyBox HTTP | 214 → 127 | 894 → 821 | 995 → 942 |
+| PostgreSQL 14 | 221 → 130 | 1,010 → 933 | 1,132 → 1,068 |
+
+All five PostgreSQL restores completed in 919–957 ms including the
+Docker ping and explicit port forwarding. Through the first authenticated
+`psql` result they took 1,055–1,091 ms. First successful HTTP responses
+took 931–969 ms. The PostgreSQL migration and startup-parameter tests
+from Effect passed with the separate readiness probe disabled. This was
+a targeted check of two tests.
+
+The first PostgreSQL fixture build stalled during the readiness check
+after container startup. The successful build allowed 3.5 seconds before
+probing and used guest timeouts on Docker logs and `pg_isready`. These
+changes affect fixture creation only. A guest with a changed DNS setting
+also exercised the agent's refusal and the DHCP fallback. The original
+PostgreSQL snapshot restored with its original image and shell commands.
+
+### Docker readiness and explicit port mappings
+
+On the PostgreSQL snapshot, the original forwarding phase took a median
+114.5 ms. Fetching the live Docker container list took about 108 ms and
+the application rule request to the relay took 2.8 ms. Relay IPC already
+reports listener readiness and the guest IP. Docker supplies the current
+container IDs, published ports and protocols.
+
+The launcher now starts binding the private Docker API port during guest
+clock sync. It waits for the relay to learn the expected IP before sending
+a Docker request. With explicit mappings the list request also checks
+Docker readiness. Restores without mappings still ping Docker. This moves
+the list into `docker-api`, so compare the **sum** of `docker-api` and
+`port-forwarding` across versions.
+
+Six runs per variant and guest used all six orderings of three variants
+in fresh Node 26.15.0 processes. The snapshots were identical across
+variants and no fixture builds ran during the comparison. Times are
+medians in milliseconds. First response includes restore and an HTTP GET
+or an authenticated `psql` query.
+
+| Guest | Variant | API + forwarding | Restore | First response |
+| --- | --- | ---: | ---: | ---: |
+| BusyBox HTTP | `19a6950` | 127 | 833.5 | 959 |
+| BusyBox HTTP | Earlier bind only | 111 | 815 | 945 |
+| BusyBox HTTP | Earlier bind and live list probe | 90.5 | 796.5 | 941 |
+| PostgreSQL 14 | `19a6950` | 162 | 944 | 1,080 |
+| PostgreSQL 14 | Earlier bind only | 143 | 937.5 | 1,079 |
+| PostgreSQL 14 | Earlier bind and live list probe | 119 | 902 | 1,055 |
+
+A separate HTTP capture that requested the container list once before save
+reduced the list request time, with little change to first response.
+An additional PostgreSQL fixture stalled during container readiness
+before that experiment could run. Capture behavior remains unchanged.
+
+### Scheduling restored CPU callbacks and checking PostgreSQL from the host
+
+The Effect fixture now verifies the database through the relay with a
+host-side deadline. Two early connection failures were followed by a
+successful authenticated query, checkpoint and Docker port check. Preparing
+this snapshot took 213 seconds with cached layers. The previous guest-side
+readiness command sometimes stalled even with a guest timeout. The cause
+of that stall remains unknown.
+
+Five alternating pairs per snapshot compared `60acc63` with immediate
+scheduling of fresh zero-delay CPU continuations and packet wakeups.
+Saved timers keep their original deadlines. Numbers are medians in ms on
+the same Linux x64 host with Node 26.15.0. First response includes restore
+and a successful HTTP request or authenticated `psql` query.
+
+| Snapshot | Docker API before → after | Restore before → after | First response before → after |
+| --- | ---: | ---: | ---: |
+| BusyBox HTTP | 84 → 82 | 800 → 787 | 944 → 933 |
+| Original PostgreSQL 14 | 111 → 108 | 905 → 900 | 1,057 → 1,054 |
+| Host-checked PostgreSQL 14 | 97 → 94 | 862 → 853 | 1,062 → 1,043 |
+
+The two PostgreSQL captures differ in readiness checks, checkpoint client,
+time of capture and whether Docker served a list request before capture.
+The list check alone cannot explain the difference. Restore continues to
+query Docker for live mappings. Neither capture reached a one-second median
+through the first SQL result.
+
+Six alternating pairs of the Effect latency probe on the host-checked
+snapshot measured established postgres.js connections. Each variant ran
+600 single SELECTs and 120 transactions consisting of BEGIN, SELECT and
+COMMIT. Values are pooled latencies in ms with nearest-rank p95.
+
+| Operation | Median before → after | p95 before → after |
+| --- | ---: | ---: |
+| SELECT | 3.35 → 2.00 | 4.50 → 5.21 |
+| Transaction | 8.94 → 5.08 | 12.03 → 8.94 |
+
+A separate three-second saturated run completed 938 → 1,487 queries,
+using 2,079 → 2,921 ms of process CPU. Across idle, paced and saturated
+three-second samples, the largest absolute guest versus host elapsed-time
+difference was 5.5 ms. The Effect migration and startup-parameter tests
+passed with the separate readiness probe disabled.

@@ -102,7 +102,11 @@ errors and does not await returned promises.
 - Restore separates preparation and compatibility checks, relay startup,
   worker startup, decoding, resumption, guest clock sync, network readiness,
   Docker API readiness and port forwarding. Clock sync includes guest
-  network setup. The network phase waits for the relay to learn the IP.
+  network setup. Binding the private Docker API listener runs concurrently
+  with clock sync. The network phase waits for the relay to learn the IP.
+  With explicit port mappings, `docker-api` includes the live container
+  list request. `port-forwarding` covers checking that list, binding the
+  application ports and starting the event watcher.
   Preparation checks the host runtime and emulator. Native format 3 restores
   verify the guest image during decode, before state deserialization.
   Packed and legacy restores verify the image during preparation.
@@ -116,6 +120,18 @@ errors and does not await returned promises.
   two-minute deadline. Pass the supplied signal to host operations so
   they stop on cancellation or shutdown.
 
+The `guest-clock` phase uses the running guest agent to sync time directly
+when the snapshot records support for it. On the default Docker network,
+the agent checks DNS, MTU and the default route before announcing the
+guest IP with ARP. Older snapshots, custom network settings and failed
+agent checks use the shell recovery path, which supports DHCP renewal.
+The relay must still learn the expected IP before the launcher probes Docker.
+
+To use direct resume, capture a new snapshot with the updated guest image
+and launcher. Keep the matching image for older snapshots. The launcher
+verifies the image digest, so rebuilding the guest in place can leave an
+older snapshot without its required image.
+
 On a successful `decode` phase, the `done` event includes a `decode` object.
 Read it from `onTiming` or the same JSON line on stderr. The worker collects
 the breakdown only when timing is enabled. It sends a single summary for
@@ -127,8 +143,8 @@ the entire snapshot.
 | `decode.partsMs.read` | Reads and input buffer allocation, including time served from the filesystem cache. |
 | `storedHash`, `chunkHash`, `stateHash`, `ramHash` in `partsMs` | Hashing stored bytes, decoded pack chunks, serialized state and restored RAM respectively. |
 | `stateDecompress`, `ramDecompress` | Synchronous Zstandard decompression of state and packed RAM respectively. |
-| `stateWait` | Time starting the state worker and waiting for it after RAM restore. For native v3 restores on multiple CPUs, the worker checks the stored state, overlaps image verification with decompression, and checks the raw state digest. Only RAM contributes to `read` and `storedHash` in this case. |
-| `ramWait` | Time waiting for native RAM frames. Decompression on the thread pool overlaps other intervals, so this measures only the wait visible to the VM worker. |
+| `stateWait` | Time starting the state worker and waiting for it after RAM restore. For native v3 restores on multiple CPUs, the worker checks the stored state, overlaps image verification with decompression, and checks the raw state digest. The worker’s reads and hashing are excluded from `read` and `storedHash`. |
+| `ramWait` | Time the VM waits for native RAM frames and final verification. For native v3 memory blobs of at least 128 MiB on four or more available CPUs, a separate worker reads, hashes and decompresses frames. Its reads and hashing are also excluded from `read` and `storedHash`. |
 | `ramHashWait` | Time spent handing frames to the SHA-256 worker, waiting for queue space and collecting the final digest. Replaces `ramHash` for native v3 heaps of at least 64 MiB when Node reports multiple available CPUs. |
 | `allocate`, `stateCopy`, `ramCompare`, `ramCopy` | Heap allocation, packed state assembly, RAM comparison and writes. |
 | `deserialize`, `other` | V8 state deserialization and validation (`deserialize`) and remaining bookkeeping (`other`). |
@@ -142,6 +158,13 @@ still includes the block in the required integrity checks. New captures
 use [block checksums](oci-snapshots.md#native-format-3). An exact match
 with the compressed encoding of a full zero block lets the native reader
 reuse its digest without decompressing the same bytes again.
+
+On Linux, `ramCopy` includes time spent allocating physical pages for new
+WASM memory. With at least eight available CPUs and a native `v8-zstd-v2`
+memory blob of at least 128 MiB, the VM can write half a block while a
+thread prepares the other half using `/dev/zero`. If that device cannot
+be opened, the VM copies blocks directly. Both paths write all bytes of
+each changed block from the verified snapshot stream.
 
 The save option `setupTimeoutMs` sets the guest setup deadline. It requires
 `exec` and accepts integer milliseconds from 1 to 2147483647. The default
@@ -177,8 +200,10 @@ disable container port forwarding and keep only the Docker API.
 `vm.dockerHost` is the loopback Docker API endpoint, or `undefined` for an
 Alpine-only guest. Pass it to your client or set `DOCKER_HOST` in a child
 process. The library leaves your environment and signal handlers alone.
-The Docker API has answered a ping when restore resolves. For a service
-that was ready at capture, you can make the first real request immediately
+When restore resolves, Docker has answered `GET /containers/json` for
+explicit mappings or `GET /_ping` otherwise. Tinydock checks the live
+list for missing ports and conflicts before binding mapped ports.
+For a service that was ready at capture, you can make the first request immediately
 and handle any startup errors in the client. If callers need a readiness
 guarantee before they receive the VM, supply `waitForReady`. This works
 for any service. For example, with an HTTP server published on VM port 80,
