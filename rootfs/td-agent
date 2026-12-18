@@ -14,6 +14,6 @@ if [ "$NODOCKER" != "1" ]; then
     dv=$(docker version -f '{{.Server.Version}}' 2>/dev/null)
 fi
 ip=$(ip -4 -o addr show dev eth0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
-q="?ready=1&ip=$ip&data=$DATA&docker=$dv"
+q="?ready=1&resume=1&ip=$ip&data=$DATA&docker=$dv"
 
 exec tdio agent "agent/poll$q" </dev/null

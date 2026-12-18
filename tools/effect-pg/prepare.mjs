@@ -46,8 +46,12 @@ try {
     await run("mkdir /tmp/pgdata; tdio cat file/" + id + " 8388608 | tar -xf - -C /tmp/pgdata; ls -ld /tmp/pgdata; cat /tmp/pgdata/PG_VERSION");
   } finally { vm.unshareFile(id); }
   await run("docker run -d --name pg -e POSTGRES_DB=test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -v /tmp/pgdata:/var/lib/postgresql/data -p 25432:5432 postgres:14-alpine postgres -c fsync=off");
+  // Give the emulated daemon a chance to finish container startup.
+  // Bound both CLI calls so a stalled probe can reach the retry loop.
+  await sleep(3500);
   for (let i = 0; i < 30; i++) {
-    const { output, rc } = await vm.run("docker logs --tail 4 pg; docker exec pg pg_isready -h 127.0.0.1 -U test -d test");
+    const { output, rc } = await vm.run("timeout 15 docker logs --tail 4 pg; " +
+      "timeout 20 docker exec pg pg_isready -h 127.0.0.1 -U test -d test");
     log(output);
     if (!rc) break;
     // Right after `docker run` the state can lag; fail only once it has stopped.

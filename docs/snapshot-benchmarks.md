@@ -536,3 +536,36 @@ waits for the read to finish before overwriting all of the second half.
 We separately read back and hashed the full 1,770,782,720-byte heap
 after decode with 16 available CPUs and again with affinity restricted
 to four CPUs to exercise the direct copy fallback. Both digests matched.
+
+### Direct guest resume
+
+In three fresh restores of the previous PostgreSQL fixture, a shell
+no-op took a median 90 ms, clock sync took 135 ms and clock sync with
+network setup took 203 ms. The updated guest agent handles clock sync
+in its polling process and launches BusyBox arping directly for the
+default Docker network. Ordinary shell jobs keep their own processes.
+
+Five alternating pairs per guest compared launcher `5461f67` with direct
+resume on Node 26.15.0. Each pair used the same newly captured snapshot
+and guest image in fresh Node processes. The previous launcher ran the
+original shell commands. Times are medians in milliseconds.
+
+| Guest | Clock and network before → after | Restore before → after | First response before → after |
+| --- | ---: | ---: | ---: |
+| Alpine shell | 143 → 62 | 378 → 299 | — |
+| BusyBox HTTP | 214 → 127 | 894 → 821 | 995 → 942 |
+| PostgreSQL 14 | 221 → 130 | 1,010 → 933 | 1,132 → 1,068 |
+
+All five PostgreSQL restores completed in 919–957 ms including the
+Docker ping and explicit port forwarding. Through the first authenticated
+`psql` result they took 1,055–1,091 ms. First successful HTTP responses
+took 931–969 ms. The PostgreSQL migration and startup-parameter tests
+from Effect passed with the separate readiness probe disabled. This was
+a targeted check of two tests.
+
+The first PostgreSQL fixture build stalled during the readiness check
+after container startup. The successful build allowed 3.5 seconds before
+probing and used guest timeouts on Docker logs and `pg_isready`. These
+changes affect fixture creation only. A guest with a changed DNS setting
+also exercised the agent's refusal and the DHCP fallback. The original
+PostgreSQL snapshot restored with its original image and shell commands.

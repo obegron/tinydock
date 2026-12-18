@@ -116,6 +116,18 @@ errors and does not await returned promises.
   two-minute deadline. Pass the supplied signal to host operations so
   they stop on cancellation or shutdown.
 
+The `guest-clock` phase uses the running guest agent to sync time directly
+when the snapshot records support for it. On the default Docker network,
+the agent checks DNS, MTU and the default route before announcing the
+guest IP with ARP. Older snapshots, custom network settings and failed
+agent checks use the shell recovery path, which supports DHCP renewal.
+The relay must still learn the expected IP and Docker must answer its ping.
+
+To use direct resume, capture a new snapshot with the updated guest image
+and launcher. Keep the matching image for older snapshots. The launcher
+verifies the image digest, so rebuilding the guest in place can leave an
+older snapshot without its required image.
+
 On a successful `decode` phase, the `done` event includes a `decode` object.
 Read it from `onTiming` or the same JSON line on stderr. The worker collects
 the breakdown only when timing is enabled. It sends a single summary for

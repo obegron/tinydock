@@ -56,12 +56,12 @@ try {
         if (event.decode) profiles.push(event);
       },
       async waitForReady({ exec }) {
-        await exec("tdio clock 20");
         const before = Date.now();
         const seconds = Number(await exec("test -f /tmp/marker && date -u +%s"));
         // The guest date command has whole-second resolution.
         assert.ok(seconds * 1000 >= before - 3000 && seconds * 1000 <= Date.now() + 1000,
           "Guest wall clock should follow the host after restore");
+        await exec("tdio clock 20");
       },
     });
     try {
