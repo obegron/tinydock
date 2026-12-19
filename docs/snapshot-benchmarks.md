@@ -647,3 +647,54 @@ using 2,079 → 2,921 ms of process CPU. Across idle, paced and saturated
 three-second samples, the largest absolute guest versus host elapsed-time
 difference was 5.5 ms. The Effect migration and startup-parameter tests
 passed with the separate readiness probe disabled.
+
+### Sharing compiled WASM across restores in one process
+
+Each restore used to compile the emulator WASM in its own worker. The
+parent now verifies the pinned bytes once per process, compiles them
+and posts the `WebAssembly.Module` to each restoring worker. Every
+worker still instantiates its own memory, tables and globals. A fresh
+CLI process compiles as before, so only long-lived hosts such as test
+runners benefit.
+
+The larger saving is optimized code. V8 attaches TurboFan output to the
+module, so later instances start with the hot emulator functions already
+optimized. Tracing compilation over three restores of an Alpine snapshot
+in one Node 26.15.1 process showed:
+
+| Restore | Before | After |
+| --- | --- | --- |
+| First | 25 TurboFan functions, 943 ms | 26 functions, 944 ms |
+| Second | 25 functions, 895 ms | 5 functions, 10 ms |
+| Third | 25 functions, 907 ms | 4 functions, 2 ms |
+
+Before the change each restore also repeated 151 Liftoff compilations.
+
+Six alternating processes per variant each restored the host-checked
+PostgreSQL snapshot five times. Each restore created the same table to
+confirm no database state carried over. Times are medians in ms on
+Node 26.15.0. Process CPU covers restore through the first query.
+
+| Restore | Restore before → after | First SQL result before → after | CPU before → after |
+| --- | ---: | ---: | ---: |
+| First in the process | 832 → 827 | 1,061 → 1,055 | 3,991 → 3,999 |
+| Second to fifth | 800 → 701 | 1,022 → 835 | 4,023 → 3,332 |
+
+Four restores started together all shared one pending compilation and
+each saw only its own table row. A restore from a mismatched WASM file
+fails before a worker starts.
+
+The full Effect suite ran four times in the order before, after, after,
+before with concurrency two on a snapshot captured with Node 26.15.1.
+Each run passed 255 of 256 tests. The 65,536-ID batch exceeded its
+60-second deadline as before. Medians of 31 restores per run in ms:
+
+| Variant | Guest clock | Docker API | Ready | Suite |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 219, 225 | 60, 70 | 1,170, 1,197 | 266.6 s, 271.5 s |
+| After | 103, 104 | 40, 39 | 1,143, 1,147 | 268.2 s, 265.8 s |
+
+About a third of fixtures restored while another test kept a VM busy and
+took 1.4–1.6 s with either variant. The faster group moved from
+945–1,240 ms to mostly 940–1,000 ms. Suite time is dominated by guest
+execution and did not change.
