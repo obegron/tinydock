@@ -205,6 +205,31 @@ TD_PG_LONG_TIMEOUTS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" 2
 node "$td/tools/effect-pg/summary.mjs" longer.log
 ```
 
+The patched deadline gets its own Vitest module cache
+(`node_modules/.vitest-cache-td-long`). Vitest's cache key ignores the
+environment, so a shared cache could serve the unpatched 60-second test.
+
+### jemalloc fixture
+
+musl's allocator returns large freed blocks to the kernel after almost
+every statement. Each later page fault is slow under emulation, and in
+bulk writes these faults took 40–50% of guest CPU. Set
+`TD_PG_JEMALLOC=1` when preparing to install Alpine's jemalloc into a
+derived image in the guest and start PostgreSQL with `LD_PRELOAD`. The
+build needs guest network access and checks that a backend has mapped
+jemalloc. Results no longer reflect the unchanged upstream image, so
+keep default snapshots for comparisons with Docker.
+
+```bash
+TD_PG_JEMALLOC=1 node "$td/tools/effect-pg/prepare.mjs" "$work/seed.tar" "$work/ready-jemalloc"
+```
+
+On one snapshot pair, a 4,000-ID probe dropped from 13,807 to 417 page
+faults. Its write took 2.68 s instead of 4.51 s, and its retry 1.53 s instead of 3.27 s.
+The 65,536-ID batch passed in 70.4 s instead of 125.0 s with a 300 s
+deadline. The full suite went from 17 failures in 268 s to 4 failures
+in 230 s.
+
 ### Concurrency diagnostics
 
 Set `TD_PG_SERIAL=1` to disable Effect's concurrent test scheduling and

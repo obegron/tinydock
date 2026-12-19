@@ -47,7 +47,17 @@ try {
   try {
     await run("mkdir /tmp/pgdata; tdio cat file/" + id + " 8388608 | tar -xf - -C /tmp/pgdata; ls -ld /tmp/pgdata; cat /tmp/pgdata/PG_VERSION");
   } finally { vm.unshareFile(id); }
-  await run("docker run -d --name pg -e POSTGRES_DB=test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -v /tmp/pgdata:/var/lib/postgresql/data -p 25432:5432 postgres:14-alpine postgres -c fsync=off");
+  // Opt-in: musl returns freed blocks to the kernel after almost every
+  // statement, and each later page fault is slow under emulation.
+  // jemalloc keeps them for reuse. Installing it needs guest network access.
+  const jemalloc = process.env.TD_PG_JEMALLOC === "1";
+  let pgImage = "postgres:14-alpine", preload = "";
+  if (jemalloc) {
+    await run("docker run --name jm postgres:14-alpine apk add -q --no-cache jemalloc; docker commit jm pg-jemalloc; docker rm jm");
+    pgImage = "pg-jemalloc";
+    preload = "-e LD_PRELOAD=/usr/lib/libjemalloc.so.2 ";
+  }
+  await run("docker run -d --name pg " + preload + "-e POSTGRES_DB=test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -v /tmp/pgdata:/var/lib/postgresql/data -p 25432:5432 " + pgImage + " postgres -c fsync=off");
   // Exercise the same TCP path as the restored tests. Host deadlines
   // still fire when a guest Docker CLI or its timeout process stalls.
   const pg = await relay.forwardLocal(ip, 25432);
@@ -72,6 +82,10 @@ try {
     }
     const { stdout } = await execute("psql", [...args, "-c", "SHOW fsync", "-c", "CHECKPOINT"], options);
     log(stdout.trim());
+    const maps = await execute("psql", [...args, "-c",
+      "SELECT pg_read_file('/proc/self/maps') LIKE '%libjemalloc%'"], options);
+    if ((maps.stdout.trim() === "t") !== jemalloc) throw new Error("Unexpected PostgreSQL allocator");
+    log(jemalloc ? "PostgreSQL backend uses jemalloc" : "PostgreSQL backend uses musl malloc");
   } finally { await relay.unforward(pg.id); }
   const list = await fetch("http://127.0.0.1:" + port + "/containers/json", {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]), redirect: "error",

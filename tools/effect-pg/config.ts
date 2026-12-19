@@ -12,6 +12,11 @@ if (limit !== undefined) {
   }
   project.test.maxConcurrency = Number(limit)
 }
+if (process.env.TD_PG_LONG_TIMEOUTS === "1") {
+  // The transform below depends on this variable, which Vitest's module
+  // cache key ignores. Keep patched modules out of the default cache.
+  config.test.fsModuleCachePath = "node_modules/.vitest-cache-td-long"
+}
 project.plugins = [...(project.plugins ?? []), {
   name: "tinydock-pg-fixture",
   enforce: "pre",
