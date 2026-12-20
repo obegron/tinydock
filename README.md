@@ -309,6 +309,19 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
   also forwards the body of hijacked requests (`exec start`), which Node parses
   separately from the upgraded socket.
 
+### Open emulator (experimental)
+
+[tinydock-bochs](https://github.com/obegron/tinydock-bochs) is Bochs (LGPL)
+built for Node.js with TinyEMU's MIT VirtIO and 9p code. It exposes the same
+console, network and XHR entry points as Bellard's emulator, so the same image
+(`kernel-tinydock.bin`, `dist/rootfs`) boots unchanged:
+
+    TINYDOCK_EMULATOR=bochs TINYDOCK_BOCHS_DIR=/path/to/tinydock-bochs/tinydock/out tinydock
+
+Measured 2026-12-20: ready in 28 s (32 s with a new `--disk`), host fast pull
+of alpine 7.5 s, published ports, `--share` and `--disk` work. Snapshots are
+not supported with it yet.
+
 ## License
 
 MIT (see `LICENSE`) for the code in this repository. Not covered and not
