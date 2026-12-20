@@ -18,10 +18,11 @@ confirmed reclaim and reuse of guest executable pages. The [worker profile](docs
 identified the main CPU loop and trace linking as the largest individual
 sources of WASM samples.
 
-1. **Measure trace linking.** Count hits, misses and returns for timer or
-   event checks in a diagnostic Bochs build. Compare an Alpine workload
-   and overlapping Effect tests. Verify clock drift and idle CPU before
-   shipping any change to dispatch.
+1. **Validate the larger trace index.** The [dispatch measurements](docs/snapshot-benchmarks.md#bochs-instruction-dispatch-and-trace-linking-2026-12-20)
+   show fewer cache misses with a 256K index. Run the full Effect suite
+   with the original deadlines at three and five concurrent tests on
+   both builds. Include the batch test, restore latency and peak memory
+   before updating the pinned emulator.
 2. **Control allocator differences.** Compare like-for-like snapshots,
    including the PostgreSQL allocator, across emulator builds. Recheck
    the original deadlines at three and five concurrent tests. Measure

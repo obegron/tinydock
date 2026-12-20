@@ -1426,3 +1426,82 @@ one run on the published Bochs build with the same cold fixtures.
 All failures were five-second timeouts. With jemalloc at five, UNLISTEN
 took 5.01 s and concurrent migration took 5.61 s including cancellation.
 The three-way result applies to this subset. The full suite was not rerun.
+
+## Bochs instruction dispatch and trace linking (2026-12-20)
+
+Bochs keeps an index of decoded traces keyed by physical address and
+fetch mode. With 65,536 entries, code addresses 64 KiB apart can compete
+for the same slot. The Bochs candidate (`tinydock-bochs` commit `eed442d83`)
+uses 262,144 entries in WASM. This costs 4.5 MiB per virtual CPU. The
+decoded instruction pool, invalidation, timer and chain depth checks
+are unchanged. Each build requires its own snapshot.
+
+### Where chains end
+
+[Trace counters](../tools/effect-pg/README.md#counting-bochs-trace-links)
+on the v0.5.0 source measured two Effect files, PgConnection and
+SqlEventJournal. Both runs completed 58/58 with extended deadlines
+and five concurrent tests. Each restored a 1536 MiB guest with seeded
+PostgreSQL 14.25 on Alpine using jemalloc, on Node 26.15.1.
+
+| Sampled counter | 64K entries | 256K entries |
+| --- | ---: | ---: |
+| CPU-loop dispatches | 53,471,345 | 55,700,073 |
+| CPU-loop misses per dispatch | 6.55% | 2.29% |
+| Link attempts | 143,115,403 | 150,596,966 |
+| Direct hits per attempt | 89.60% | 90.93% |
+| Lookup misses per attempt | 1.61% | 0.52% |
+| Event, depth or timer exits per attempt | 0.12% | 0.11% |
+
+Most remaining links found an existing trace after lookup. A link miss
+can also contribute to CPU-loop misses. The two rates have different
+denominators and overlap. Sampling excludes work before the first agent
+job and can miss the final partial 250 ms of each worker.
+
+### Timing with counters disabled
+
+Four alternating pairs on Alpine (v0.5.0) gave median awk times of
+850 → 840 ms and gzip times of 194 → 188 ms. A two-second sleep took
+2024–2044 ms with 130–208 ms of CPU across both builds. Inlining the
+cached branch target and changing the chain budget each gave mixed
+results, so both experiments were dropped.
+
+The same two Effect files ran with the original deadlines. Each cell
+shows elapsed seconds and passing tests out of 58. The v0.5.0 pairs
+reversed order on the second run. Some preparation work overlapped
+those runs. The v0.5.1 comparison used freshly captured fixtures from
+the same seed with the same PostgreSQL image and allocator.
+
+| Source | Concurrency | 64K entries | 256K entries |
+| --- | ---: | --- | --- |
+| v0.5.0 | 5 | 24.92 (56), 28.82 (55) | 22.32 (56), 23.47 (56) |
+| v0.5.0 | 3 | 26.57 (58), 29.61 (56) | 23.74 (58), 23.87 (58) |
+| v0.5.1 | 5 | 24.05 (56) | 23.53 (56) |
+| v0.5.1 | 3 | 24.98 (58) | 23.20 (58) |
+
+At five on v0.5.1, both builds timed out waiting for UNLISTEN at pin
+release and migrating a legacy database on concurrent opens. At three,
+both finished all tests. These are small samples and cancellation affects
+elapsed time. The larger index reduced misses substantially, but the
+wall-clock gain varied. The full 256-test suite remains to be checked.
+
+The first restore to application readiness in each v0.5.1 run took
+884 and 944 ms on the release versus 980 and 949 ms on the candidate
+(five and three respectively). Two later restores overlapped in each
+run. The compressed memory files were 360.9 and 363.9 MB respectively
+for the release and candidate, with one capture each. Check restore
+cost independently before changing Tinydock's pin.
+
+### Clock and sustained queries on v0.5.1
+
+Two clock probes per build ran in candidate, release, release, candidate
+order. Each probe measured about three seconds per load level.
+
+| Measurement | 64K entries | 256K entries |
+| --- | ---: | ---: |
+| Idle CPU time (ms) | 259, 271 | 218, 258 |
+| Saturated queries completed | 1306, 1273 | 1432, 1425 |
+| Largest absolute drift across idle, paced and saturated (ms) | 6.94 | 7.75 |
+
+Mean saturated query count rose by 10.8%. Clock measurement uncertainty
+ranged from 2.8 to 7.2 ms, so the small drift differences are inconclusive.
