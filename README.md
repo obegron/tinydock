@@ -199,13 +199,14 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 ## Experimental VM snapshots
 
 Run `tinydock` once to cache the VM image and emulator, then exit the guest.
-Tinydock uses tinydock-bochs v0.5.1 with trace linking enabled. Each
+Tinydock uses [tinydock-bochs v0.5.2](https://github.com/obegron/tinydock-bochs/releases/tag/v0.5.2)
+with trace linking and a 256K trace index. Each
 snapshot pins its exact emulator build and guest image. For example, to
-restore a v0.4.1 snapshot with its original cached emulator and matching
+restore a v0.5.1 snapshot with its original cached emulator and matching
 guest image, run
 
 ```sh
-TINYDOCK_BOCHS_DIR="$HOME/.cache/tinydock/bochs/0.4.1" \
+TINYDOCK_BOCHS_DIR="$HOME/.cache/tinydock/bochs/0.5.1" \
   tinydock snapshot restore ./old-snapshot --dist /path/to/original/dist --exec 'uname -a'
 ```
 
