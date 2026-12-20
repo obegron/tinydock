@@ -106,7 +106,7 @@ if [ "$NODOCKER" != "1" ]; then
     (
         containerd --config /etc/containerd/config.toml >/var/log/containerd.log 2>&1 &
         i=0
-        while [ ! -S /run/containerd/containerd.sock ] && [ $i -lt 600 ]; do sleep 1; i=$((i+1)); done
+        while [ ! -S /run/containerd/containerd.sock ] && [ $i -lt 2400 ]; do usleep 250000; i=$((i+1)); done
         exec dockerd \
             --containerd /run/containerd/containerd.sock \
             -H unix:///var/run/docker.sock \

@@ -37,6 +37,8 @@ async function boot(docker) {
       if (docker) {
         const res = await fetch(`http://127.0.0.1:${port}/_ping`, { signal: AbortSignal.timeout(10000) });
         assert.equal(await res.text(), "OK");
+        const version = await fetch(`http://127.0.0.1:${port}/version`, { signal: AbortSignal.timeout(10000) });
+        assert.equal(line.match(/Docker ([^,]+),/)?.[1], (await version.json()).Version);
         // Exercise both out-of-band response replacement and normal writes
         // over a previously executed file on the 9p root.
         child.stdin.write([

@@ -140,10 +140,15 @@ in-VM path, because `docker load` can't record repo digests.
 
 Measured on Linux with Node 26.15.1 and an AMD Ryzen 7 5800H. The four boot
 times are medians of three launches each on 2026-12-21 with tinydock-bochs
-v0.5.3 and the BIOS boot menu delay disabled. Run
+v0.5.3, the BIOS boot menu delay disabled and a rebuilt guest image. Run
 `node tools/readme-numbers.mjs --boots-only` to time the launcher from
 process start to its ready line. Each disk pair formats a fresh disk and
 then reopens it.
+
+The agent waits for the Docker socket and probes `/_ping` on the guest
+API. This avoids starting the Docker CLI repeatedly during boot. The
+first guest-side `docker version` command now takes about 1.7 s in a RAM
+guest, up from 0.6 s when the readiness check had already loaded the CLI.
 
 The other rows are single measurements from 2026-12-20 on v0.5.2 with
 `node tools/readme-numbers.mjs`. Each run starts with an empty host layer
@@ -151,10 +156,10 @@ cache. Pulls use Docker Hub, so they depend on the network.
 
 | | |
 |---|---|
-| boot to Docker API ready, Docker data in RAM | 20.5 s |
-| boot to Docker API ready, new `--disk` (formatted) | 23.9 s |
-| boot to Docker API ready, existing `--disk` (checked) | 25.7 s |
-| boot to a shell, `--no-docker` | 3.2 s |
+| boot to Docker API ready, Docker data in RAM | 17.2 s |
+| boot to Docker API ready, new `--disk` (formatted) | 19.7 s |
+| boot to Docker API ready, existing `--disk` (checked) | 21.0 s |
+| boot to a shell, `--no-docker` | 3.4 s |
 | `docker pull alpine:3.23` | 6.0 s |
 | `docker pull nginx:alpine`, empty host cache | 32 s |
 | `docker pull nginx:alpine`, warm host cache | 30 s (nearly all of it is the guest's `docker load`) |

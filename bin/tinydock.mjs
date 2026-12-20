@@ -207,6 +207,7 @@ async function onReady(info) {
   if (opt["no-docker"]) {
     say(`ready in ${elapsed()}s: VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
   } else {
+    if (!info.docker || info.docker === "none") throw new Error("Docker did not start in the guest");
     const { host_port: upstreamPort } = await relay.forwardLocal(info.ip, 2375);
 
     const dockerPort = Number(opt["docker-port"]);
