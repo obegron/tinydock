@@ -38,6 +38,13 @@ test("legacy snapshots identify the explicit JSLinux fallback", async () => {
   assert.throws(() => checkCompatibility(manifest, { emulator: digest("bochs") }), /TINYDOCK_EMULATOR=jslinux/);
 });
 
+test("Bochs build mismatches explain how to restore a pinned snapshot", async () => {
+  const { bochsAbi, checkCompatibility } = await import("../lib/snapshot/format.mjs");
+  const saved = { abi: bochsAbi, emulator: digest("previous") };
+  assert.throws(() => checkCompatibility(saved, { emulator: digest("current") }), /TINYDOCK_BOCHS_DIR/);
+  assert.throws(() => checkCompatibility(saved, { image: digest("changed") }), /^Error: Incompatible snapshot: image differs$/);
+});
+
 test("reject altered snapshot state and compressed memory blocks", t => {
   const dir = temporaryDirectory(t);
   for (const name of ["state", "0"]) {

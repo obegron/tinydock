@@ -202,8 +202,16 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 
 Run `tinydock` once to cache the VM image and emulator, then exit the guest.
 **Existing JSLinux snapshots** require `TINYDOCK_EMULATOR=jslinux`.
-A snapshot also pins its Bochs build. Snapshots saved with an earlier
-tinydock-bochs release need `TINYDOCK_BOCHS_DIR` pointing at that release.
+Tinydock uses tinydock-bochs v0.5.0 with trace linking enabled. Each
+snapshot pins its exact emulator build and guest image. For example, to
+restore a v0.4.1 snapshot with its original cached emulator and matching
+guest image, run
+
+```sh
+TINYDOCK_BOCHS_DIR="$HOME/.cache/tinydock/bochs/0.4.1" \
+  tinydock snapshot restore ./old-snapshot --dist /path/to/original/dist --exec 'uname -a'
+```
+
 To move a fixture to Bochs or a new Bochs release, repeat its setup and save a new snapshot. Use a new
 directory for each save. The following commands create a file inside the
 guest and read it back twice. Each restore starts from the saved state.

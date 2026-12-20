@@ -1120,3 +1120,53 @@ Rerunning just PgConnection and SqlEventJournal at concurrency five
 reproduced both timeouts (56/58 in 25.65 s). At concurrency two all
 58 passed in 29.17 s with the same deadlines. This diagnostic changed
 test scheduling only. The default suite settings are unchanged.
+
+#### Linked build stability checks for v0.5.0
+
+The earlier linked candidate passed a disk-backed Docker boot, API ping,
+clean shutdown, disk lock check and marker read after a second boot.
+Five Alpine cycles passed interrupted transfer, competing publication,
+local OCI layout round trip and restore checks. Three rounds of four
+concurrent Alpine restores kept private markers separate and reproduced
+the SHA-256 of a 512 KiB file after compression and decompression.
+
+Three concurrent PostgreSQL restores (one packed and two native) each
+created the same table with a different value. A second connection to
+each VM saw its own value. A fourth, fresh restore could create the
+table again. This used the linked PostgreSQL capture from the comparison
+above.
+
+Four alternating Alpine pairs with `tools/bochs-cpu.mjs` on Node 26.15.1
+used the PIT and verified the calculation and decompressed bytes. Median
+awk time was 1,025 ms on v0.4.1 and 882 ms linked. Median gzip time was
+235 ms and 197 ms respectively. Guest sleeps of two seconds took
+2,028–2,036 ms linked. These short workload samples overlapped part of
+a local build. They establish functional coverage and approximate timing.
+
+The v0.5.0 release enables trace linking by default. Use
+`--build-arg TRACE_LINKING=no` for an unlinked comparison build.
+Bochs embeds the compilation time in its WASM binary. The earlier linked
+candidate and the release therefore had distinct hashes. Rebuilding the
+same source is insufficient to recover the exact binary for an existing
+snapshot. Keep the matching archive or build directory.
+
+The packaged v0.5.0 build repeated the disk smoke test, five storage
+stress cycles, twelve Alpine restores in groups of four and the packed
+and native PostgreSQL isolation check above using fresh snapshots.
+The SQL clock probe measured +2.8 ms idle, −2.8 ms paced and +6.2 ms
+saturated drift over three seconds per load.
+
+After publication, Tinydock fetched the pinned GitHub archive. All five
+installed emulator files matched the extracted release byte for byte.
+Five fresh Node processes running `latency.mjs connect` on the new
+PostgreSQL fixture gave a median 721 ms to restore and 895 ms to first
+SQL (863–916 ms). These are absolute measurements on this capture.
+They do not isolate the effect of trace linking from differences in
+guest state or host load.
+
+The published build passed 253/256 Effect SQL PostgreSQL tests in
+206.18 s with original deadlines, including the 65,536-ID batch. All 31
+VMs closed. Lock refresh, UNLISTEN during pin release and concurrent
+legacy migration hit their five-second deadlines. Selecting only those
+three cases with Vitest's test name filter passed all three with unchanged
+deadlines (12.21 s total). The full concurrent suite still has timeouts.
