@@ -96,3 +96,39 @@ test("a restore compiles only the pinned emulator build", async (t) => {
   assert.throws(() => vm.start(), /Incompatible snapshot: emulator differs/);
   assert.equal(vm.worker, undefined);
 });
+
+test("virtio-blk uses the worker's bounded disk descriptor and fills only the DMA view", async (t) => {
+  const { distDir, bochsDir } = fixture(t, `
+    const assert = require("node:assert/strict");
+    assert.match(Module.tdCmdline, /TD_VIRTIO_BLK=1/);
+    const { request, size } = Module.tdDisk;
+    const page = new Uint8Array(4096).fill(42);
+    const view = page.subarray(512, 1024);
+    assert.equal(request(1, size - 512, view), 0);
+    page.fill(7);
+    assert.equal(request(4, 0, page.subarray(0, 0)), 0);
+    assert.equal(request(0, size - 512, view), 0);
+    assert.ok(view.every(b => b === 42));
+    assert.equal(page[511], 7);
+    assert.equal(page[1024], 7);
+    assert.equal(request(1, size, view), 1);
+    assert.equal(request(99, 0, view), 2);
+    ${hello}
+  `);
+  const fd = fs.openSync(path.join(distDir, "data.img"), "wx+");
+  t.after(() => fs.closeSync(fd));
+  const disk = { fd, size: 8192, virtio: true };
+  fs.ftruncateSync(fd, disk.size);
+  const vm = new VM({ distDir, bochsDir, disk }).start();
+  t.after(() => vm.terminate());
+  await vm.ready;
+  assert.equal(fs.fstatSync(fd).size, disk.size);
+});
+
+test("diskless guests omit the block device", async (t) => {
+  const vm = startWorker(t, `
+    if (Module.tdDisk || Module.tdCmdline.includes("TD_VIRTIO_BLK")) throw new Error("unexpected block device");
+    ${hello}
+  `);
+  await vm.ready;
+});

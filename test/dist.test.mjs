@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { checkEmulator, localDist, resolveDist } from "../lib/dist.mjs";
+import { BOCHS_FILES, checkEmulator, localDist, resolveDist } from "../lib/dist.mjs";
 
 test("Bochs is the only emulator and a leftover JSLinux setting fails loudly", () => {
   checkEmulator({});
@@ -84,4 +84,23 @@ test("the Bochs emulator comes from TINYDOCK_BOCHS_DIR or the pinned, verified r
 
   assert.equal(await resolveBochs({ env: { TINYDOCK_BOCHS_DIR: pkg }, cacheBase, release }), pkg);
   await assert.rejects(resolveBochs({ env: { TINYDOCK_BOCHS_DIR: root }, cacheBase, release }), /no tinydock-bochs build/);
+});
+
+test("virtio rejects incompatible builds before creating the image", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-virtio-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "rootfs"));
+  for (const name of [...BOCHS_FILES, "kernel-tinydock.bin", "rootfs/head", "tinydock.cfg"]) {
+    fs.writeFileSync(path.join(dir, name), "");
+  }
+  const disk = path.join(dir, "new.img");
+  const env = { ...process.env, HOME: dir, USERPROFILE: dir, TINYDOCK_BOCHS_DIR: dir, TINYDOCK_EMULATOR: "bochs" };
+  for (const message of [/guest image built with virtio-blk/, /tinydock-bochs build with virtio-blk/]) {
+    const result = spawnSync(process.execPath, ["bin/tinydock.mjs", "--dist", dir,
+      "--disk", disk, "--disk-driver", "virtio"], { env, encoding: "utf8", timeout: 5000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, message);
+    assert.ok(!fs.existsSync(disk));
+    fs.writeFileSync(path.join(dir, "tinydock.cfg"), "{ virtio_blk: 1, }");
+  }
 });

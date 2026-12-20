@@ -1813,3 +1813,42 @@ before taking the median. The remaining time includes the guest filesystem,
 emulated CPU, copies and transport. A virtio-blk comparison is needed to
 isolate the transport cost. Tmpfs has different cache and durability
 semantics and serves only as a control.
+
+## Node-backed virtio-blk (2026-12-21)
+
+Bochs commit `0d1d1e85a` adds a single block queue when the launcher
+supplies a disk. With the same rootfs and emulator on both runs, the
+Linux virtio-blk driver can bypass the guest NBD process and 9p staging
+files. Both paths use the same synchronous Node file operations and
+ext4 mount options.
+
+Use a local build of that emulator and a guest rebuilt with the new
+`rootfs/init`. Run each command separately from the Tinydock checkout.
+
+```sh
+export TINYDOCK_BOCHS_DIR=../tinydock-bochs/tinydock/out
+node tools/disk-profile.mjs dist
+node tools/disk-profile.mjs dist --virtio
+node tools/smoke.mjs dist --cross-disk
+```
+
+The smoke test uses two disposable 5 GiB images. It boots Docker on a
+new image, checks the API, writes a random 2 MiB plus 17 bytes from a
+host share and shuts down. A second boot with the other driver copies the
+file back for byte comparison. Both directions passed, with all four
+unmounts confirmed. A separate diskless snapshot saved and restored a
+marker without attaching a block device.
+
+Using the 64 MiB procedure above on the same laptop, with one VM at a
+time, NBD first, then virtio, the medians of three transfers were as follows.
+
+| Operation | NBD MiB/s | virtio-blk MiB/s | Ratio |
+|---|---:|---:|---:|
+| Write with fsync | 18.68 | 53.02 | 2.84× |
+| Read after dropping guest caches | 33.04 | 166.56 | 5.04× |
+
+Each timed write reached host fsync. Host caches remained warm on reads.
+These are sequential transfers. They do not predict database commit
+latency or image import time. A separate series overlapping the smoke
+test showed more variability, with virtio medians of 40 MiB/s write
+and 119 MiB/s read.

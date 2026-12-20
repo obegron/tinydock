@@ -49,24 +49,25 @@ passed 256/256 at concurrency three and 252/256 at five.
 
 ## Node-backed devices
 
-Start with an opt-in virtio-blk prototype for `--disk`. The shipped kernel
-already has `CONFIG_VIRTIO_BLK=y`. Today a block request crosses guest NBD,
-`tdio`, 9p and the worker's local XHR handler before reaching Node.
-The [disk profile](docs/snapshot-benchmarks.md#data-disk-baseline-2026-12-21)
-shows that the host file calls take less than 1% of the elapsed time.
+The [virtio-blk prototype](README.md#experimental-virtio-blk) uses the
+kernel's existing driver, one synchronous queue and the worker's locked
+file descriptor. NBD remains the default. The [disk profile](docs/snapshot-benchmarks.md#data-disk-baseline-2026-12-21)
+measures the current path. A cross-driver smoke test covers formatting,
+mounting, Docker API readiness, clean shutdown and reopening in both
+directions. A simulated host write failure during formatting stopped the
+guest from starting Docker.
 
-1. Add one virtio PCI block queue to tinydock-bochs only when a disk is
-   attached. Bound descriptor walks, guest memory spans and total lengths.
-   Start with ordered reads, writes and flushes. Return I/O errors to Linux.
-2. Pass requests to the worker's synchronous disk backend using the existing
-   locked descriptor. Keep paths and host device access out of the guest
-   interface. No host mounts, privileged helpers or native addons are needed.
-3. Reuse the ext4 format, new-disk check and shutdown logic. Keep NBD as a
-   fallback selected before mounting. Test both directions of reopening an
-   image across transports, flush ordering, full disks and interrupted writes.
-4. Compare the same 64 MiB transfers, small random I/O, Docker image import,
-   PostgreSQL commits and clean shutdown. Check that diskless guests and
-   snapshots incur no new device work before changing the default.
+Before changing the default, follow up on these checks.
+
+1. Compare small random I/O, Docker image import, PostgreSQL commits and
+   shutdown on both drivers. Include CPU cost and tail latency.
+2. Exercise interrupted writes and recovery on disposable images. Inject
+   flush failures and verify guest-visible errors and write ordering.
+3. Stress the queue with fragmented memory, repeated descriptor reuse
+   and long transfers. Measure the effect of synchronous file calls on
+   network latency during disk-heavy workloads.
+4. Publish matching Bochs and guest builds once the checks pass. Keep
+   NBD selectable and verify packaged startup with both drivers.
 
 Consider crypto once a measured workload can use the offload. The current
 kernel disables `CONFIG_CRYPTO_DEV_VIRTIO`, and applications doing crypto

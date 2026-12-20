@@ -34,6 +34,7 @@ launcher (Node)
  ├─ auto-forward ────── container start/die events → relay port rules
  ├─ rootlessRelay child (npm dependency, unmodified): DHCP, NAT, TCP, port forwards
  └─ emulator worker thread (Bochs WASM)
+      ├─ virtio-blk ⇄ Node file descriptor (experimental --disk-driver virtio)
       ├─ virtio-net ⇄ relay WebSocket (Docker API, container networking)
       └─ 9p ".fscmd" xhr channel ⇄ launcher (in-process, no network):
            /dist/…   root filesystem and kernel
@@ -47,9 +48,9 @@ The emulated network is CPU-bound (about 2.6 MiB/s down when measured), so bulk 
 server has a command file (`/.fscmd`) that makes the emulator itself issue an
 HTTP request and store the reply in a guest file. In Node, the launcher answers
 those requests in-process, which gives a host↔guest pipe of about 30 MB/s.
-`rootfs/tdio.c` uses it for the data disk (a kernel NBD device with no network
+`rootfs/tdio.c` uses it for the default data disk (a kernel NBD device with no network
 involved), for streaming pulled images in, for the agent's job queue, and for
-the host share. Both emulators use a FUSE mount over this channel for the share.
+the host share.
 
 ## Usage
 
@@ -58,6 +59,7 @@ node bin/tinydock.mjs [options]
 
   --disk FILE           persistent data disk (images, containers, volumes); created sparse.
                         Without it, Docker data lives in RAM and is lost on exit.
+  --disk-driver NAME    nbd (default) or experimental virtio
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
   --no-docker           plain Alpine machine: no dockerd, ready in about 3 s
@@ -90,6 +92,23 @@ Tinydock locks the image while the VM runs. The lock uses the file's device
 and inode, so a second local launcher also detects hard links. This is a
 local safeguard. Keep images on one host and avoid opening the same image
 from separate containers or network namespaces.
+
+#### Experimental virtio-blk
+
+With a rebuilt guest and a local tinydock-bochs build that supports the
+block device, try a disposable disk first.
+
+```sh
+TINYDOCK_BOCHS_DIR=../tinydock-bochs/tinydock/out \
+  node bin/tinydock.mjs --dist dist --disk test.img --disk-driver virtio
+```
+
+Bochs v0.5.3 lacks this device. The launcher checks both builds before
+creating the image. Linux sees `/dev/vda`, and the worker serves block
+requests directly from the locked file descriptor. This needs no host
+mount, NBD module or elevated privileges. Both drivers use the same ext4
+image. Shut down cleanly before changing drivers. Omitting `--disk-driver`
+selects NBD. Diskless guests and snapshots don't attach a block device.
 
 ### Plain machine and host share
 

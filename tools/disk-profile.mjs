@@ -1,4 +1,4 @@
-// node tools/disk-profile.mjs [dist]
+// node tools/disk-profile.mjs [dist] [--virtio]
 // Measure guest ext4 throughput and synchronous host file time on a disposable disk.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,10 +14,15 @@ if (isMainThread) {
   const timeout = setTimeout(() => vm?.terminate(), 180000);
   try {
     disk = prepareDisk(path.join(dir, "test.img"), "1G");
+    disk.virtio = process.argv.includes("--virtio");
     vm = new VM({
-      distDir: path.resolve(process.argv[2] || "dist"), mem: 1536, disk,
+      distDir: path.resolve(process.argv.slice(2).find(a => !a.startsWith("--")) || "dist"), mem: 1536, disk,
       cmdline: `TD_AGENT=1 NODOCKER=1 TD_DISK_SIZE=${disk.size} TD_DISK_NEW=1`,
     });
+    if (process.env.VERBOSE) {
+      vm.on("console", data => process.stderr.write(data));
+      vm.on("log", msg => console.error(msg));
+    }
     const info = await vm.start(new URL(import.meta.url)).ready;
     assert.equal(info.data, "disk");
     const stats = () => new Promise((resolve, reject) => {
@@ -37,6 +42,7 @@ if (isMainThread) {
       const result = await vm.run(script);
       assert.equal(result.rc, 0, result.output);
     }
+    await run(`grep -q '^/dev/${disk.virtio ? "vda" : "nbd0"} /mnt/data ' /proc/mounts`);
     for (let trial = 1; trial <= 3; trial++) {
       for (const dir of ["/tmp", "/mnt/data"]) {
         for (const [op, args] of [
@@ -49,8 +55,11 @@ if (isMainThread) {
           await run(`dd ${args} bs=1M count=64`);
           const ms = performance.now() - start;
           const host = await stats();
-          if (dir === "/mnt/data") assert.ok(host[op + "Sync"]?.bytes >= 64 * 1024 ** 2);
-          console.log(JSON.stringify({ trial, dir, op, ms, MiBs: 64000 / ms, host }));
+          if (dir === "/mnt/data") {
+            assert.ok(host[op + "Sync"]?.bytes >= 64 * 1024 ** 2);
+            if (op === "write") assert.ok(host.fsyncSync?.calls > 0, "guest fsync did not reach the host");
+          }
+          console.log(JSON.stringify({ trial, virtio: disk.virtio, dir, op, ms, MiBs: 64000 / ms, host }));
         }
         await run(`rm ${dir}/t`);
       }
