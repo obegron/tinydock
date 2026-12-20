@@ -6,7 +6,7 @@ node_modules/
 /dist/packages.txt
 /dist/NOTICE
 /out/
-# Bellard's emulator, fetched by build.sh (not redistributed)
+# Keep locally downloaded files from older releases out of git
 /dist/x86_64emu-wasm.js
 /dist/x86_64emu-wasm.wasm
 # kernel sources and build output

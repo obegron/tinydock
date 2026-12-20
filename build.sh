@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the tinydock image into ./dist
 #
-#   ./build.sh            kernel (if missing) + rootfs + emulator files
+#   ./build.sh            kernel (if missing) + rootfs + cache Bochs
 #   ./build.sh kernel     force a kernel rebuild
 #   ./build.sh rootfs     only rebuild the root filesystem
 #   ./build.sh bundle     pack dist/ into out/tinydock-dist-<version>.tar.zst (release asset)
@@ -91,10 +91,8 @@ EOF
 
 fetch_emulator() {
     node --input-type=module -e '
-        import { distOptions, emulatorEngine, resolveBochs, resolveDist } from "./lib/dist.mjs";
-        const say = console.log;
-        if (emulatorEngine() === "bochs") await resolveBochs({ say });
-        else await resolveDist({ ...distOptions(), explicit: "dist", say });
+        import { resolveBochs } from "./lib/dist.mjs";
+        await resolveBochs({ say: console.log });
     '
 }
 
