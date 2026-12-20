@@ -324,8 +324,11 @@ bellard.org. `TINYDOCK_BOCHS_DIR=DIR` uses a local build
 (`tinydock/out` in that repository) instead.
 
 Measured 2026-12-20: ready in 28 s (32 s with a new `--disk`), host fast pull
-of alpine 7.5 s, published ports, `--share` and `--disk` work. Snapshots are
-not supported with it yet.
+of alpine 7.5 s, published ports, `--share` and `--disk` work. Snapshots work
+with `TINYDOCK_EMULATOR=bochs` too (`lib/snapshot/bochs.mjs`): a Docker
+snapshot with alpine restores to Docker API ready in 0.6 s. They are pinned to
+the exact Bochs build, so a snapshot from one engine or build does not
+restore on another.
 
 ## License
 
