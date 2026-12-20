@@ -698,3 +698,27 @@ About a third of fixtures restored while another test kept a VM busy and
 took 1.4–1.6 s with either variant. The faster group moved from
 945–1,240 ms to mostly 940–1,000 ms. Suite time is dominated by guest
 execution and did not change.
+
+### Bochs snapshot checks (2026-12-20)
+
+Node 26.15.1, tinydock-bochs 0.2.0. Delaying WASM compilation by 350 ms
+reproduced a lost relay notification on a cold Docker restore. Switching
+engines in the same process also exposed reuse of the wrong module. After
+retaining the notification and keying the single cached module by the
+verified build digest, Bochs → Bochs → JSLinux → Bochs reached Docker API
+readiness on all four restores with the same delay. Each engine used its
+own Effect PostgreSQL snapshot.
+
+Two pairs of concurrent Bochs restores shared one compilation across all
+four VMs. Each created the same PostgreSQL table, inserted a distinct
+marker and read back only its own row.
+
+The plain guest integration tests passed against registry:2, RustFS and
+Garage, including encrypted transfers, offline packed restores and
+corruption checks. These are single runs of the S3 incremental pull test.
+The warm pull reuses a local base pack.
+
+| Store | Cold pull bytes | Warm pull bytes | Repeat push bytes |
+| --- | ---: | ---: | ---: |
+| RustFS | 26,780,778 | 6,985,644 | 0 |
+| Garage | 26,497,828 | 6,763,129 | 0 |
