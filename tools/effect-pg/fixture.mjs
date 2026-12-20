@@ -5,6 +5,16 @@ import { restore } from "../../lib/index.mjs";
 import net from "node:net";
 import { once } from "node:events";
 
+// Include every process in the guest. The two samples also include some
+// agent work, so use only for comparisons with the same probe enabled.
+async function faults(vm) {
+  const output = await vm.exec("grep -E '^(pgfault|pgmajfault) ' /proc/vmstat");
+  const values = Object.fromEntries(output.trim().split("\n").map(line => line.split(/\s+/)));
+  const total = Number(values.pgfault), major = Number(values.pgmajfault);
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(major)) throw new Error("Missing guest fault counters");
+  return { total, major };
+}
+
 export async function start() {
   const host = "127.0.0.1";
   // Hold the ephemeral port while other Vitest processes choose theirs.
@@ -34,6 +44,19 @@ export async function start() {
     waitForReady: process.env.TD_SKIP_READY_PROBE === "1" ? undefined : ({ signal }) => promisify(execFile)("pg_isready",
       ["-h", host, "-p", String(port), "-U", "test", "-d", "test", "-t", "5"], { signal }),
   }).finally(release);
+  let close = () => vm.close();
+  if (process.env.TD_PG_FAULTS === "1") {
+    let before;
+    try { before = await faults(vm); }
+    catch (error) { await vm.close(); throw error; }
+    close = async () => {
+      try {
+        const after = await faults(vm);
+        const row = { port, total: after.total - before.total, major: after.major - before.major };
+        process.stderr.write("[pg-faults] " + JSON.stringify(row) + "\n");
+      } finally { await vm.close(); }
+    };
+  }
   return {
     getId: () => "vm-" + port,
     getHost: () => host,
@@ -46,6 +69,6 @@ export async function start() {
     getUsername: () => "test",
     getPassword: () => "test",
     getConnectionUri: () => "postgres://test:test@" + host + ":" + port + "/test",
-    close: () => vm.close(),
+    close,
   };
 }

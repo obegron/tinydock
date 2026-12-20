@@ -13,14 +13,19 @@ can now [initialize without a host Docker seed](docs/effect-postgres.md#1-make-p
 The [9p cache measurements](docs/snapshot-benchmarks.md#reusing-9p-executable-pages-2026-12-20)
 cover repeated executable loads, snapshot size and restoring Docker guests.
 
-1. **Check memory pressure.** Profile guest cache eviction during builds
-   and repeated Docker commands on small VMs. Check the first invocation
-   after eviction as well as subsequent warm calls.
-2. **Profile the busy VM.** The [Effect runs](docs/snapshot-benchmarks.md#effect-concurrency-on-the-published-bochs-v050-build)
-   passed 256/256 at concurrency three and 253/256 at five. Profile the
-   overlapping cases at five before changing the emulator. Keep the original
-   deadlines and repeat both settings. Check first SQL response, guest clock
-   drift, idle CPU and a plain Alpine shell workload for regressions.
+The [small VM probe](docs/snapshot-benchmarks.md#reclaim-under-guest-memory-pressure-2026-12-20)
+confirmed reclaim and reuse of guest executable pages. The [worker profile](docs/snapshot-benchmarks.md#bochs-cpu-profile-during-overlapping-effect-tests-2026-12-20)
+identified the main CPU loop and trace linking as the largest individual
+sources of WASM samples.
+
+1. **Measure trace linking.** Count hits, misses and returns for timer or
+   event checks in a diagnostic Bochs build. Compare an Alpine workload
+   and overlapping Effect tests. Verify clock drift and idle CPU before
+   shipping any change to dispatch.
+2. **Control allocator differences.** Compare like-for-like snapshots,
+   including the PostgreSQL allocator, across emulator builds. Recheck
+   the original deadlines at three and five concurrent tests. Measure
+   guest faults separately to avoid adding work to timed runs.
 3. **Generalize fixture setup.** Prototype a scoped Node helper for dynamic
    ports, readiness and cleanup. Verify it with PostgreSQL and a small HTTP
    service, including cancellation during startup.

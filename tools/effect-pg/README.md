@@ -326,3 +326,49 @@ and cleanup. Fixture durations overlap, so their sum is not wall time.
 A valid complete run should show 256 passing tests, 31 starts, 31 removals,
 and 31 VM markers for the snapshot run. A timing from a failed run only
 measures the portion that ran.
+
+### Guest faults and WASM samples
+
+Set `TD_PG_FAULTS=1` for one `[pg-faults]` record per VM. It reports
+guest-wide page faults during the fixture lifetime, including major faults
+as a subset. It adds guest commands at both ends, including agent overhead.
+Use the same settings on both fixtures. Longer deadlines are useful to
+keep cancellation from changing the amount of work. Verify normal deadlines
+separately without instrumentation.
+
+```bash
+TD_PG_FAULTS=1 TD_PG_CONCURRENCY=3 TD_PG_LONG_TIMEOUTS=1 \
+  bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" SqlEventJournal
+```
+
+For a named Bochs profile, build the v0.5.0 emulator with Emscripten's
+`--emit-symbol-map` in the link flags and copy `bochs.symbols` to the
+output directory alongside `bochs.wasm`. The example assumes neighboring
+Tinydock and tinydock-bochs checkouts. It leaves the original Dockerfile
+and normal Bochs cache alone.
+
+```bash
+bochs=$td/../tinydock-bochs
+sed -e 's/LDFLAGS="$OPT /LDFLAGS="$OPT --emit-symbol-map /' \
+    -e 's/cp bochs.wasm /cp bochs.symbols bochs.wasm /' \
+    "$bochs/tinydock/Dockerfile" > "$work/Dockerfile.symbols"
+docker build -f "$work/Dockerfile.symbols" -o "$work/symbols" "$bochs"
+(
+  export TINYDOCK_BOCHS_DIR="$work/symbols"
+  node "$td/tools/effect-pg/prepare.mjs" --cold "$work/profile-pg"
+  profiles=$(mktemp -d "$work/cpu-XXXXXX")
+  status=0
+  NODE_OPTIONS="--cpu-prof --cpu-prof-dir=$profiles" TD_PG_CONCURRENCY=5 \
+    bash "$td/tools/effect-pg/run.sh" snapshot "$work/profile-pg" PgConnection SqlEventJournal || status=$?
+  node "$td/tools/bochs-profile.mjs" "$TINYDOCK_BOCHS_DIR" "$profiles"
+  exit "$status"
+)
+```
+
+Use a profile directory without spaces and Node 26.15.1. Passing profiler
+flags through `NODE_OPTIONS` enables collection in the VM workers. The
+summary counts WASM self samples under scheduler ticks only. It checks V8
+function offsets against the supplied binary. Keep the map and binary
+from the same link together. Adding the map can change function order
+even when the file size stays identical. Profiling adds overhead, so
+use separate runs for timing comparisons.
