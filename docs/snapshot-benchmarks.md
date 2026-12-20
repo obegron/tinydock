@@ -647,3 +647,379 @@ using 2,079 → 2,921 ms of process CPU. Across idle, paced and saturated
 three-second samples, the largest absolute guest versus host elapsed-time
 difference was 5.5 ms. The Effect migration and startup-parameter tests
 passed with the separate readiness probe disabled.
+
+### Sharing compiled WASM across restores in one process
+
+Each restore used to compile the emulator WASM in its own worker. The
+parent now verifies the pinned bytes once per process, compiles them
+and posts the `WebAssembly.Module` to each restoring worker. Every
+worker still instantiates its own memory, tables and globals. A fresh
+CLI process compiles as before, so only long-lived hosts such as test
+runners benefit.
+
+The larger saving is optimized code. V8 attaches TurboFan output to the
+module, so later instances start with the hot emulator functions already
+optimized. Tracing compilation over three restores of an Alpine snapshot
+in one Node 26.15.1 process showed:
+
+| Restore | Before | After |
+| --- | --- | --- |
+| First | 25 TurboFan functions, 943 ms | 26 functions, 944 ms |
+| Second | 25 functions, 895 ms | 5 functions, 10 ms |
+| Third | 25 functions, 907 ms | 4 functions, 2 ms |
+
+Before the change each restore also repeated 151 Liftoff compilations.
+
+Six alternating processes per variant each restored the host-checked
+PostgreSQL snapshot five times. Each restore created the same table to
+confirm no database state carried over. Times are medians in ms on
+Node 26.15.0. Process CPU covers restore through the first query.
+
+| Restore | Restore before → after | First SQL result before → after | CPU before → after |
+| --- | ---: | ---: | ---: |
+| First in the process | 832 → 827 | 1,061 → 1,055 | 3,991 → 3,999 |
+| Second to fifth | 800 → 701 | 1,022 → 835 | 4,023 → 3,332 |
+
+Four restores started together all shared one pending compilation and
+each saw only its own table row. A restore from a mismatched WASM file
+fails before a worker starts.
+
+The full Effect suite ran four times in the order before, after, after,
+before with concurrency two on a snapshot captured with Node 26.15.1.
+Each run passed 255 of 256 tests. The 65,536-ID batch exceeded its
+60-second deadline as before. Medians of 31 restores per run in ms:
+
+| Variant | Guest clock | Docker API | Ready | Suite |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 219, 225 | 60, 70 | 1,170, 1,197 | 266.6 s, 271.5 s |
+| After | 103, 104 | 40, 39 | 1,143, 1,147 | 268.2 s, 265.8 s |
+
+About a third of fixtures restored while another test kept a VM busy and
+took 1.4–1.6 s with either variant. The faster group moved from
+945–1,240 ms to mostly 940–1,000 ms. Suite time is dominated by guest
+execution and did not change.
+
+### Bochs snapshot checks (2026-12-20)
+
+Node 26.15.1, tinydock-bochs 0.2.0. Delaying WASM compilation by 350 ms
+reproduced a lost relay notification on a cold Docker restore. Switching
+engines in the same process also exposed reuse of the wrong module. After
+retaining the notification and keying the single cached module by the
+verified build digest, Bochs → Bochs → JSLinux → Bochs reached Docker API
+readiness on all four restores with the same delay. Each engine used its
+own Effect PostgreSQL snapshot.
+
+Two pairs of concurrent Bochs restores shared one compilation across all
+four VMs. Each created the same PostgreSQL table, inserted a distinct
+marker and read back only its own row.
+
+The plain guest integration tests passed against registry:2, RustFS and
+Garage, including encrypted transfers, offline packed restores and
+corruption checks. These are single runs of the S3 incremental pull test.
+The warm pull reuses a local base pack.
+
+| Store | Cold pull bytes | Warm pull bytes | Repeat push bytes |
+| --- | ---: | ---: | ---: |
+| RustFS | 26,780,778 | 6,985,644 | 0 |
+| Garage | 26,497,828 | 6,763,129 | 0 |
+
+### Bochs instruction dispatch (2026-12-20)
+
+The Node 26.15.1 worker profile of the PostgreSQL 14.25 jemalloc snapshot
+covered a 4,000-row write and retry over each of the three paths in
+`tools/effect-pg/latency.mjs`. WASM accounted for 34,599 of 35,219 samples.
+About 22.5% of all samples landed in `BX_CPU_C::cpu_loop`. The symbol build
+reordered functions, so the lookup used unique disassembly matches after
+removing direct call target numbers. Sample shares include the work of the
+loop itself and do not predict the savings from eliminating a call.
+
+The experiment used Clang's `musttail` for instruction dispatch and the
+transition to `linkTrace`. The release had 36 `return_call_indirect` sites.
+Forcing tail calls within traces produced 1,723. Adding trace linking and a
+tail call into the linker produced 1,725. Trace linking remains opt-in.
+
+Build from the tinydock-bochs checkout, then compare with the cached release
+from the tinydock checkout using the same local image.
+
+```sh
+docker build --build-arg TRACE_LINKING=yes -f tinydock/Dockerfile -o tinydock/out .
+cd ../jsdocker
+node tools/bochs-cpu.mjs ../tinydock-bochs/tinydock/out
+```
+
+#### Check the guest timer before timing the workload
+
+An early trace-linking prototype completed 250 of 256 Effect tests in
+244 s. Three of the failures were early queue deliveries. Repeating just
+the queue-delay tests reproduced all three failures. The release fixture
+passed all four. An idle PostgreSQL clock advanced 15.98 seconds during
+3.01 seconds on the host. This invalidated the initial speed comparison.
+
+Both Alpine guests reported `refined-jiffies` as the clock source. The key
+difference was the clock event device in
+`/sys/devices/system/clockevents/clockevent0/current_device`. Linux had
+selected `lapic` on the faster build. A four-second sleep finished in
+773 ms. Booting with `noapictimer` kept interrupt routing intact and
+selected the host-synchronized `pit` on both builds. A four-second sleep
+then took 4,105 ms on the candidate and 4,110 ms on the release.
+Existing snapshots retain their original timer selection.
+
+Four alternating pairs of fresh Alpine restores compared Bochs 0.2.0
+with the opt-in Docker build. The probe checked the clock device, timed
+a guest sleep, verified the arithmetic result and compared decompressed
+data with the original input. The medians for the 10,000-iteration awk
+loop were 1,205 and 1,009 ms. Gzip on 512 KiB of zeros took 282 and
+240 ms. PostgreSQL fixture preparation ran during part of this test.
+
+#### PostgreSQL after the timer fix
+
+Bochs 0.2.0 and the opt-in build from tinydock-bochs `de74397bc` used
+separate captures of the same guest image, seed, postgres:14-alpine
+image ID and jemalloc. The candidate used a fresh boot with `noapictimer`.
+The original release fixture already used a host-paced timer. The new
+candidate passed the four isolated delay tests. Over three seconds per
+load, the difference between guest and host elapsed time was −10 ms idle,
++8 ms paced and +4 ms saturated. The measurement uncertainties from the
+SQL round trips were about 9, 5 and 6 ms respectively.
+
+Each row gives the mean of two observations per build, in release,
+candidate, candidate, release order. The `connect` and `bulk 4000 1`
+commands in [the fixture guide](../tools/effect-pg/README.md) each started
+in a fresh process. Times are milliseconds.
+
+| Measurement | Release | Candidate | Time saved |
+| --- | ---: | ---: | ---: |
+| Restore | 1,094 | 1,058 | 3.2% |
+| Launch through first SQL result | 1,296 | 1,239 | 4.4% |
+| Guest loopback write | 3,292 | 2,738 | 16.8% |
+| Forwarded write | 3,328 | 2,711 | 18.5% |
+| Server-side write | 3,149 | 2,421 | 23.1% |
+| Guest loopback retry | 1,584 | 1,350 | 14.8% |
+| Forwarded retry | 1,752 | 1,378 | 21.3% |
+| Server-side retry | 1,749 | 1,214 | 30.6% |
+
+Each path checked the row count, distinct IDs and contents after both
+passes. The samples give stronger evidence for faster execution than for
+a change in restore latency.
+
+The corrected candidate ran the full Effect suite in 258.99 s with 247
+of 256 tests passing and all 31 VMs closed. Eight tests exceeded five
+seconds and the 65,536-ID batch exceeded 60 seconds. All queue delay
+assertions passed. The earlier release run took 268.94 s with 250 passing.
+These were separate runs and the number of timeouts varied with load.
+
+The isolated `SqlEventJournal` file used the original five-second deadline.
+Run it with `TD_PG_CONCURRENCY=2` or `5` and the fixture guide's
+`run.sh snapshot SNAPSHOT_DIR SqlEventJournal` command.
+
+| Concurrent tests | Release passed | Candidate passed |
+| --- | ---: | ---: |
+| 2 | 11/11 | 11/11 |
+| 5 | 2/11 | 8/11 |
+
+All failures in these isolated runs were timeouts. Keep trace linking
+opt-in while testing sustained clock accuracy, load sensitivity and the
+large batch deadline.
+
+### Bochs idle CPU (2026-12-20)
+
+An idle Bochs guest needed slices for its timers, and each one was costly.
+The worker ran a halted guest every millisecond. Each slice then stepped
+the halted CPU 10 ticks at a time through 10 ms of emulated time.
+tinydock-bochs 0.3.0 skips a halted CPU to the next timer event while the
+PIT and RTC lag host time. Once they catch up, it returns, and the worker
+sleeps for the time `_td_idle_usec()` reports. Input, packets, fetch
+completions and agent jobs end the sleep early. Builds without the export
+back off from 1 to 5 ms.
+
+The guest kernel uses jiffies, so it keeps a 100 Hz tick while idle.
+Counting Bochs timer events on an idle guest found several more frequent
+sources: the 8042 keyboard controller every 250 µs, and the PIIX3 USB
+controller, the devices handler and the realtime clock check every
+millisecond. Release 0.3.0 builds without USB and runs the headless devices
+handler every 10 ms. The bochsrc sets `keyboard: serial_delay=10000`.
+
+Skipping to the next event alone broke the guest clock: `sleep 5` took
+11–34 s. Bochs's realtime sync advances guest time only up to the next
+virtual timer event per check, and the old spin loop supplied many checks.
+Pacing emulated time to host time also ran the guest clock at about half
+speed. The halted CPU therefore keeps running while the realtime timers lag
+host time, and sleeps only once they have caught up.
+
+The measurements used fresh Alpine snapshots and process CPU for the
+whole Node process. The table gives two or three runs per configuration.
+
+| Build and worker | Idle CPU during `sleep 5` | `sleep 5` | 100 × `usleep 10000` | `exec true` round trip |
+| --- | ---: | ---: | ---: | ---: |
+| 0.2.0, 1 ms poll | 36–43% | 5.02–5.05 s | 1.32–1.63 s | 26.5–29.7 ms |
+| 0.2.0, 1–5 ms back-off | 23–26% | 4.98–5.03 s | 1.57–1.84 s | 25.5–30.2 ms |
+| 0.3.0, sleep until due | 16–19% | 5.05–5.06 s | 1.48–2.07 s | 25.3–33.0 ms |
+
+During a pure 10-second `sleep`, 0.3.0 used 15.7–17.1% of a core. The
+worker ran about 310 slices a second, all halted, and spent 13% of the time
+inside `_td_run()`. The guest's own accounting over the same window showed
+`tdio` as the main user: it polls `/.fscmd` while the agent's long poll is
+pending.
+
+`tools/bochs-cpu.mjs` compared 0.2.0 with the 0.3.0 candidate on fresh
+boots. Both used the `pit` clock event device. CPU over a 2-second guest
+sleep was 498–526 ms on 0.2.0 and 351–411 ms on the candidate. The awk and
+gzip timings matched. The real-image smoke test booted Docker in 35.7 s on
+0.2.0 and 34.1–37.2 s on 0.3.0.
+
+The PostgreSQL 14 jemalloc fixture was prepared again for the candidate.
+Two alternating rounds ran `latency.mjs connect` and `bulk 4000 1`. Times
+are milliseconds.
+
+| Measurement | 0.2.0 | 0.3.0 candidate |
+| --- | ---: | ---: |
+| Restore | 993–1,068 | 917–976 |
+| Launch through first SQL result | 1,171–1,257 | 1,063–1,132 |
+| Later first queries on fresh connections | 89–112 | 81–97 |
+| Guest loopback write | 2,899–3,325 | 3,179–3,312 |
+| Forwarded write | 2,904–3,193 | 2,821–2,969 |
+| Server-side write | 2,562–2,719 | 2,709–2,866 |
+
+#### Held `/.fscmd` reads (tinydock-bochs 0.4.0)
+
+TinyEMU answers a `/.fscmd` read with nothing while its request is in
+flight. `tdio` therefore polled with a back-off capped at 2 ms. On the
+jiffies kernel each nap rounds up to the 10 ms tick, so an idle guest woke
+about 100 times a second during the agent's long poll. Release 0.4.0
+holds the read in the 9p server and answers it when the request completes.
+In the guest's own accounting over a 10-second sleep, `tdio` fell from
+0.29 s of CPU to none.
+
+| Build | Idle CPU during `sleep 5` | Pure 10 s `sleep` | `exec true` round trip |
+| --- | ---: | ---: | ---: |
+| 0.3.0 | 18–19% | 15.7–17.1% | 31.5–34.7 ms |
+| 0.4.0 candidate | 8–9% | 8.6–8.9% | 25.1–26.2 ms |
+| 0.4.0 release | 7–8% | 6.1–6.6% | 25.3–26.1 ms |
+
+Guest sleeps stayed within 50 ms of host time. A guest-side test started
+two `/.fscmd` requests to a host server that answered after three seconds.
+The first read blocked and then returned status 0 with the body. The
+second reader was killed with SIGKILL while held. Its Tflush answered the
+held read empty before Rflush, and its late completion was dropped. A
+directory walk of `/usr/lib` ran while a read was held, and the agent kept
+working. A read held at snapshot capture was answered after restore.
+
+The PostgreSQL jemalloc fixture was prepared again. Preparation took 216 s
+instead of 228 s. Two alternating rounds against the 0.3.0 fixture gave
+these times in milliseconds.
+
+| Measurement | 0.3.0 | 0.4.0 candidate |
+| --- | ---: | ---: |
+| Restore | 1,008–1,031 | 987–1,014 |
+| Launch through first SQL result | 1,180–1,199 | 1,150–1,185 |
+| Guest loopback write | 3,712–3,778 | 2,902–3,100 |
+| Forwarded write | 3,275–3,333 | 2,966–3,041 |
+| Server-side write | 3,143–3,293 | 2,773–2,786 |
+
+The 0.3.0 writes in this run were slower than in the earlier comparison,
+so treat the write difference as load-sensitive. The real-image smoke test
+booted Docker in 33.7 s on the candidate and 27.4 s on the release.
+
+#### Guest clock after restore (tinydock-bochs 0.4.1)
+
+On 0.4.0 the full Effect suite failed "never delivers a delayed offer early
+at a second boundary": a 1-second delay ended after 508 ms. The clock mode
+of `latency.mjs` showed PostgreSQL's clock 175–184 ms ahead after three idle
+seconds on 0.4.0, against −8 to +2 ms on 0.2.0. Guest uptime gained
+120–133 ms in the first second after restore and then kept time.
+A plain Alpine guest kept exact time on both builds.
+
+Logging `_td_realtime_lag_usec()` every 50 ms after restore showed the
+realtime timers falling 67, 138 and 214 ms behind host time while the guest
+was busy, then catching up at once. Skipping a halted CPU ahead to timer
+events had inflated Bochs's estimate of emulated time per real second, so
+a busy guest's next realtime check was scheduled too late. Re-syncing the
+realtime clock at capture did not help. Pacing emulated time to host time
+while halted, with the realtime check polled directly, made Alpine run
+2–3% fast. 0.4.1 runs the check at least every millisecond of emulated time.
+
+| Measurement, PostgreSQL fixture | 0.4.0 | 0.4.1 |
+| --- | ---: | ---: |
+| Guest uptime gain in the first second after restore | 120–133 ms | −7 to +9 ms |
+| `latency.mjs clock` idle drift over 3 s | +175 to +184 ms | −8 to −6 ms |
+| Paced and saturated drift | −4 to +6 ms | −3 to +3 ms |
+
+On plain Alpine, 0.4.1 delivered 100.0–100.1 timer interrupts per host
+second and used 8.3% of a core during a 10-second sleep (0.4.0: 6.1–6.6%).
+
+#### Effect suite on Bochs (2026-12-20)
+
+| Run | Passed | Duration | Failures |
+| --- | ---: | ---: | --- |
+| 0.4.0, original deadlines | 248/256 | 242 s | seven 5 s timeouts, 60 s batch |
+| 0.4.0, long deadlines | 254/256 | 242 s | delayed offer early, lock refresh |
+| 0.4.1 candidate, original deadlines | 252/256 | 233 s | three 5 s timeouts, 60 s batch |
+| 0.4.1 candidate, long deadlines | 256/256 | 236 s | none |
+| 0.4.1 release, original deadlines | 251/256 | 232 s | four 5 s timeouts, 60 s batch |
+
+With long deadlines, the 65,536-ID batch took 64.2 s against its 60 s limit.
+The slowest 5-second tests took 6.5–7.2 s while the suite ran them
+concurrently. Launch through the first SQL result on the 0.4.1 fixture
+took 1,171–1,179 ms: restore 971–982 ms, including 700 ms of decode
+that copies 1.09 GB of non-zero heap. Filling free guest memory with zeros
+before capture saved only 25 MB of copying, so most of the non-zero heap is
+in use or held by the emulator.
+
+#### Where the Bochs 0.4.1 PostgreSQL snapshot spends memory
+
+The 1,052 MiB copied during restore counts whole 4 MiB frames. A scan of
+the same decoded heap at 4 KiB granularity gives a different breakdown.
+
+| Region | Approximate MiB in pages containing nonzero bytes |
+| --- | ---: |
+| Before the guest RAM vector | 20 |
+| Guest physical RAM (1,536 MiB capacity) | 723 |
+| ROM and alignment after guest RAM | 2 |
+| Allocator space following that allocation | 256 |
+
+This is a diagnostic on a single build. Locate the large dlmalloc chunk
+using the guest RAM size plus Bochs's 2 MiB BIOS, 128 KiB expansion ROM,
+4 KiB extra page and alignment allowance. Round the payload start up to
+4 KiB as in `alloc_vector_aligned`. Walking subsequent chunk headers up
+to the allocator's top chunk gave about 197 MiB allocated and 65 MiB
+free, including a 56 MiB top chunk. The scan cannot attribute those free
+bytes to a particular subsystem.
+
+Immediately after restore, Linux reported 525 MiB used (MemTotal minus
+MemFree). The Docker tmpfs alone held 286 MiB. Linux can count a page
+as free while its bytes remain nonzero. The gap between Linux usage and
+copied frames therefore spans guest memory, live emulator allocations,
+allocator slack and the frame granularity.
+
+In a decode-only experiment, clearing the free payloads on a disposable
+copy and re-encoding reduced copying by 56 MiB and compressed size by
+23 MiB. Four alternating samples per version gave median verified decode
+times of 675 and 641 ms. No guest executed the modified data. Production
+code makes no assumptions about allocator metadata.
+
+#### Parallel native RAM verification
+
+For native V2 snapshots with a stored memory blob of at least 128 MiB
+and at least eight available CPUs, two workers hash independent frames.
+Restore combines the leaf digests in input order. Up to six frames can
+be pending, up from three, at a cost of one additional worker and up to
+12 MiB of extra frame buffers. The stored format and checksums are unchanged.
+
+Five pairs alternated which decoder started first on the same 16-thread
+Linux host with Node 26.15.1. Each sample ran a fresh process with
+`TD_PG_TIMINGS=1 node tools/effect-pg/latency.mjs SNAPSHOT connect`
+from the disposable Effect checkout, using the absolute tool path.
+Medians for the same 0.4.1 PostgreSQL fixture were:
+
+| Measurement | da14b53 | Two hash workers |
+| --- | ---: | ---: |
+| Waiting on RAM hashes | 106 ms | 15 ms |
+| Waiting on the frame reader | 83 ms | 109 ms |
+| Heap copy | 474 ms | 484 ms |
+| Total decode | 673 ms | 615 ms |
+| Restore including port publication | 949 ms | 901 ms |
+| Launch to first SQL result | 1,143 ms | 1,101 ms |
+
+First SQL ranged from 1,130–1,146 ms before and 1,087–1,116 ms after.
+The copy and reader now account for most of decode. These timings cover
+a single restore at a time and do not measure Effect suite throughput.

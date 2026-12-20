@@ -19,4 +19,18 @@ test("Effect summary counts overlapping restores once and accepts older logs", t
   assert.match(output, /restoreWallMs: 200,/);
   assert.match(output, /peakRestores: 3,/);
   assert.equal(output.match(/peakRestores/g).length, 1);
+  assert.doesNotMatch(output, /peakTests/);
+});
+
+test("Effect summary distinguishes concurrent tests from serial handoffs", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-tests-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "run.log");
+  function peak(intervals) {
+    fs.writeFileSync(file, intervals.map(([startTime, duration]) =>
+      "[pg-test] " + JSON.stringify({ startTime, duration })).join("\n"));
+    return execFileSync(process.execPath, ["tools/effect-pg/summary.mjs", file], { encoding: "utf8" });
+  }
+  assert.match(peak([[10, 5], [0, 10.8], [15, 0.3]]), /timedTests: 3,\s+peakTests: 1/);
+  assert.match(peak([[10, 5], [0, 11], [10, 4]]), /peakTests: 3/);
 });

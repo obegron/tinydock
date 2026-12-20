@@ -13,7 +13,9 @@ Run from the repository root with dependencies installed and Node.js 22.15+
 with Zstandard support. Snapshot commands look for a build in the package's
 `dist/` directory, then the release image cached by a normal first launch
 under `~/.cache/tinydock/dist/<version>`. They never download an image.
-Use `--dist DIR` to override `TD_DIST` for one command.
+Use `--dist DIR` to override `TD_DIST` for one command. Launch tinydock once
+to cache Bochs, or point `TINYDOCK_BOCHS_DIR` at a local build. Use
+`TINYDOCK_EMULATOR=jslinux` for existing JSLinux snapshots.
 
 ```sh
 node tools/snapshot.mjs save "$HOME/td-docker" --docker
@@ -120,15 +122,14 @@ ends at the guest agent announcement before container setup.
 
 ## How it works
 
-The experimental worker hooks the current Emscripten async call and HTTP
-imports. It captures between emulator callbacks when the agent poll is the
-only pending request. It stores WASM linear memory in 4 MiB Zstandard blocks
-alongside the stack pointer, timer arguments and remaining delays, JavaScript
-filesystem buffers, request counters and the agent poll continuation.
+Bochs captures between CPU slices once the agent poll is the only pending
+request. The snapshot stores WASM memory in 4 MiB Zstandard blocks, along
+with the stack pointer, clock, open file descriptors and poll continuation.
+Restore skips boot, loads memory into a fresh instance, restores the open
+files and reconnects the poll to the job queue. The optional JSLinux
+adapter also saves its scheduled callbacks and JavaScript filesystem buffers.
 
-A fresh instance initializes the runtime with vm_start skipped. It restores
-the heap and JavaScript state, schedules saved callbacks and reconnects
-the saved poll to the job queue. The guest receives the clock sync command
+The guest receives the clock sync command
 through that poll. A new Node process resets performance.now(). The
 worker offsets the emulator's monotonic clock to resume at capture time.
 Without this correction the guest waited almost the entire previous process

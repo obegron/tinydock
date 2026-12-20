@@ -5,6 +5,18 @@ const project = config.test.projects.find((p) => p.test?.name === "@effect/sql-p
 if (!project || !process.env.TD_PG_FIXTURE || !process.env.TD_PG_SNAPSHOT) {
   throw new Error("Expected Effect sql-pg and Tinydock fixture paths")
 }
+const limit = process.env.TD_PG_CONCURRENCY
+if (limit !== undefined) {
+  if (!/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit)) || process.env.TD_PG_SERIAL === "1") {
+    throw new Error("Set TD_PG_CONCURRENCY to a positive integer without TD_PG_SERIAL=1")
+  }
+  project.test.maxConcurrency = Number(limit)
+}
+if (process.env.TD_PG_LONG_TIMEOUTS === "1") {
+  // The transform below depends on this variable, which Vitest's module
+  // cache key ignores. Keep patched modules out of the default cache.
+  config.test.fsModuleCachePath = "node_modules/.vitest-cache-td-long"
+}
 project.plugins = [...(project.plugins ?? []), {
   name: "tinydock-pg-fixture",
   enforce: "pre",

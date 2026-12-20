@@ -25,18 +25,29 @@ for (const file of process.argv.slice(2)) {
     return (values[Math.floor(values.length / 2)] + values[Math.floor((values.length - 1) / 2)]) / 2;
   }
   const medians = map => Object.fromEntries([...map].map(([name, ms]) => [name, median(ms)]));
-  // Count each millisecond only once even when several restores overlap.
-  const edges = ready.flatMap(e => [[e.atMs - e.elapsedMs, 1], [e.atMs, -1]]);
-  let active = 0, peakRestores = 0, restoreWallMs = 0, previous = 0;
-  for (const [at, delta] of edges.sort(([a, x], [b, y]) => a - b || x - y)) {
-    if (active) restoreWallMs += at - previous;
-    previous = at;
-    active += delta;
-    peakRestores = Math.max(peakRestores, active);
-  }
+  const { peak: peakRestores, wallMs: restoreWallMs } = overlap(ready.map(e => [e.atMs - e.elapsedMs, e.atMs]));
+  const tests = [...log.matchAll(/^\[pg-test\] (.+)$/gm)].map(([, json]) => {
+    const { startTime, duration } = JSON.parse(json);
+    // Vitest starts use whole milliseconds. Ignore fractional tails at a handoff.
+    return [startTime, startTime + Math.floor(duration)];
+  });
   console.log({ file, tests: log.match(/^\s*Tests +(.+)$/m)?.[1], time: log.match(/Duration +([\d.]+s)/)?.[1],
     starts: starts.length, stops: stops.length, vms, medianStartMs: median(starts), medianStopMs: median(stops),
+    ...(tests.length ? { timedTests: tests.length, peakTests: overlap(tests).peak } : {}),
     ...(ready.length ? { ready: ready.length, peakRestores, restoreWallMs, medianReadyMs: median(ready.map(e => e.elapsedMs)) } : {}),
     ...(phases.size ? { medianPhaseMs: medians(phases) } : {}),
     ...(parts.size ? { medianDecodePartsMs: medians(parts) } : {}) });
+}
+
+// Count each millisecond once. End events precede starts at the same time.
+function overlap(intervals) {
+  const edges = intervals.flatMap(([start, end]) => end > start ? [[start, 1], [end, -1]] : []);
+  let active = 0, peak = 0, wallMs = 0, previous = 0;
+  for (const [at, delta] of edges.sort(([a, x], [b, y]) => a - b || x - y)) {
+    if (active) wallMs += at - previous;
+    previous = at;
+    active += delta;
+    peak = Math.max(peak, active);
+  }
+  return { peak, wallMs };
 }

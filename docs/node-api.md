@@ -2,7 +2,7 @@
 
 Use Node.js 22.15 or newer. This API is on the development branch after
 v0.2.0. From a checkout run `npm ci`, then launch `node bin/tinydock.mjs`
-once and exit the guest to cache the image. You can also use an existing
+once and exit the guest to cache the image and Bochs emulator. You can also use an existing
 build in `dist/`. Save the examples as `.mjs` files in the checkout, or
 install that checkout into another project with `npm install /path/to/tinydock`.
 
@@ -10,7 +10,10 @@ Only restore trusted, disposable snapshots. They contain guest memory,
 credentials and random state. Commands run as root in the guest. Keep the
 same Node version, platform, architecture, VM image and emulator for save
 and restore. Image lookup works offline. Pass `dist` or set `TD_DIST` to
-choose a specific directory.
+choose a specific image directory. Set `TINYDOCK_BOCHS_DIR` to use a local
+Bochs build. For snapshots captured with JSLinux, set
+`TINYDOCK_EMULATOR=jslinux` before starting Node and keep the original
+emulator files in the image directory.
 
 ## Save once and restore for each test
 

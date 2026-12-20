@@ -32,6 +32,12 @@ test("refuse incompatible or incomplete snapshots before boot", t => {
   }
 });
 
+test("legacy snapshots identify the explicit JSLinux fallback", async () => {
+  const { checkCompatibility, emulator } = await import("../lib/snapshot/format.mjs");
+  const manifest = { emulator: digest(JSON.stringify(emulator)) };
+  assert.throws(() => checkCompatibility(manifest, { emulator: digest("bochs") }), /TINYDOCK_EMULATOR=jslinux/);
+});
+
 test("reject altered snapshot state and compressed memory blocks", t => {
   const dir = temporaryDirectory(t);
   for (const name of ["state", "0"]) {
@@ -41,5 +47,29 @@ test("reject altered snapshot state and compressed memory blocks", t => {
     assert.deepEqual(verifiedFile(file, digest(data)), data);
     fs.appendFileSync(file, "!");
     assert.throws(() => verifiedFile(file, digest(data)), /checksum mismatch/);
+  }
+});
+
+test("Bochs snapshot state is validated before restore", async () => {
+  const { validateState } = await import("../lib/snapshot/codec.mjs");
+  const heap = 64 << 20;
+  const state = () => ({ engine: "bochs", size: heap, stack: 1 << 20, monotonic: 5568.1, next: 19,
+    poll: { handle: 17, arg: 4096, callback: 138, resumeAgent: false },
+    fds: [{ fd: 3, path: "/dev/null", flags: 32833, position: 0 },
+      { fd: 4, path: "/pack/tdboot.img", flags: 32770, position: 512 }] });
+  validateState(state(), heap);
+  const bad = [
+    s => { s.fds[1].path = "/etc/passwd"; },
+    s => { s.fds[1].path = "/pack/../etc/passwd"; },
+    s => { s.fds[0].fd = 1; },
+    s => { s.stack = heap; },
+    s => { s.poll.arg = heap; },
+    s => { s.monotonic = -1; },
+    s => { s.size = heap * 2; },
+  ];
+  for (const change of bad) {
+    const s = state();
+    change(s);
+    assert.throws(() => validateState(s, heap), /Invalid snapshot/);
   }
 });

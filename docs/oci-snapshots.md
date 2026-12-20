@@ -246,7 +246,7 @@ the original pinned reference again to recover it.
 ## Architecture
 
 ```text
-SnapshotVM → JSLinux adapter → native codec → native directory
+SnapshotVM → Bochs or JSLinux adapter → native codec → native directory
                                                     ↕
                                            transfer coordinator
                                    filesystem  OCI layout  registry  S3

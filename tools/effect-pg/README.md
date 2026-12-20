@@ -49,6 +49,10 @@ and guest when finished. The snapshot contains credentials and memory.
 To time a short run, enable phase events on stderr. The fixture records
 the host port on each event to distinguish concurrent restores. The final
 phase includes the host `pg_isready` check. The first SQL query runs later.
+On either backend the Vitest reporter also records test names, start times
+and durations. The summary distinguishes overlapping test cases (`peakTests`)
+from overlapping VM startups (`peakRestores`). Test overlap is an estimate
+at whole-millisecond resolution. Sub-millisecond tests do not contribute.
 
 ```bash
 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" PgMigrator 2>&1 | tee migration.log
@@ -123,6 +127,8 @@ for order in 'default ack off' 'off ack default' 'ack default off' \
   done
 done > latency.jsonl
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" local
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" bulk 4000 6 | tee bulk.jsonl
+node "$td/tools/effect-pg/latency.mjs" "$work/ready" bulk 65536 1 | tee bulk-full.jsonl
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" clock
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" connect
 node "$td/tools/effect-pg/latency.mjs" "$work/ready" probe
@@ -148,6 +154,36 @@ to time the batch after warmup. This avoids guest clock drift and excludes
 client launch. Notification delivery adds some jitter. The two paths
 also differ in client build, CPU emulation and guest networking.
 
+`bulk [ids] [rounds]` compares the ID inserts from the encrypted storage
+test. The defaults are 4,000 IDs and six rounds. Each round tries three
+paths in a different order. Six rounds cover every ordering. Use a fresh
+restore for each invocation and allow several minutes for the full size.
+This mode sets the relay's reverse TCP idle timeout to ten minutes in
+the probe process. The server loop can run silently for longer than the
+45-second default. The separate notification connection can also be idle
+throughout a transaction.
+
+* `guest` runs psql over TCP loopback in the database container.
+* `forwarded` runs host psql through the published port.
+* `server` executes the same SQL in a PL/pgSQL loop. PostgreSQL discards
+  the returned rows internally. Only the loop invocation and transaction
+  control cross the relay during the timed work.
+
+Each path creates an empty table with a BYTEA primary key and an integer
+sequence. Each transaction inserts deterministic 16-byte IDs in groups
+of 200 with `ON CONFLICT DO NOTHING RETURNING entry_id`. The two psql
+clients consume the returned IDs and send their output to `/dev/null`.
+The probe checks the row count, distinct sequences and every ID mapping
+after the first transaction and again after retrying the same IDs.
+
+Each JSON line gives both elapsed times in milliseconds. A second host
+connection times notifications around each transaction, including commit.
+Client startup, SQL generation and verification are outside the intervals.
+The client paths fetch the statements before starting the timer. The server
+loop reads them from a temporary table during the measurement. This uses
+literal SQL and deterministic data. Effect uses bound parameters and also
+writes the encrypted batch, so compare paths within this probe.
+
 `clock` compares elapsed PostgreSQL wall time with the host's monotonic
 clock across three approximately three-second windows. It measures idle,
 one query every 50 ms, then sequential queries with no pause. Each row
@@ -169,12 +205,55 @@ TD_PG_LONG_TIMEOUTS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" 2
 node "$td/tools/effect-pg/summary.mjs" longer.log
 ```
 
-For the concurrency comparison, set `TD_PG_SERIAL=1` on both commands.
-This passes `--maxConcurrency=1` to Vitest. Fixture setup can still overlap.
+The patched deadline gets its own Vitest module cache
+(`node_modules/.vitest-cache-td-long`). Vitest's cache key ignores the
+environment, so a shared cache could serve the unpatched 60-second test.
+
+### jemalloc fixture
+
+musl's allocator returns large freed blocks to the kernel after almost
+every statement. Each later page fault is slow under emulation, and in
+bulk writes these faults took 40–50% of guest CPU. Set
+`TD_PG_JEMALLOC=1` when preparing to install Alpine's jemalloc into a
+derived image in the guest and start PostgreSQL with `LD_PRELOAD`. The
+build needs guest network access and checks that a backend has mapped
+jemalloc. Results no longer reflect the unchanged upstream image, so
+keep default snapshots for comparisons with Docker.
 
 ```bash
-TD_PG_SERIAL=1 TD_PG_LONG_TIMEOUTS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready"
-TD_PG_SERIAL=1 bash "$td/tools/effect-pg/run.sh" docker
+TD_PG_JEMALLOC=1 node "$td/tools/effect-pg/prepare.mjs" "$work/seed.tar" "$work/ready-jemalloc"
+```
+
+On one snapshot pair, a 4,000-ID probe dropped from 13,807 to 417 page
+faults. Its write took 2.68 s instead of 4.51 s, and its retry 1.53 s instead of 3.27 s.
+The 65,536-ID batch passed in 70.4 s instead of 125.0 s with a 300 s
+deadline. The full suite went from 17 failures in 268 s to 4 failures
+in 230 s.
+
+### Concurrency diagnostics
+
+Set `TD_PG_SERIAL=1` to disable Effect's concurrent test scheduling and
+set the Vitest concurrency limit to one. The limit alone left five tests
+running together on Vitest 5.1.2. Operations within a test can still overlap.
+Compare these runs with the default by omitting `TD_PG_SERIAL`. Both keep
+the original deadlines.
+
+```bash
+TD_PG_SERIAL=1 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" SqlEventJournal 2>&1 | tee serial.log
+node "$td/tools/effect-pg/summary.mjs" serial.log
+TD_PG_SERIAL=1 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" docker SqlEventJournal
+```
+
+For an intermediate limit on snapshot runs, refresh the copied config
+and set `TD_PG_CONCURRENCY` to a positive integer. This sets the limit
+on the sql-pg project itself. Leave `TD_PG_SERIAL` unset. Check
+`peakTests` in the summary to verify the observed overlap. The limit
+applies to test cases, so the count of live fixtures can differ.
+
+```bash
+cp "$td/tools/effect-pg/config.ts" "$work/td.config.ts"
+TD_PG_CONCURRENCY=2 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" 2>&1 | tee two.log
+node "$td/tools/effect-pg/summary.mjs" two.log
 ```
 
 ## What changes
@@ -196,8 +275,8 @@ fixture. The saved server has the same database, user and `fsync=off`
 setting as Effect's container. The snapshot fixture checks readiness with
 the host's `pg_isready`. Each release closes the whole VM.
 
-Both runs use one Vitest worker with file parallelism off. Tests within
-a file can still run concurrently. Timings include Vitest startup, tests
+Both runs use one Vitest worker with file parallelism off. By default,
+tests within a file run concurrently. Timings include Vitest startup, tests
 and cleanup. Fixture durations overlap, so their sum is not wall time.
 A valid complete run should show 256 passing tests, 31 starts, 31 removals,
 and 31 VM markers for the snapshot run. A timing from a failed run only

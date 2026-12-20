@@ -1,5 +1,5 @@
 #!/bin/sh
-# PID 1 for the tinydock JSLinux image.
+# PID 1 for the tinydock guest image.
 #
 # Kernel cmdline variables (all optional, set by the tinydock launcher):
 #   TD_DISK_SIZE=<bytes>   data disk via `tdio nbd` -> ext4 on /mnt/data, holding

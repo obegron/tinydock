@@ -72,8 +72,9 @@ lock after one second and checks the second consumer after 1.5 seconds.
 With the longer default, the lock test passed three isolated runs and all
 four related tests passed together. With `--maxConcurrency=1` and the same
 extended deadlines, all 256 tests passed in one run. We changed no lock
-settings or assertions. Limiting test concurrency still allowed overlapping
-fixture setup. Contention is a plausible contributor.
+settings or assertions. A later trace showed that this CLI flag alone left
+five journal tests running concurrently. Treat the earlier rows as runs
+with that flag, without assuming that tests ran serially.
 The observations do not distinguish scheduling delays, query latency,
 guest clock behavior or application logic. Keep the original assertion
 and deadlines in the baseline.
@@ -335,6 +336,114 @@ during that interval. Peak overlap was five, with median readiness of
 4.160 s for those five compared with 2.367 s for 15 non-overlapping
 restores. These fixtures share a process and run different workloads,
 so use the separate PgMigrator batches above for controlled comparisons.
+
+### Measuring actual test concurrency
+
+On Tinydock `d31de4f`, the same local PostgreSQL 14.25 snapshot, forwarded
+`pg_isready` check and original deadlines gave the following single runs.
+The [benchmark helper](../tools/effect-pg/README.md#concurrency-diagnostics)
+now disables Effect's `sequence.concurrent` setting for `TD_PG_SERIAL=1`.
+Default runs still use Effect's scheduling.
+
+| Scheduling | Passed | Vitest duration | Median start | Median teardown | Peak restores |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 242/256 | 264.08 s | 1.427 s | 83 ms | 5 |
+| Two tests at a time | 255/256 | 267.57 s | 1.134 s | 88 ms | 2 |
+| Serial | 255/256 | 295.52 s | 1.077 s | 89 ms | 1 |
+
+Each run started and closed 31 VMs. Both limited runs cleared all 13
+five-second timeouts, including nine in SqlEventJournal. The encrypted
+storage test with 65,536 IDs still exceeded 60 seconds. Wall time with
+a restore in progress was 26.23 s by default, 28.61 s at two and 33.35 s
+at one. The limited runs also completed more work.
+
+With `TD_PG_CONCURRENCY=2`, the reporter recorded 256 tests and confirmed
+a peak of two. This run finished 27.95 s sooner than serial execution
+with the same failure. Use two for local diagnostics on this machine
+and keep the default run for comparisons with upstream scheduling.
+
+In isolated journal runs, Vitest hooks measured five simultaneous tests
+both by default and with `--maxConcurrency=1` alone. Each run passed 1/11.
+Disabling concurrent scheduling reduced the peak to one and passed 11/11.
+Setting `maxConcurrency` directly on the sql-pg project to two also passed
+11/11, with a measured peak of two.
+
+Separate temporary probes timed schema setup in Effect's SqlEventJournal.
+For the local entry round trip, opening the journal took 4,968 ms at
+default concurrency, 2,151 ms at two and 1,130 ms at one. Creating the
+schema accounted for 3,734 ms, 1,477 ms and 793 ms respectively. The
+first five tests use distinct table names. These wall times include waits
+and cannot identify a particular database lock or separate guest CPU
+time from I/O. They explain how the first test can use nearly its entire
+five-second budget before writing an entry.
+
+### Profiling the 65,536-ID batch
+
+The two-test run recorded no other test overlapping the batch. To measure
+the whole operation, we ran only `stores a batch with more ids than one
+statement can bind` in SqlEventLogServerEncrypted with a diagnostic 300 s
+deadline. Temporary Vitest transforms timed the test steps and each
+`insertNew` call in the ID loop. Node sampled CPU profiles at 5 ms
+intervals. The original assertions passed in 128.19 s on the same VM
+snapshot. This single profiled run includes instrumentation overhead.
+
+| Test step | Wall time | Time inside ID inserts | Median per insert |
+| --- | ---: | ---: | ---: |
+| Initialize storage and build batch | 1.42 s | | |
+| First write | 74.49 s | 67.74 s | 202 ms |
+| Retry identical batch | 51.67 s | 51.55 s | 151 ms |
+| Read and check results | 0.61 s | | |
+
+Effect splits each pass into 328 statements of up to 200 IDs. The first
+pass inserted 65,536 IDs and the retry inserted zero. Together the calls
+accounted for 119.28 s (93% of test time). Even eliminating all other
+work would leave the test well over its original 60 s deadline.
+
+Across the VM worker's lifetime, 24,879 of 25,329 CPU samples (98.2%)
+landed in WebAssembly. The test thread used 1.38 CPU seconds during the
+two writes. This points to sustained guest execution. The profile cannot
+separate PostgreSQL, guest kernel and emulator costs.
+
+### Bulk writes over three connection paths
+
+The [bulk probe](../tools/effect-pg/README.md) isolates the ID inserts
+and duplicate retry. It keeps the BYTEA primary key, integer sequence,
+200-row chunks, conflict handling and `RETURNING entry_id`. It uses
+deterministic IDs and literal SQL. Effect uses bound parameters and
+performs additional operations, so compare paths within this experiment.
+
+At 4,000 IDs, six rounds covered every order on one restored VM. Each
+path started with a new table. The total is the median of paired write
+and retry times. All times are in seconds.
+
+| Path | Median write | Median retry | Median total | Total range |
+| --- | ---: | ---: | ---: | ---: |
+| Guest psql over TCP loopback | 4.62 | 3.24 | 7.93 | 7.80–8.07 |
+| Host psql through the relay | 4.57 | 3.20 | 7.77 | 7.74–8.13 |
+| Server loop | 4.57 | 3.23 | 7.92 | 7.74–9.34 |
+
+At 65,536 IDs the first attempt lost its connection during the server
+loop. A single silent statement can exceed rootlessRelay 0.6.3's 45 s
+reverse TCP idle timeout. We repeated all three paths on a fresh restore
+with a ten-minute relay idle timeout scoped to this probe. The following
+times in seconds come from that one complete round. All ID and sequence
+checks passed after both transactions on every path.
+
+| Path | Write | Retry | Total |
+| --- | ---: | ---: | ---: |
+| Guest psql over TCP loopback | 80.09 | 57.32 | 137.41 |
+| Host psql through the relay | 79.72 | 55.84 | 135.56 |
+| Server loop | 75.28 | 55.95 | 131.23 |
+
+The server loop issued 328 dynamic SQL statements per pass without
+per-statement client round trips or returning rows to psql. Its total
+was 4.33 s below the forwarded run. This difference includes execution
+and result handling changes. Guest psql 14 also runs under emulation
+while host psql 18 runs natively. These comparisons cannot isolate relay
+overhead, but the server loop alone spent over 60 s on its first write.
+For this workload, profile guest database execution next. Start with
+PostgreSQL execution plans and buffer counts on fresh inserts and retries
+to separate time spent planning from index conflict checks and writes.
 
 ## PostgreSQL latency and rootlessRelay
 

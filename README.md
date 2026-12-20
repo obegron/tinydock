@@ -1,8 +1,8 @@
 # tinydock
 
-A Docker engine in an emulated PC. Alpine Linux x86_64 with dockerd boots inside
-Fabrice Bellard's [JSLinux](https://bellard.org/jslinux/) x86_64 wasm emulator,
-run headless from Node. Your normal `docker` CLI, or Testcontainers, talks to it
+Tinydock boots Alpine Linux x86_64 and Docker inside
+[tinydock-bochs](https://github.com/obegron/tinydock-bochs), a WebAssembly
+build of Bochs running in Node.js. Your Docker CLI or Testcontainers connects
 through `DOCKER_HOST`.
 
 Only Node.js (≥ 22.15) is needed to run it: no Docker, root, KVM or compiler.
@@ -19,9 +19,9 @@ docker run -d -p 8080:80 nginx:alpine && curl 127.0.0.1:8080
 
 On first run, tinydock downloads the prebuilt VM image for its version
 (about 60 MB, from this repository's GitHub releases, verified by sha256) into
-`~/.cache/tinydock/dist`. It also downloads Bellard's emulator from
-bellard.org. A local `./build.sh` output in `dist/`, or `--dist DIR`, takes
-precedence.
+`~/.cache/tinydock/dist`. A local build in `dist/` or `--dist DIR` takes precedence
+over the downloaded image. Tinydock separately verifies and caches the pinned
+Bochs release in `~/.cache/tinydock/bochs/<version>`.
 
 ## How it works
 
@@ -33,7 +33,7 @@ launcher (Node)
  ├─ Docker API proxy ── POST /images/create → fast pull on the host
  ├─ auto-forward ────── container start/die events → relay port rules
  ├─ rootlessRelay child (npm dependency, unmodified): DHCP, NAT, TCP, port forwards
- └─ emulator worker thread (x86_64emu-wasm)
+ └─ emulator worker thread (Bochs WASM)
       ├─ virtio-net ⇄ relay WebSocket (Docker API, container networking)
       └─ 9p ".fscmd" xhr channel ⇄ launcher (in-process, no network):
            /dist/…   root filesystem and kernel
@@ -43,15 +43,13 @@ launcher (Node)
            /share    --share directory, FUSE-mounted at /mnt/host by `tdio share`
 ```
 
-The guest network path is CPU-bound in the emulated kernel at about 1.2 MiB/s,
-whatever the relay settings. Bulk data goes another way. The emulator's 9p
+On JSLinux the guest network path measured about 1.2 MiB/s. Bulk data goes another way. The emulator's 9p
 server has a command file (`/.fscmd`) that makes the emulator itself issue an
 HTTP request and store the reply in a guest file. In Node, the launcher answers
 those requests in-process, which gives a host↔guest pipe of about 30 MB/s.
 `rootfs/tdio.c` uses it for the data disk (a kernel NBD device with no network
 involved), for streaming pulled images in, for the agent's job queue, and for
-the host share. Bellard's build allows only one 9p filesystem (the root), so
-the share is a FUSE mount over this channel rather than a second 9p device.
+the host share. Both emulators use a FUSE mount over this channel for the share.
 
 ## Usage
 
@@ -140,7 +138,8 @@ in-VM path, because `docker load` can't record repo digests.
 
 ## Numbers
 
-Desktop Linux host, Node 26, headless:
+For current results see [Bochs measurements](#emulator-selection).
+The following baseline used JSLinux on a desktop Linux host with Node 26.
 
 | | |
 |---|---|
@@ -180,7 +179,7 @@ rootfs), a kernel toolchain (gcc, make, flex, bison, bc, libelf, lz4),
 Python 3, zstd and Node ≥ 22.15.
 
 ```sh
-./build.sh          # kernel (first time), rootfs, emulator files -> ./dist
+./build.sh          # kernel and rootfs in ./dist, emulator in the cache
 ./build.sh rootfs   # root filesystem only
 ./build.sh kernel   # kernel only
 ./build.sh bundle   # pack ./dist into out/tinydock-dist-<version>.tar.zst
@@ -196,12 +195,16 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 - `rootfs/`: Dockerfile, `init` (PID 1), `tdio.c`, `td-agent`,
   `td-shutdown`, and the dockerd/containerd configs.
 - `tools/tar2vfsync.py`: converts `docker export` output to TinyEMU's 9p file layout.
-- `dist/x86_64emu-wasm.{js,wasm}` are Bellard's emulator, downloaded from
-  bellard.org by `build.sh` and not redistributed.
+- `TINYDOCK_BOCHS_DIR=DIR` selects a local Bochs build such as
+  `tinydock/out` in the tinydock-bochs checkout.
 
 ## Experimental VM snapshots
 
-Run `tinydock` once to cache the VM image and exit the guest. Use a new
+Run `tinydock` once to cache the VM image and emulator, then exit the guest.
+**Existing JSLinux snapshots** require `TINYDOCK_EMULATOR=jslinux`.
+A snapshot also pins its Bochs build. Snapshots saved with an earlier
+tinydock-bochs release need `TINYDOCK_BOCHS_DIR` pointing at that release.
+To move a fixture to Bochs or a new Bochs release, repeat its setup and save a new snapshot. Use a new
 directory for each save. The following commands create a file inside the
 guest and read it back twice. Each restore starts from the saved state.
 
@@ -283,8 +286,8 @@ verify disk persistence and locking. To test a different image, use
 
 After `./build.sh` and `./build.sh bundle`, run `npm run smoke:release`
 to check the release locally. It unpacks the npm tarball outside the
-checkout, reuses installed dependencies, and feeds the local bundle,
-checksum and emulator files through the packaged image loader. It then
+checkout, reuses installed dependencies, copies the installed Bochs build
+into an isolated cache and checks the local bundle and checksum. It then
 saves an Alpine guest and verifies and restores both native and packed
 snapshots. The test uses a temporary home directory and works offline.
 
@@ -299,20 +302,63 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
   BPF syscall, seccomp, veth, bridge, netfilter and NBD.
 - **No 9p ACLs**: the emulator's 9p server has no xattrs. With
   `CONFIG_9P_FS_POSIX_ACL`, every exec fails with `-ENOTSUPP` (-524).
-- **Clock**: the emulated TSC counts instructions, so the cfg boots with
-  `tsc=unstable` (jiffies), and init resyncs from the RTC every 2 minutes.
+- The emulated TSC counts instructions, so the guest boots with
+  `tsc=unstable` (jiffies). Bochs also uses `noapictimer` to select the
+  host-synchronized PIT. If a previous Bochs snapshot runs timers too fast,
+  recreate it from a fresh boot. Restore preserves the captured timer
+  choice. Every two minutes, init checks the host clock with `tdio clock`
+  and falls back to the RTC if needed.
 - **NBD**: `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
   it read-only. A read-write holder blocks mounting, because `BLK_DEV_WRITE_MOUNTED` is off.
-- **`.fscmd`**: reads fail with ENODATA until the request completes; `tdio` polls.
+- **`.fscmd`**: on JSLinux, reads fail with ENODATA or return nothing until
+  the request completes, so `tdio` polls. Bochs holds the read until the reply
+  is ready, so the first read returns it.
+- **Idle**: on Bochs, a halted guest returns to the host until its next
+  PIT or RTC timer is due, and the worker sleeps that long. Console input,
+  packets, fetch completions and agent jobs wake it early. An idle restored
+  guest uses about 6–9% of a host core, mostly for the guest's 100 Hz tick.
 - **API proxy**: `docker run` waits for the headers of its `/wait` call before
   starting the container, so the proxy flushes response headers immediately. It
   also forwards the body of hijacked requests (`exec start`), which Node parses
   separately from the upgraded socket.
 
+### Emulator selection
+
+The default Bochs build uses TinyEMU's VirtIO and 9p code. Both engines
+boot the same kernel and root filesystem. Snapshots require the exact engine
+and build used at capture. Snapshot commands run offline, so launch the
+selected engine once before using them.
+
+To run Fabrice Bellard's [JSLinux](https://bellard.org/jslinux/) engine
+and restore an older fixture, use the same environment for both commands.
+
+```sh
+export TINYDOCK_EMULATOR=jslinux
+tinydock --no-docker  # downloads the legacy emulator if missing, then exit the guest
+tinydock snapshot restore ./old-fixture
+unset TINYDOCK_EMULATOR
+```
+
+On 2026-12-20, Docker was ready in 28 s on Bochs (32 s with a new
+`--disk`). A host-side Alpine pull took 7.5 s. Restoring a Docker snapshot
+with Alpine took 0.6 s to reach API readiness. Published ports, `--share`
+and `--disk` worked.
+
+The Effect PostgreSQL fixture (`tools/effect-pg`, jemalloc) ran back to
+back on the same host.
+
+| Measurement | Bochs | JSLinux |
+| --- | ---: | ---: |
+| Restore | 1.04 s | 1.03 s |
+| First SQL result from launch | 1.22 s | 1.22 s |
+| 4,000-row write | 2.8–3.1 s | 2.9–3.1 s |
+| Full suite | 269 s | 246 s |
+| Timing failures | 6 | 5 |
+
 ## License
 
-MIT (see `LICENSE`) for the code in this repository. Not covered and not
-distributed here: Bellard's emulator (`x86_64emu-wasm.*`, fetched from
-bellard.org at build time) and the built kernel and root filesystem, which
-contain GPL software (Linux, BusyBox, e2fsprogs) and Apache-2.0 software
+The code in this repository uses the MIT license (see `LICENSE`). The
+separately downloaded Bochs release includes its LGPL and TinyEMU MIT
+notices. The optional JSLinux emulator comes directly from bellard.org.
+The kernel and root filesystem contain GPL software (Linux, BusyBox, e2fsprogs) and Apache-2.0 software
 (Docker, containerd, runc) under their own licenses.

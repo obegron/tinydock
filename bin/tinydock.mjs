@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// tinydock: boot Alpine + Docker in Bellard's JSLinux x86_64 emulator, headless,
+// tinydock: boot Alpine + Docker in a WebAssembly x86_64 emulator, headless,
 // and expose its Docker API on the host.
 import fs from "node:fs";
 import os from "node:os";
@@ -10,7 +10,7 @@ import { prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
-import { distOptions, resolveDist } from "../lib/dist.mjs";
+import { distOptions, emulatorEngine, resolveBochs, resolveDist } from "../lib/dist.mjs";
 
 if (process.argv[2] === "snapshot") {
   process.argv.splice(2, 1);
@@ -41,6 +41,7 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
   -v, --verbose         log proxy/forwarding activity
   -h, --help
 
+Emulator: Bochs by default. Set TINYDOCK_EMULATOR=jslinux for the legacy engine.
 Console: exit, Ctrl-D or Ctrl-] shuts the VM down cleanly.`;
 
 const { values: opt } = parseArgs({
@@ -77,11 +78,17 @@ const tty = attach && process.stdin.isTTY;
 const say = (msg) => process.stderr.write(`\r\x1b[2m[tinydock]\x1b[0m ${msg}\r\n`);
 const log = opt.verbose ? say : () => {};
 
-let distDir;
+let distDir, bochsDir;
 try {
   distDir = await resolveDist({ ...distOptions(), explicit: opt.dist, say });
 } catch (e) {
   say(`cannot get the VM image: ${e.message}`);
+  process.exit(1);
+}
+try {
+  if (emulatorEngine() === "bochs") bochsDir = await resolveBochs({ say });
+} catch (e) {
+  say(`cannot get the emulator: ${e.message}`);
   process.exit(1);
 }
 
@@ -120,7 +127,7 @@ const cmdline = [
   opt["no-docker"] ? "NODOCKER=1" : "",
 ].filter(Boolean).join(" ");
 
-const vm = new VM({ distDir, mem, cmdline, netUrl: relay.wsUrl, disk, shareDir }).start();
+const vm = new VM({ distDir, mem, cmdline, netUrl: relay.wsUrl, disk, shareDir, bochsDir }).start();
 const consoleLog = attach ? null : fs.createWriteStream(path.join(stateDir, "console.log"));
 vm.on("console", (d) => (attach ? process.stdout.write(d) : consoleLog.write(d)));
 vm.on("log", (m) => log(m));

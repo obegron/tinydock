@@ -806,3 +806,21 @@ test("plaintext push uses only verified bytes when the source changes during upl
   assert.deepEqual(uploaded, original);
   assert.ok(!fs.readdirSync(dir).some(name => name.startsWith("td-push-")));
 });
+
+test("parallel V2 verification preserves sparse frame order and the short final leaf", async () => {
+  const { parallelDigest } = await import("../lib/snapshot/parallel-digest.mjs");
+  const { ramDigest } = await import("../lib/snapshot/ram-digest.mjs");
+  const { blockCodec } = await import("../lib/snapshot/format.mjs");
+  for (const sequence of [[0, 0], [1, 0, 2, 0, 0, 3, 4, 5, 0, 6, 7]]) {
+    const expected = ramDigest(blockCodec);
+    const actual = parallelDigest();
+    try {
+      for (const value of sequence) {
+        const bytes = Buffer.alloc(value === 7 ? 65536 : block, value);
+        expected.update(bytes);
+        await actual.update(value ? bytes : null);
+      }
+      assert.equal(await actual.digest(), "sha256:" + expected.digest("hex"));
+    } finally { await actual.close(); }
+  }
+});

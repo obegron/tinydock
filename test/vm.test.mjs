@@ -6,6 +6,9 @@ import path from "node:path";
 import test from "node:test";
 import { VM } from "../lib/vm.mjs";
 
+// These fixtures supply minimal JSLinux glue and test its pinned WASM.
+process.env.TINYDOCK_EMULATOR = "jslinux";
+
 function startWorker(t, script) {
   const distDir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-vm-"));
   fs.writeFileSync(path.join(distDir, "x86_64emu-wasm.js"), script);
@@ -68,4 +71,14 @@ test("snapshot resume commands require guest support and stay separate from shel
   await vm.run("C");
   assert.deepEqual(payloads, ["C", "N", "N", "\nN\n", "\nC\n"]);
   assert.equal(vm.jobs.size, 0);
+});
+
+test("a restore compiles only the pinned emulator build", async (t) => {
+  const { SnapshotVM } = await import("../lib/snapshot/runtime.mjs");
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-vm-"));
+  t.after(() => fs.rmSync(distDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(distDir, "x86_64emu-wasm.wasm"), "\0asm\x01\0\0\0");
+  const vm = new SnapshotVM({ distDir, manifest: { docker: false }, restoreDir: "fixture" });
+  assert.throws(() => vm.start(), /Unsupported emulator build \(x86_64emu-wasm\.wasm\)/);
+  assert.equal(vm.worker, undefined);
 });
