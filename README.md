@@ -316,7 +316,12 @@ built for Node.js with TinyEMU's MIT VirtIO and 9p code. It exposes the same
 console, network and XHR entry points as Bellard's emulator, so the same image
 (`kernel-tinydock.bin`, `dist/rootfs`) boots unchanged:
 
-    TINYDOCK_EMULATOR=bochs TINYDOCK_BOCHS_DIR=/path/to/tinydock-bochs/tinydock/out tinydock
+    TINYDOCK_EMULATOR=bochs tinydock
+
+tinydock downloads the release pinned in `lib/dist.mjs` once into
+`~/.cache/tinydock/bochs/<version>` and checks its sha256; nothing comes from
+bellard.org. `TINYDOCK_BOCHS_DIR=DIR` uses a local build
+(`tinydock/out` in that repository) instead.
 
 Measured 2026-12-20: ready in 28 s (32 s with a new `--disk`), host fast pull
 of alpine 7.5 s, published ports, `--share` and `--disk` work. Snapshots are

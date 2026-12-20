@@ -38,3 +38,45 @@ test("snapshot --dist overrides TD_DIST and reports a missing image offline", ()
   assert.equal(result.status, 1);
   assert.match(result.stderr, /No VM image at .*missing-image.*--dist DIR/);
 });
+
+test("the Bochs emulator comes from TINYDOCK_BOCHS_DIR or the pinned, verified release", async t => {
+  const { resolveBochs } = await import("../lib/dist.mjs");
+  const http = await import("node:http");
+  const zlib = await import("node:zlib");
+  const crypto = await import("node:crypto");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "td-bochs-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const files = ["bochs.js", "bochs.wasm", "BIOS-bochs-latest", "VGABIOS-lgpl-latest", "tdboot.img"];
+  const pkg = path.join(root, "src", "tinydock-bochs");
+  fs.mkdirSync(pkg, { recursive: true });
+  for (const f of files) fs.writeFileSync(path.join(pkg, f), f);
+  const tar = spawnSync("tar", ["--format=ustar", "-cf", "-", "-C", path.join(root, "src"), "tinydock-bochs"]);
+  assert.equal(tar.status, 0);
+  const archive = zlib.zstdCompressSync(tar.stdout);
+  const sha256 = crypto.createHash("sha256").update(archive).digest("hex");
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    requests++;
+    if (req.url === "/v9.9.9/tinydock-bochs-9.9.9.tar.zst") res.end(archive);
+    else { res.statusCode = 404; res.end(); }
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const cacheBase = path.join(root, "cache");
+
+  await assert.rejects(resolveBochs({ env: {}, cacheBase, release: { version: "9.9.9", url, sha256: "0".repeat(64) } }),
+    /checksum mismatch/);
+  assert.equal(fs.existsSync(path.join(cacheBase, "9.9.9")), false);
+
+  const release = { version: "9.9.9", url, sha256 };
+  const dir = await resolveBochs({ env: {}, cacheBase, release });
+  assert.equal(dir, path.join(cacheBase, "9.9.9"));
+  for (const f of files) assert.equal(fs.readFileSync(path.join(dir, f), "utf8"), f);
+  const before = requests;
+  assert.equal(await resolveBochs({ env: {}, cacheBase, release }), dir);
+  assert.equal(requests, before, "a cached build is not downloaded again");
+
+  assert.equal(await resolveBochs({ env: { TINYDOCK_BOCHS_DIR: pkg }, cacheBase, release }), pkg);
+  await assert.rejects(resolveBochs({ env: { TINYDOCK_BOCHS_DIR: root }, cacheBase, release }), /no tinydock-bochs build/);
+});
