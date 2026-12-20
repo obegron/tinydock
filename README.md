@@ -300,9 +300,12 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
   BPF syscall, seccomp, veth, bridge, netfilter and NBD.
 - **No 9p ACLs**: the emulator's 9p server has no xattrs. With
   `CONFIG_9P_FS_POSIX_ACL`, every exec fails with `-ENOTSUPP` (-524).
-- **Clock**: the emulated TSC counts instructions, so the cfg boots with
-  `tsc=unstable` (jiffies). Every two minutes, init checks the host clock
-  with `tdio clock` and falls back to the RTC if needed.
+- The emulated TSC counts instructions, so the guest boots with
+  `tsc=unstable` (jiffies). Bochs also uses `noapictimer` to select the
+  host-synchronized PIT. If a previous Bochs snapshot runs timers too fast,
+  recreate it from a fresh boot. Restore preserves the captured timer
+  choice. Every two minutes, init checks the host clock with `tdio clock`
+  and falls back to the RTC if needed.
 - **NBD**: `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
   it read-only. A read-write holder blocks mounting, because `BLK_DEV_WRITE_MOUNTED` is off.
 - **`.fscmd`**: reads fail with ENODATA until the request completes; `tdio` polls.

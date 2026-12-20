@@ -23,6 +23,7 @@ function fixture(dir, name) {
     globalThis.WebSocket = class {
       constructor(url) { require("node:assert/strict").equal(url, "ws://test"); }
     };
+    require("node:assert/strict").ok(Module.tdCmdline.split(" ").includes("noapictimer"));
     Module.instantiateWasm({}, instance => {
       Module.HEAPU8 = new Uint8Array(instance.exports.${name}.buffer);
       Module.getWasmTableEntry = () => () => {};
