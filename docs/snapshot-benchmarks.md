@@ -1618,3 +1618,53 @@ SQL results arrived in under one second.
 This series used a fresh capture at a different time from the paired
 comparison. It measures the published build on this host. It cannot
 isolate the effect of the larger index or predict cold file-cache times.
+
+## Compressed input lifetime and fresh RAM writes (2026-12-20)
+
+The native reader now releases each dedicated compressed input buffer
+when Zstd finishes with it. The stored checksum already includes those
+bytes. On the existing Linux parallel copy path, each full 4 MiB frame
+now starts with a 1 MiB VM write and two 1.5 MiB reads from `/dev/zero`.
+The VM still waits for both reads and overwrites their entire ranges
+from the verified stream before resuming the guest.
+
+In ten rounds, reusing a fixed ring of compressed input buffers saved
+about 70 MiB of peak RSS per pair but reached the first query later
+in seven rounds. Releasing inputs immediately with the previous write
+split saved about 62 MiB per pair and also reached SQL later in seven
+rounds. We tested the combined change separately.
+
+The comparison used the same PostgreSQL fixture and published Bochs
+v0.5.2 as the release check, Node 26.15.1 and the `connect` probe. Each
+pair ran in fresh processes with warm file caches and reversed the order
+on alternate pairs. The first 12 pairs tested the prototype. Eight more
+compared the final code with Tinydock `94b9fbc`. Phase timings were on.
+
+| Median across 20 pairs | Previous | Combined | Median paired change |
+| --- | ---: | ---: | ---: |
+| Peak process RSS | 1309.5 MiB | 1251.3 MiB | −60.2 MiB |
+| Process CPU | 5.18 s | 5.06 s | −0.10 s |
+| Decode | 603.5 ms | 595.0 ms | −4.0 ms |
+| Restore | 820.4 ms | 809.4 ms | −5.2 ms |
+| Restore through first SQL | 971.9 ms | 963.4 ms | −1.8 ms |
+
+Peak RSS fell in 20/20 pairs and CPU time fell in 16/20. First SQL was
+faster in 8/12 prototype pairs and 2/8 final pairs. The final eight had
+a median paired increase of 9.3 ms through first SQL. The consistent
+benefit was lower memory use. There was no clear latency improvement.
+
+The [decode probe](../tools/snapshot-decode-probe.mjs) now reports process
+user and system CPU time and minor and major page faults during decode.
+Use `--verify-heap` to read back the destination after recording timings.
+The probe compares its digest with the manifest separately from the
+normal checks on the input streams.
+
+```sh
+node tools/snapshot-decode-probe.mjs --verify-heap "$work/pg1"
+node tools/snapshot-decode-probe.mjs --verify-heap "$work/packed" "$PACK_DIGEST"
+```
+
+The 2,018,836,480-byte PostgreSQL heap passed on 16 CPUs and with affinity
+limited to four CPUs to exercise the direct copy path. A separate packed
+shell fixture also passed. The two Effect files PgConnection and
+SqlEventJournal passed 58/58 with three concurrent tests in 23.45 s.
