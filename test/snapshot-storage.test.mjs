@@ -167,11 +167,12 @@ test("zero blocks preserve checksums and clear dirty bytes in the original WASM 
     Buffer.alloc, undefined, { zeroFrom: 0 }), /RAM checksum/);
 });
 
-test("fresh WASM writes replace both halves even after short or failed preallocation", async t => {
+test("fresh WASM writes replace all three ranges even after short or failed preallocation", async t => {
   const { openZero, copyFreshBlock } = await import("../lib/snapshot/ram-copy.mjs");
   const { dir } = fixture(t);
   const bytes = Buffer.alloc(block, 17);
   bytes.fill(29, block / 2);
+  bytes.fill(43, 3 * block / 4);
   const memory = new WebAssembly.Memory({ initial: 1 });
   memory.grow(block / 65536 + 1);
   const heap = new Uint8Array(memory.buffer);

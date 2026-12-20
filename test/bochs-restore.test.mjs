@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { BOCHS_FILES } from "../lib/dist.mjs";
-import { encode } from "../lib/snapshot/codec.mjs";
+import { decode, encode } from "../lib/snapshot/codec.mjs";
 import { bochsAbi, bochsPins, compatibility } from "../lib/snapshot/format.mjs";
 import { SnapshotVM } from "../lib/snapshot/runtime.mjs";
 
@@ -65,5 +65,41 @@ test("Bochs keeps early relay readiness and switches compiled builds", { timeout
       clearTimeout(timeout);
       await vm.terminate();
     }
+  }
+});
+
+test("Bochs captures the initial resume capability on a later plain poll", { timeout: 10000 }, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "td-bochs-capture-"));
+  const env = process.env;
+  t.after(() => {
+    process.env = env;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  for (const supported of [true, false]) {
+    const dir = path.join(root, String(supported));
+    process.env = { ...env, TINYDOCK_EMULATOR: "bochs", TINYDOCK_BOCHS_DIR: dir };
+    fixture(dir, "a");
+    // Simulate a booted agent after a setup job consumed its first poll.
+    fs.writeFileSync(path.join(dir, "bochs.js"), `
+      Module.HEAPU8 = new Uint8Array(65536);
+      Module.FS = { streams: [] };
+      Module._emscripten_stack_get_current = () => 1024;
+      Module.tdNextRequest = 3;
+      Module.tdRequests = new Map([[2, {
+        url: "http://tinydock.local/agent/poll", arg: 0, onload: 1
+      }]]);
+      Module.postRun[0]();
+      require("node:worker_threads").parentPort.postMessage({
+        type: "agent-hello", info: ${supported ? '{resume: "1"}' : "{}"}
+      });
+    `);
+    const vm = new SnapshotVM({ distDir: dir, manifest: { ...compatibility(dir), docker: false } }).start();
+    const dest = path.join(dir, "capture");
+    try {
+      await vm.ready;
+      const manifest = await vm.capture(dest, AbortSignal.timeout(3000));
+      const state = await decode(dest, manifest, Buffer.alloc);
+      assert.equal(state.poll.resumeAgent, supported);
+    } finally { await vm.terminate(); }
   }
 });

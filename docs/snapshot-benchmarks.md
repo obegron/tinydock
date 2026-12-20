@@ -1023,3 +1023,43 @@ Medians for the same 0.4.1 PostgreSQL fixture were:
 First SQL ranged from 1,130–1,146 ms before and 1,087–1,116 ms after.
 The copy and reader now account for most of decode. These timings cover
 a single restore at a time and do not measure Effect suite throughput.
+
+#### Bochs agent resume and RAM copy (2026-12-20)
+
+The earlier 0.4.1 PostgreSQL fixture used a local guest image built before
+the agent supported direct resume. Rebuilding the guest exposed a second
+issue. Only the first poll advertises `resume=1`, and the Bochs adapter
+checked the URL of the poll pending at capture. After setup or a poll
+timeout, this URL no longer contains the flag. Capture now takes it from
+the initial agent handshake. Older snapshots still use their saved flag.
+To enable direct resume, capture again with the current rootfs.
+
+On Node 26.15.1 and Linux x64 with 16 available CPUs, five interleaved
+runs per variant used the same freshly captured Bochs 0.4.1 snapshot
+(PostgreSQL 14.25 Alpine with jemalloc). Each run started a new process
+and used the Effect latency tool's `connect` mode. For the shell control
+a disposable launcher ignored the saved capability. The direct-only
+variant retained the previous decoder and WebSocket initialization.
+Values are medians in milliseconds.
+
+| Phase | Shell | Direct only | Direct and optimized restore |
+| --- | ---: | ---: | ---: |
+| Decode | 623 | 627 | 590 |
+| Resume | 32 | 29 | 8 |
+| Guest clock and network announcement | 130 | 75 | 76 |
+| Restore with published PostgreSQL port | 919 | 860 | 800 |
+| Launch to first SQL | 1,081 | 1,048 | 990 |
+
+The worker loads Node's WebSocket implementation during native Docker
+decode. The connection still waits for verification. The parallel reader
+allows three frames in flight, adding up to 8 MiB of buffering. On Linux
+with at least eight available CPUs, the existing large V2 restore path
+uses two libuv reads from `/dev/zero` to populate fresh WASM pages while
+the VM copies the first third of each frame. It waits for both reads
+before overwriting the remaining ranges with snapshot data. Verification still precedes resume.
+
+Ten more consecutive optimized launches had median restore of 798 ms
+and median first SQL of 1,007 ms. Across all 15 optimized launches,
+median restore was 799 ms and first SQL was 1,005 ms (962–1,103 ms).
+Seven reached SQL in under a second. A separate three-second clock probe
+per load measured +1.6 ms idle, −2.6 ms paced and +6.4 ms saturated drift.
