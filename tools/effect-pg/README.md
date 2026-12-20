@@ -256,6 +256,34 @@ TD_PG_CONCURRENCY=2 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "
 node "$td/tools/effect-pg/summary.mjs" two.log
 ```
 
+To investigate cases close to the five-second deadline, use the same
+snapshot for both runs. Leave `TD_PG_LONG_TIMEOUTS` and `TD_PG_SERIAL`
+unset. Run from the disposable Effect checkout.
+
+```bash
+for n in 5 3; do
+  TD_PG_TIMINGS=1 TD_PG_CONCURRENCY=$n bash "$td/tools/effect-pg/run.sh" \
+    snapshot "$work/ready" Persistence PgConnection SqlEventJournal 2>&1 | tee "limit-$n.log"
+done
+node "$td/tools/effect-pg/summary.mjs" --slow-ms 4000 limit-5.log limit-3.log
+```
+
+`slowTests` includes cases at or above the threshold, including passing
+cases with longer deadlines. `otherTestsMs` counts wall time overlapping
+one or more other cases and `peakOtherTests` counts the largest number
+of simultaneous peers. With timestamped application readiness events,
+`restoreOverlapMs` counts wall time overlapping any successful fixture
+startup. Each measure counts overlapping intervals once. Tests can use
+different VMs, so overlap alone cannot establish contention.
+
+For a full run with the original deadlines and the three-test limit
+that passed all 256 cases on the [v0.5.0 fixture](../../docs/snapshot-benchmarks.md#effect-concurrency-on-the-published-bochs-v050-build),
+omit the file names.
+
+```bash
+TD_PG_CONCURRENCY=3 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready"
+```
+
 ## What changes
 
 The original in-guest initialization attempt reached the ten-minute

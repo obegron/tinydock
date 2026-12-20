@@ -1170,3 +1170,57 @@ VMs closed. Lock refresh, UNLISTEN during pin release and concurrent
 legacy migration hit their five-second deadlines. Selecting only those
 three cases with Vitest's test name filter passed all three with unchanged
 deadlines (12.21 s total). The full concurrent suite still has timeouts.
+
+#### Effect concurrency on the published Bochs v0.5.0 build
+
+The three files containing the original five-second timeouts were
+`Persistence`, `PgConnection` and `SqlEventJournal`. On the same PostgreSQL
+snapshot and Node 26.15.1 host, two runs at the default concurrency of
+five passed 98/101 in 73.20 s and 97/101 in 74.32 s. One run at three
+passed 101/101 in 72.42 s. Test deadlines stayed unchanged.
+
+| Case | Alone | With five concurrent tests | With three concurrent tests |
+| --- | ---: | ---: | ---: |
+| Queue lock refresh | 2.46–2.62 s | 5.23–6.52 s | 2.96 s |
+| UNLISTEN during pin release | 2.19–2.33 s | 5.01–5.65 s | 2.28 s |
+| Concurrent migration | 1.48–1.60 s | 5.11–5.58 s | 3.16 s |
+
+These are reported test durations, including cancellation after timeout.
+The [fixture guide](../tools/effect-pg/README.md#concurrency-diagnostics)
+shows how to measure overlap. At five, each of these tests overlapped
+other cases for its entire duration. Successful restore activity overlapped
+at most 25 ms per case, including restores of other VMs.
+
+A disposable diagnostic fixture sampled VM worker CPU every 250 ms and
+counted connections to each forwarded port. It timed client connection
+start through PostgreSQL's first ReadyForQuery and later request cycles
+using frontend writes and ReadyForQuery responses. Counts and medians
+cover **all clients of a VM** during a case, including competing tests.
+A cycle can include multiple statements or server-side waits. No SQL or
+passwords were logged by the probe.
+
+For example, the UNLISTEN case opens ten sequential connections. In one
+isolated run, median setup took 152 ms and later cycles took 4.5 ms.
+With five tests active, 29 connections reached ReadyForQuery during that
+case. The medians rose to 387 and 30 ms, and the VM worker consumed
+5,000 ms of CPU in a 5,002 ms sample window. At three, 11 connections
+completed setup, the medians fell to 147 and 4 ms and the case passed.
+In the busy VM during the migration timeout, the worker used 5,502 ms
+of CPU in 5,503 ms. These observations point to contention for one
+emulated CPU. They do not measure the cost of individual PostgreSQL
+functions or establish an optimal concurrency limit on other machines.
+
+Forcing eager optimizing compilation in the Vitest fork with
+`--no-liftoff --no-wasm-lazy-compilation` increased median worker start
+from 56 to 443 ms across three restores. PgConnection and SqlEventJournal
+still timed out in the same two cases (56/58). The launcher retains
+Node's normal WASM compiler settings.
+
+The full suite with `TD_PG_CONCURRENCY=3 TD_PG_TIMINGS=1` and the normal
+fixture (no socket or CPU probe) passed **256/256 in 204.82 s**. The
+reporter confirmed three overlapping tests at peak and 31 starts and
+stops. Lock refresh took 3.02 s, UNLISTEN 2.20 s, migration 3.01 s and
+the large batch 50.07 s. The previous default run passed 253/256 in
+206.18 s. These single runs show similar elapsed time. The concurrency
+limit is an explicit benchmark setting and the original five-way case
+remains open.
