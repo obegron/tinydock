@@ -1713,3 +1713,46 @@ deadlines, 256/256 passed in 209.78 s, including the 65,536-ID batch in
 49.35 s. All 31 fixtures started and stopped. Median readiness including
 `pg_isready` was 982 ms. This was a compatibility run without a matching
 uncleared full suite.
+
+## Linux free-page clearing in Docker snapshots (2026-12-21)
+
+Bochs v0.5.3 clears free emulator allocations. Linux still owns its
+entire physical RAM allocation. For new Docker snapshot boots we now
+pass `init_on_free=1` so Linux clears freed pages and heap objects.
+No guest memory layout assumptions are needed. The guest keeps its
+kernel setting after restore. The option leaves ordinary CLI boots,
+plain shell captures and snapshots already on disk unchanged.
+
+Two PostgreSQL 14 Alpine fixtures used the same seed, jemalloc, 1536 MiB
+of guest RAM, Node 26.15.1 and the same Bochs v0.5.3 build. Both set up
+Docker and imported the same image. We checked the boot arguments and
+guest memory counters before saving. Linux reported 948,424 KiB free
+by default and 944,540 KiB with clearing. The benefit comes from fewer
+stale bytes in free pages. The snapshots remain sensitive.
+
+Ten pairs of local `connect` probes ran in fresh processes with warm
+host caches and alternating order. Each fixture was captured once.
+Both decoded heaps matched their manifests on readback.
+
+| Measurement | Default kernel | Clear on free |
+| --- | ---: | ---: |
+| Compressed memory blob | 342.6 MB | 256.8 MB |
+| RAM copied | 1000 MiB | 908 MiB |
+| Median peak RSS | 1187.8 MiB | 1091.0 MiB |
+| Median decode | 521 ms | 473 ms |
+| Median restore | 700.6 ms | 662.7 ms |
+| Median restore through first SQL | 867.2 ms | 828.4 ms |
+
+All ten pairs used less memory and reached the first result sooner.
+The median paired savings were 98.3 MiB and 37.6 ms. These measurements
+compare the two captures on this host. Other workloads may have different
+amounts of freed data and different costs for zeroing it.
+
+Each fixture also ran the ten Effect PostgreSQL files once with three
+concurrent tests, the original deadlines and 31 VM starts. Both passed
+256/256. With clearing, the suite took 201.74 s and the 65,536-ID batch
+45.99 s. Without it, the suite took 199.25 s and the batch 45.53 s.
+Median fixture readiness including overlapping starts and `pg_isready`
+was 1492 and 1566 ms respectively. Some build and diagnostic work
+overlapped the first run. The two suite timings do not establish a
+steady-state speed difference.
