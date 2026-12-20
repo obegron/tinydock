@@ -267,10 +267,14 @@ on the sql-pg project itself. Leave `TD_PG_SERIAL` unset. Check
 `peakTests` in the summary to verify the observed overlap. The limit
 applies to test cases, so the count of live fixtures can differ.
 
+For the [full suite on Bochs v0.5.1 and the larger trace index](../../docs/snapshot-benchmarks.md#full-effect-suite-and-isolated-restores-2026-12-20),
+three concurrent tests passed all 256 cases with the original deadlines
+on the benchmark host. Use five to reproduce the higher load.
+
 ```bash
 cp "$td/tools/effect-pg/config.ts" "$work/td.config.ts"
-TD_PG_CONCURRENCY=2 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" 2>&1 | tee two.log
-node "$td/tools/effect-pg/summary.mjs" two.log
+TD_PG_CONCURRENCY=3 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" 2>&1 | tee three.log
+node "$td/tools/effect-pg/summary.mjs" three.log
 ```
 
 To investigate cases close to the five-second deadline, use the same

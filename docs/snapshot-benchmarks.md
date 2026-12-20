@@ -1483,14 +1483,13 @@ At five on v0.5.1, both builds timed out waiting for UNLISTEN at pin
 release and migrating a legacy database on concurrent opens. At three,
 both finished all tests. These are small samples and cancellation affects
 elapsed time. The larger index reduced misses substantially, but the
-wall-clock gain varied. The full 256-test suite remains to be checked.
+wall-clock gain varied. Full-suite results follow below.
 
 The first restore to application readiness in each v0.5.1 run took
 884 and 944 ms on the release versus 980 and 949 ms on the candidate
 (five and three respectively). Two later restores overlapped in each
 run. The compressed memory files were 360.9 and 363.9 MB respectively
-for the release and candidate, with one capture each. Check restore
-cost independently before changing Tinydock's pin.
+for the release and candidate, with one capture each.
 
 ### Clock and sustained queries on v0.5.1
 
@@ -1505,3 +1504,67 @@ order. Each probe measured about three seconds per load level.
 
 Mean saturated query count rose by 10.8%. Clock measurement uncertainty
 ranged from 2.8 to 7.2 ms, so the small drift differences are inconclusive.
+
+## Full Effect suite and isolated restores (2026-12-20)
+
+Tinydock `e96129d`, Node 26.15.1, Vitest 5.1.2 and Effect `ae6ddf87a1`.
+Both Bochs builds include the v0.5.1 randomness fix. The candidate is
+`eed442d83` with diagnostics disabled. Each build restored its own local
+1536 MiB snapshot from the same PostgreSQL 14.25 Alpine seed with jemalloc
+and the same guest image. See the [Effect setup](../tools/effect-pg/README.md).
+
+### Full suite with original deadlines
+
+We ran all ten PostgreSQL files sequentially with one Vitest worker,
+`TD_PG_TIMINGS=1` and the indicated `TD_PG_CONCURRENCY`. Each row is one
+run, in order. Vitest can reorder files between runs. The reporter
+confirmed the requested peak test overlap. Each run restored 31 VMs.
+Ready is the median through successful `pg_isready`, including overlapping
+restores. Peak RSS is the largest individual process high-water mark
+reported by Linux `wait4` across the run.
+
+| Bochs | Concurrency | Passed | Vitest | 65,536-ID batch | Ready | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| v0.5.1 | 5 | 252/256 | 229.36 s | 51.56 s | 1506 ms | 6.05 GiB |
+| 256K | 5 | 252/256 | 215.05 s | 49.06 s | 1509 ms | 6.12 GiB |
+| 256K | 3 | 256/256 | 221.10 s | 51.99 s | 1203 ms | 3.84 GiB |
+| v0.5.1 | 3 | 256/256 | 242.85 s | 58.73 s | 1108 ms | 3.77 GiB |
+
+At five, both builds exceeded five seconds on queue lock refresh,
+UNLISTEN at pin release and concurrent journal migration. The fourth
+timeout affected concurrent projection updates on v0.5.1 and malformed
+JSON handling on the candidate. At three, both builds passed all tests.
+The candidate took 6.2% less time at five and 9.0% less at three. The
+60-second batch passed in every run. Compare timings cautiously given
+the different file orders and run-to-run variation.
+
+Use three concurrent tests on this machine for the full suite. On the
+candidate, that cost six seconds versus five concurrent tests, eliminated
+four timeouts and lowered peak RSS by 2.3 GiB. Keep five as a separate
+stress test. These measurements leave Effect's defaults unchanged.
+
+### Isolated restore and first SQL result
+
+We ran the [connect probe](../tools/effect-pg/README.md#postgresql-latency-and-relay-settings)
+in fresh Node processes with phase timings enabled, one VM at a time.
+After one warmup per build we measured 12 pairs, alternating which build
+went first. Restore ends after port forwarding. First result includes
+restore, authentication and the first verified SELECT without a preceding
+readiness probe. Each process opened five connections before exit.
+File caches were warm. RSS covers the process lifetime.
+
+| Median | v0.5.1 | 256K | Median paired change |
+| --- | ---: | ---: | ---: |
+| Restore | 913.5 ms | 933.9 ms | +10.0 ms |
+| Memory decode | 685 ms | 694 ms | +4 ms |
+| First connection and query | 194.9 ms | 172.6 ms | −19.4 ms |
+| Restore through first SQL result | 1109.5 ms | 1086.3 ms | −9.1 ms |
+| Peak process RSS | 1297.8 MiB | 1303.0 MiB | +8.7 MiB |
+
+The last column takes the median of candidate minus release within each
+pair. Medians of separate columns need not add up. The candidate restored
+faster in 6/12 pairs, connected and queried faster in 10/12 and reached
+the first result sooner in 7/12. The data show no consistent restore
+winner. The release fixture copied 1052 MiB of RAM and the candidate
+1060 MiB. Each build used one capture, so the 8 MiB difference also
+reflects guest state at capture.
