@@ -879,3 +879,43 @@ are milliseconds.
 | Guest loopback write | 2,899–3,325 | 3,179–3,312 |
 | Forwarded write | 2,904–3,193 | 2,821–2,969 |
 | Server-side write | 2,562–2,719 | 2,709–2,866 |
+
+#### Held `/.fscmd` reads (tinydock-bochs 0.4.0)
+
+TinyEMU answers a `/.fscmd` read with nothing while its request is in
+flight. `tdio` therefore polled with a back-off capped at 2 ms. On the
+jiffies kernel each nap rounds up to the 10 ms tick, so an idle guest woke
+about 100 times a second during the agent's long poll. Release 0.4.0
+holds the read in the 9p server and answers it when the request completes.
+In the guest's own accounting over a 10-second sleep, `tdio` fell from
+0.29 s of CPU to none.
+
+| Build | Idle CPU during `sleep 5` | Pure 10 s `sleep` | `exec true` round trip |
+| --- | ---: | ---: | ---: |
+| 0.3.0 | 18–19% | 15.7–17.1% | 31.5–34.7 ms |
+| 0.4.0 candidate | 8–9% | 8.6–8.9% | 25.1–26.2 ms |
+| 0.4.0 release | 7–8% | 6.1–6.6% | 25.3–26.1 ms |
+
+Guest sleeps stayed within 50 ms of host time. A guest-side test started
+two `/.fscmd` requests to a host server that answered after three seconds.
+The first read blocked and then returned status 0 with the body. The
+second reader was killed with SIGKILL while held. Its Tflush answered the
+held read empty before Rflush, and its late completion was dropped. A
+directory walk of `/usr/lib` ran while a read was held, and the agent kept
+working. A read held at snapshot capture was answered after restore.
+
+The PostgreSQL jemalloc fixture was prepared again. Preparation took 216 s
+instead of 228 s. Two alternating rounds against the 0.3.0 fixture gave
+these times in milliseconds.
+
+| Measurement | 0.3.0 | 0.4.0 candidate |
+| --- | ---: | ---: |
+| Restore | 1,008–1,031 | 987–1,014 |
+| Launch through first SQL result | 1,180–1,199 | 1,150–1,185 |
+| Guest loopback write | 3,712–3,778 | 2,902–3,100 |
+| Forwarded write | 3,275–3,333 | 2,966–3,041 |
+| Server-side write | 3,143–3,293 | 2,773–2,786 |
+
+The 0.3.0 writes in this run were slower than in the earlier comparison,
+so treat the write difference as load-sensitive. The real-image smoke test
+booted Docker in 33.7 s on the candidate and 27.4 s on the release.
