@@ -328,7 +328,10 @@ of alpine 7.5 s, published ports, `--share` and `--disk` work. Snapshots work
 with `TINYDOCK_EMULATOR=bochs` too (`lib/snapshot/bochs.mjs`): a Docker
 snapshot with alpine restores to Docker API ready in 0.6 s. They are pinned to
 the exact Bochs build, so a snapshot from one engine or build does not
-restore on another.
+restore on another. On the Effect PostgreSQL fixture (`tools/effect-pg`,
+jemalloc) it matches JSLinux: restore 1.04 s, first SQL result 1.22 s, 4,000-row
+bulk write 2.8–3.1 s; the full suite took 269 s with 6 timing failures, against
+246 s and 5 on JSLinux, measured back to back.
 
 ## License
 
