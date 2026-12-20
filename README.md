@@ -202,7 +202,9 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 
 Run `tinydock` once to cache the VM image and emulator, then exit the guest.
 **Existing JSLinux snapshots** require `TINYDOCK_EMULATOR=jslinux`.
-To move a fixture to Bochs, repeat its setup and save a new snapshot. Use a new
+A snapshot also pins its Bochs build. Snapshots saved with tinydock-bochs
+0.2.0 need `TINYDOCK_BOCHS_DIR` pointing at that release.
+To move a fixture to Bochs or a new Bochs release, repeat its setup and save a new snapshot. Use a new
 directory for each save. The following commands create a file inside the
 guest and read it back twice. Each restore starts from the saved state.
 
@@ -309,6 +311,11 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
 - **NBD**: `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
   it read-only. A read-write holder blocks mounting, because `BLK_DEV_WRITE_MOUNTED` is off.
 - **`.fscmd`**: reads fail with ENODATA until the request completes; `tdio` polls.
+- **Idle**: on Bochs, a halted guest returns to the host until its next
+  PIT or RTC timer is due, and the worker sleeps that long. Console input,
+  packets, fetch completions and agent jobs wake it early. An idle restored
+  guest uses about 16% of a host core. Most of that is `tdio` polling
+  `/.fscmd` for the agent's pending long poll.
 - **API proxy**: `docker run` waits for the headers of its `/wait` call before
   starting the container, so the proxy flushes response headers immediately. It
   also forwards the body of hijacked requests (`exec start`), which Node parses

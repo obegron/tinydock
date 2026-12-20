@@ -820,3 +820,62 @@ Run it with `TD_PG_CONCURRENCY=2` or `5` and the fixture guide's
 All failures in these isolated runs were timeouts. Keep trace linking
 opt-in while testing sustained clock accuracy, load sensitivity and the
 large batch deadline.
+
+### Bochs idle CPU (2026-12-20)
+
+An idle Bochs guest needed slices for its timers, and each one was costly.
+The worker ran a halted guest every millisecond. Each slice then stepped
+the halted CPU 10 ticks at a time through 10 ms of emulated time.
+tinydock-bochs 0.3.0 skips a halted CPU to the next timer event while the
+PIT and RTC lag host time. Once they catch up, it returns, and the worker
+sleeps for the time `_td_idle_usec()` reports. Input, packets, fetch
+completions and agent jobs end the sleep early. Builds without the export
+back off from 1 to 5 ms.
+
+The guest kernel uses jiffies, so it keeps a 100 Hz tick while idle.
+Counting Bochs timer events on an idle guest found several more frequent
+sources: the 8042 keyboard controller every 250 µs, and the PIIX3 USB
+controller, the devices handler and the realtime clock check every
+millisecond. Release 0.3.0 builds without USB and runs the headless devices
+handler every 10 ms. The bochsrc sets `keyboard: serial_delay=10000`.
+
+Skipping to the next event alone broke the guest clock: `sleep 5` took
+11–34 s. Bochs's realtime sync advances guest time only up to the next
+virtual timer event per check, and the old spin loop supplied many checks.
+Pacing emulated time to host time also ran the guest clock at about half
+speed. The halted CPU therefore keeps running while the realtime timers lag
+host time, and sleeps only once they have caught up.
+
+The measurements used fresh Alpine snapshots and process CPU for the
+whole Node process. The table gives two or three runs per configuration.
+
+| Build and worker | Idle CPU during `sleep 5` | `sleep 5` | 100 × `usleep 10000` | `exec true` round trip |
+| --- | ---: | ---: | ---: | ---: |
+| 0.2.0, 1 ms poll | 36–43% | 5.02–5.05 s | 1.32–1.63 s | 26.5–29.7 ms |
+| 0.2.0, 1–5 ms back-off | 23–26% | 4.98–5.03 s | 1.57–1.84 s | 25.5–30.2 ms |
+| 0.3.0, sleep until due | 16–19% | 5.05–5.06 s | 1.48–2.07 s | 25.3–33.0 ms |
+
+During a pure 10-second `sleep`, 0.3.0 used 15.7–17.1% of a core. The
+worker ran about 310 slices a second, all halted, and spent 13% of the time
+inside `_td_run()`. The guest's own accounting over the same window showed
+`tdio` as the main user: it polls `/.fscmd` while the agent's long poll is
+pending.
+
+`tools/bochs-cpu.mjs` compared 0.2.0 with the 0.3.0 candidate on fresh
+boots. Both used the `pit` clock event device. CPU over a 2-second guest
+sleep was 498–526 ms on 0.2.0 and 351–411 ms on the candidate. The awk and
+gzip timings matched. The real-image smoke test booted Docker in 35.7 s on
+0.2.0 and 34.1–37.2 s on 0.3.0.
+
+The PostgreSQL 14 jemalloc fixture was prepared again for the candidate.
+Two alternating rounds ran `latency.mjs connect` and `bulk 4000 1`. Times
+are milliseconds.
+
+| Measurement | 0.2.0 | 0.3.0 candidate |
+| --- | ---: | ---: |
+| Restore | 993–1,068 | 917–976 |
+| Launch through first SQL result | 1,171–1,257 | 1,063–1,132 |
+| Later first queries on fresh connections | 89–112 | 81–97 |
+| Guest loopback write | 2,899–3,325 | 3,179–3,312 |
+| Forwarded write | 2,904–3,193 | 2,821–2,969 |
+| Server-side write | 2,562–2,719 | 2,709–2,866 |

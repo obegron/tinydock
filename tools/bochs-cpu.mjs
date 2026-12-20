@@ -13,17 +13,20 @@ const builds = { baseline, candidate };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "td-bochs-cpu-"));
 process.env.TINYDOCK_EMULATOR = "bochs";
 
-async function sample(name, checkClock) {
+async function sample(name) {
   process.env.TINYDOCK_BOCHS_DIR = path.resolve(builds[name]);
   const vm = await restore(path.join(root, name), { signal: AbortSignal.timeout(60000) });
   try {
-    if (checkClock) {
-      const device = await vm.exec("cat /sys/devices/system/clockevents/clockevent0/current_device");
-      assert.equal(device.trim(), "pit", "Expected the real-time PIT");
-      const before = performance.now();
-      await vm.exec("sleep 2");
-      assert.ok(performance.now() - before >= 1900, "Guest clock ran too fast");
-    }
+    const device = await vm.exec("cat /sys/devices/system/clockevents/clockevent0/current_device");
+    assert.equal(device.trim(), "pit", "Expected the real-time PIT");
+    // Measure process CPU across the same guest sleep on every restore.
+    // The guest command and its completion also exercise interrupt delivery.
+    const cpu = process.cpuUsage();
+    const before = performance.now();
+    await vm.exec("sleep 2");
+    const sleepMs = Math.round(performance.now() - before);
+    const { user, system } = process.cpuUsage(cpu);
+    assert.ok(sleepMs >= 1900, "Guest clock ran too fast");
     await vm.exec("awk 'BEGIN {print 1}'; echo foo | gzip | wc -c");
     const start = performance.now();
     const result = await vm.exec("awk 'BEGIN {for (i=0;i<10000;i++) x=(x+i)%10007; print x}'");
@@ -32,7 +35,8 @@ async function sample(name, checkClock) {
     const end = performance.now();
     assert.equal(result.trim(), String(9999 * 10000 / 2 % 10007));
     await vm.exec("gzip -dc /tmp/output.gz | cmp - /tmp/input");
-    return { awkMs: Math.round(middle - start), gzipMs: Math.round(end - middle) };
+    return { sleepMs, sleepCpuMs: Math.round((user + system) / 1000),
+      awkMs: Math.round(middle - start), gzipMs: Math.round(end - middle) };
   } finally { await vm.close(); }
 }
 
@@ -44,7 +48,7 @@ try {
   for (let round = 1; round <= 4; round++) {
     const order = Object.keys(builds);
     if (round % 2 === 0) order.reverse();
-    for (const name of order) console.log(JSON.stringify({ round, name, ...await sample(name, round === 1) }));
+    for (const name of order) console.log(JSON.stringify({ round, name, ...await sample(name) }));
   }
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
