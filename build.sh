@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the tinydock image into ./dist
 #
-#   ./build.sh            kernel (if missing) + rootfs + emulator files
+#   ./build.sh            kernel (if missing) + rootfs + cache Bochs
 #   ./build.sh kernel     force a kernel rebuild
 #   ./build.sh rootfs     only rebuild the root filesystem
 #   ./build.sh bundle     pack dist/ into out/tinydock-dist-<version>.tar.zst (release asset)
@@ -14,7 +14,6 @@ KSRC=$TOP/kernel/linux-$KVER
 what=${1:-all}
 
 mkdir -p "$WEB"
-cp "$TOP/rootfs/tinydock.cfg" "$WEB/tinydock.cfg"
 
 build_kernel() {
     if [ ! -d "$KSRC" ]; then
@@ -44,6 +43,8 @@ build_rootfs() {
     docker run --rm --entrypoint apk tinydock-rootfs info -v 2>/dev/null | sort >"$WEB/packages.txt"
     echo ">> converting to TinyEMU 9p layout"
     python3 -I "$TOP/tools/tar2vfsync.py" "$tmp/rootfs.tar" "$WEB/rootfs"
+    # The 9p cache settings must match the tdio binary in this image.
+    cp "$TOP/rootfs/tinydock.cfg" "$WEB/tinydock.cfg"
 }
 
 bundle() {
@@ -91,10 +92,8 @@ EOF
 
 fetch_emulator() {
     node --input-type=module -e '
-        import { distOptions, emulatorEngine, resolveBochs, resolveDist } from "./lib/dist.mjs";
-        const say = console.log;
-        if (emulatorEngine() === "bochs") await resolveBochs({ say });
-        else await resolveDist({ ...distOptions(), explicit: "dist", say });
+        import { resolveBochs } from "./lib/dist.mjs";
+        await resolveBochs({ say: console.log });
     '
 }
 

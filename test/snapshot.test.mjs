@@ -26,9 +26,11 @@ test("refuse missing, JSLinux and incompatible snapshots before boot", t => {
   assert.throws(() => readManifest(dir, version), /ENOENT/);
   const file = path.join(dir, "manifest.json");
   fs.writeFileSync(file, JSON.stringify({ format: 2, docker: false, stateHash: digest("state") }));
-  assert.throws(() => readManifest(dir, version), /format differs\. JSLinux snapshots are no longer supported/);
+  assert.throws(() => readManifest(dir, version), /Recreate the snapshot on Bochs/);
   fs.writeFileSync(file, JSON.stringify({ format: 3, abi: "jslinux-x86_64-wasm-v1" }));
-  assert.throws(() => readManifest(dir, version), /Unsupported snapshot format or ABI/);
+  assert.throws(() => readManifest(dir, version), /Recreate the snapshot on Bochs/);
+  fs.writeFileSync(file, JSON.stringify({ format: 4 }));
+  assert.throws(() => readManifest(dir, version), /^Error: Unsupported snapshot format or ABI$/);
 });
 
 test("Bochs build mismatches explain how to restore a pinned snapshot", async () => {

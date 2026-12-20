@@ -163,11 +163,9 @@ NIC, so MTU stays 1500.
 
 ## Limits
 
-- The emulated CPU has SSE4.2, AVX2 and AVX-512, but doesn't report CMPXCHG16B
-  (`cx16`). glibc requires it for x86-64-v2, so glibc programs built for
-  x86-64-v2 or later fail with "CPU ISA level is lower than required" (e.g. the
-  glibc `busybox` image, RHEL/UBI 9 family). Alpine (musl) images work;
-  Debian and Ubuntu target baseline x86-64 and should too.
+- The emulated CPU is a Haswell Core i7-4770. It covers x86-64-v3 (SSE4.2,
+  CMPXCHG16B, AVX2, BMI2, FMA, MOVBE) but has no AVX-512, so programs built for
+  x86-64-v4 fail; glibc reports "CPU ISA level is lower than required".
 - Guest RAM is at most about 1.75 GiB, the emulator's wasm heap limit.
 - It's an emulator: CPU-heavy work runs hundreds of times slower than native
   (sha256 at about 2 MB/s, gzip at about 0.5 MB/s).
@@ -201,7 +199,7 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 ## Experimental VM snapshots
 
 Run `tinydock` once to cache the VM image and emulator, then exit the guest.
-Tinydock uses tinydock-bochs v0.5.0 with trace linking enabled. Each
+Tinydock uses tinydock-bochs v0.5.1 with trace linking enabled. Each
 snapshot pins its exact emulator build and guest image. For example, to
 restore a v0.4.1 snapshot with its original cached emulator and matching
 guest image, run
@@ -237,7 +235,12 @@ node bin/tinydock.mjs snapshot restore "$HOME/td-pg" -p 5432:25432
 
 Here, host port 5432 connects to port 25432 published by Docker inside the VM.
 Each restore starts from the saved data. Use only trusted, disposable RAM-only
-guests. Snapshots contain secrets. See the [snapshot guide](tools/snapshot-probe.md)
+guests. Snapshots contain secrets. Each restore reseeds the guest kernel's
+random number generator from the host, so two VMs restored from one snapshot
+get different values from `/dev/urandom`. Processes that were already running
+at capture time, such as PostgreSQL or anything using OpenSSL, keep the random
+state they had then. Restart them after restore if they generate keys or
+tokens. See the [snapshot guide](tools/snapshot-probe.md)
 for PostgreSQL login, port mapping, tests and compatibility limits.
 
 Use `tinydock snapshot --help` for storage commands. Native

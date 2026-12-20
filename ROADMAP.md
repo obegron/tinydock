@@ -6,18 +6,29 @@ snapshot aliases and a Testcontainers runner](docs/node-api.md), plus
 for native snapshots.
 The following items are candidates for future releases.
 
-## PostgreSQL fixtures and performance
+## Bochs and fixture performance
 
-The [Effect experiment and improvement plan](docs/effect-postgres.md)
-prioritize the following work.
+The Bochs-only build and packaged restore checks pass. PostgreSQL 14
+can now [initialize without a host Docker seed](docs/effect-postgres.md#1-make-preparation-observable-and-recoverable).
+The [9p cache measurements](docs/snapshot-benchmarks.md#reusing-9p-executable-pages-2026-12-20)
+cover repeated executable loads, snapshot size and restoring Docker guests.
 
-1. Use the new [phase timings and setup markers](docs/node-api.md#snapshot-timings-and-setup-progress)
-   to diagnose PostgreSQL 14 initialization without a host Docker seed.
-2. Measure restore through the first SQL query, then query latency, lock
-   refreshes, clock behavior and resource use under concurrency.
-3. Prototype a scoped Node fixture helper for port allocation, application
-   readiness and reliable cleanup.
-4. Repeat the PostgreSQL comparison with the original test deadlines.
+The [small VM probe](docs/snapshot-benchmarks.md#reclaim-under-guest-memory-pressure-2026-12-20)
+confirmed reclaim and reuse of guest executable pages. The [worker profile](docs/snapshot-benchmarks.md#bochs-cpu-profile-during-overlapping-effect-tests-2026-12-20)
+identified the main CPU loop and trace linking as the largest individual
+sources of WASM samples.
+
+1. **Measure trace linking.** Count hits, misses and returns for timer or
+   event checks in a diagnostic Bochs build. Compare an Alpine workload
+   and overlapping Effect tests. Verify clock drift and idle CPU before
+   shipping any change to dispatch.
+2. **Control allocator differences.** Compare like-for-like snapshots,
+   including the PostgreSQL allocator, across emulator builds. Recheck
+   the original deadlines at three and five concurrent tests. Measure
+   guest faults separately to avoid adding work to timed runs.
+3. **Generalize fixture setup.** Prototype a scoped Node helper for dynamic
+   ports, readiness and cleanup. Verify it with PostgreSQL and a small HTTP
+   service, including cancellation during startup.
 
 ## Privacy and performance
 

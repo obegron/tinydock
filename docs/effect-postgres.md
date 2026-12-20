@@ -620,11 +620,22 @@ with no steps. Before, it was a random 17–875 ms behind the host.
 
 ### 1. Make preparation observable and recoverable
 
-The [timing API and CLI](node-api.md#snapshot-timings-and-setup-progress)
-now report individual phases, markers and setup deadlines. Repeat this
-PostgreSQL 14 preparation with no host Docker access. If setup is still slow,
-measure an image-only checkpoint as a way to retry initialization without
-paying the full import cost again.
+The [fixture builder](../tools/effect-pg/README.md) now supports
+`prepare.mjs --cold DEST`. This path needs the host PostgreSQL client
+and uses the registry and Tinydock layer cache. It initializes the
+database entirely inside the guest. The host checks container state
+after connection failures and requires a successful TCP query within
+five minutes of starting readiness checks.
+
+One run on Bochs v0.5.0 and Node 26.15.1 reached guest Docker at 26 s,
+started importing cached layers at 27 s and finished importing at 132 s.
+The PostgreSQL 14.25 container started at 137 s. The first successful
+query arrived at 190 s and capture completed at 197 s. Other benchmark
+work overlapped part of this run. The same snapshot restored in 727 ms
+and returned its first SQL result at 877 ms in one connection probe.
+The PgMigrator and StartupParameters integration tests passed. An
+image-only checkpoint could save much of the 105 s import on repeated
+initialization experiments.
 
 ### 2. Measure the slow paths before changing the emulator
 

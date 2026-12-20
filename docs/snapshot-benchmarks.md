@@ -1224,3 +1224,205 @@ the large batch 50.07 s. The previous default run passed 253/256 in
 206.18 s. These single runs show similar elapsed time. The concurrency
 limit is an explicit benchmark setting and the original five-way case
 remains open.
+
+#### Docker exec on Bochs v0.5.0 (2026-12-20)
+
+The [exec probe](../tools/effect-pg/exec.mjs) used Node 26.15.1 and three
+fresh restores of the same PostgreSQL 14 Alpine fixture per configuration.
+The second configuration copied the guest Docker CLI and runc to tmpfs and
+bind-mounted the copies over the original executables after each restore.
+The host timed completed requests. The Docker API probe created an attached
+exec, read the start response through EOF and verified the exit code. The
+two exec paths swapped order on the second restore.
+
+| Operation, median ms | Normal guest | Guest with tmpfs copies |
+| --- | ---: | ---: |
+| Copy and mount both binaries | — | 1,266 |
+| Guest shell true | 67 | 55 |
+| Guest docker --version | 1,164 | 435 |
+| Guest docker inspect | 1,205 | 501 |
+| Host Docker API container inspect | 20 | 18 |
+| Guest docker exec pg true | 3,054 | 2,067 |
+| Host Docker API exec (create + start + inspect) | 1,760 | 1,275 |
+| Guest docker exec pg pg_isready over TCP | 3,426 | 2,150 |
+| Host pg_isready over the forwarded port | 71 | 76 |
+
+The host readiness check ran first. The guest probe ran after the exec
+tests. Both target a database already running at capture. Container
+inspection shows liveness only. Use a real application query to confirm
+readiness during initialization.
+
+In a separate guest BusyBox time -v sample, two consecutive docker exec
+calls incurred 3,166 and 3,182 major faults in the CLI on the 9p root.
+After copying just the CLI to tmpfs, both reported zero. These counters
+describe the guest process and exclude dockerd and its runtime processes.
+They do not measure physical disk I/O on the host.
+
+Copying both binaries used 41,292 KiB of guest tmpfs. The copy cost exceeds
+the median saving on a single CLI exec. For repeated commands it can pay
+off, but it also hides subsequent updates to those files. Mounts are
+confined to the disposable benchmark VM. Keep normal boots unchanged.
+The two configurations ran in separate batches, with other setup work
+running on the host. Treat the numbers as a guide to where time goes.
+
+#### Reusing 9p executable pages (2026-12-20)
+
+Linux 6.19.3 accepts a numeric cache mask for 9p. Setting `cache=2`
+on the guest root enables `CACHE_META`. Keeping the inode between
+executions lets Linux reuse the pages it faulted in for the executable.
+The mount still uses direct read and write requests with Bochs's zero
+qid versions. This setting covers the whole 9p root, including libraries.
+It doesn't change the mount options of the Docker data disk or the FUSE
+host share.
+
+One pair of disposable Alpine boots with the same original rootfs and
+kernel isolated the mount option. BusyBox `time -v docker --version`
+measured 1.13, 1.01 and 1.03 seconds with the old settings and 1.56, 0.39
+and 0.39 seconds with metadata caching. The first cold invocation can be
+slower. With the rebuilt guest, dropping caches inside a disposable
+restored VM changed the following measurements.
+
+| Guest measurement | Warm | After dropping caches | Next invocation |
+| --- | ---: | ---: | ---: |
+| Cached memory before invocation, KiB | 13,140 | 812 | 12,688 |
+| Major faults | 7 | 2,943 | 14 |
+| Docker version, ms | 440 | 1,500 | 400 |
+
+The guest can reclaim these pages. No tmpfs copies or bind mounts are
+needed. The emulator creates fresh response files outside the guest
+kernel, so Linux can retain a previous inode for a reused name. In the
+initial experiment, consecutive `tdio get clock` calls returned identical
+timestamps. The updated guest unlinks scratch responses through Linux
+while holding the open file and uses rename for named destinations.
+Rebuild the rootfs and configuration together. Keep the old image for
+existing snapshots that pin it.
+
+The disk smoke test reads a random payload from a host share, writes it
+to the guest data disk, reboots and returns it through the share for
+byte comparison. It also checks repeated clock requests and rewriting
+an executable in place. The packaged restore test covers native, encrypted
+and packed snapshot round trips.
+
+Two independent cold PostgreSQL 14.25 fixtures used the same container
+image, guest package versions, Node 26.15.1 and Bochs v0.5.0. Setup took
+197 s originally and 198 s with the new image. The compressed native
+memory files were 369.3 and 367.5 MB respectively. One capture each
+doesn't establish a size or cold boot improvement.
+
+Each pair ran `latency.mjs SNAPSHOT connect` and `exec.mjs SNAPSHOT 1`
+in separate processes for each image. The original ran first in pairs
+one and three. The second pair reversed the order. The CLI exec always
+preceded the API exec within a restore. Neither image used tmpfs copies.
+
+| Median across three runs, ms | Original | 9p metadata cache |
+| --- | ---: | ---: |
+| Restore in connect probe | 791 | 793 |
+| Restore through first SQL result | 998 | 1,005 |
+| Guest docker --version | 1,289 | 524 |
+| Guest docker inspect | 1,318 | 544 |
+| Guest docker exec pg true | 3,051 | 1,925 |
+| Guest docker exec pg pg_isready | 3,310 | 2,084 |
+| Host Docker API exec | 1,619 | 1,289 |
+
+The guest CLI exec improved consistently across the three pairs. Host
+API exec varied more, including one cached run of 2,272 ms. The SQL
+probe uses the forwarded port and doesn't invoke the guest Docker CLI.
+
+#### Reclaim under guest memory pressure (2026-12-20)
+
+Run `node tools/bochs-cache.mjs` with the rebuilt 9p guest image. Set
+`TD_DIST` to choose another image. The probe creates a temporary 256 MiB
+Alpine VM without a Docker daemon, warms the Docker CLI, saves and restores,
+then fills a separate guest tmpfs. The last allocation depends on available
+guest memory. It releases both allocations before launching the CLI again.
+Command times include the agent round trip. File cache is the guest's
+`Cached` minus `Shmem`, sampled before each command.
+
+Two runs on Bochs v0.5.0 with Node 26.15.1 gave these ranges.
+
+| Stage | Available KiB | File cache KiB | Major faults | Docker version ms |
+| --- | ---: | ---: | ---: | ---: |
+| Warm restore | 222,600–222,608 | 13,088–13,092 | 11–15 | 518–559 |
+| 200 MiB in tmpfs | 21,944–22,316 | 13,172–13,192 | 11–16 | 500–504 |
+| Peak pressure | 8,156–10,092 | 9,256–10,192 | — | — |
+| After release | 226,972–227,200 | 9,260–10,192 | 743–819 | 699–756 |
+| Repeat | 219,356–219,492 | 12,552–13,164 | 8–12 | 483–499 |
+
+Linux reclaimed 771 and 1,035 file pages without an OOM kill. The first
+command after release faulted pages back in. The next one reused them.
+The reclaim count covers all guest files. This probe measures guest memory
+reuse and doesn't establish a reduction in host RSS or WASM heap size.
+
+#### Bochs CPU profile during overlapping Effect tests (2026-12-20)
+
+The [profile procedure](../tools/effect-pg/README.md#guest-faults-and-wasm-samples)
+used the v0.5.0 source, Emscripten 4.0.10, Node 26.15.1 and a fresh cold
+PostgreSQL 14.25 musl fixture. Adding a symbol map changed the function
+order. The probe rejected a release profile against this build. A second
+capture used the exact symbol build for both preparation and restoration.
+
+With five tests active at peak, PgConnection and SqlEventJournal gave
+26,845 WASM self samples under Bochs scheduler ticks across all workers.
+The table includes the five busiest functions and page invalidation.
+
+| Function | Samples | Share |
+| --- | ---: | ---: |
+| CPU loop | 3,487 | 12.99% |
+| Trace linking | 2,617 | 9.75% |
+| 64-bit load (MOV_GqEqM) | 1,827 | 6.81% |
+| 64-bit store (MOV_EqGqM) | 1,127 | 4.20% |
+| fetchDecode64 | 888 | 3.31% |
+| TLB_invlpg | 437 | 1.63% |
+
+The profiled run passed 48/58 with ten five-second timeouts. These shares
+describe work completed before cancellation and exclude JavaScript and
+restore outside the scheduler. They include inlined routines. The CPU
+loop and trace linking together account for 22.74% of these samples.
+That percentage cannot predict a speedup. Before changing dispatch,
+count attempted links, hits, misses and exits for events or timer checks.
+Keep the guest clock and invalidation behavior covered by regression tests.
+
+#### PostgreSQL allocator and journal timeouts (2026-12-20)
+
+The earlier 256/256 concurrency-three result used a seeded jemalloc
+fixture. The latest cold fixture used the Alpine image's musl allocator.
+A preliminary run of SqlEventJournal at concurrency three passed 11/11
+on the seeded fixture and 8/11 on each of two cold musl fixtures, one
+with 9p metadata caching and one without. Those runs overlapped other
+setup work and changed more than one variable.
+
+For a closer comparison, both fixtures below used cold initialization,
+the 9p metadata cache, Bochs v0.5.0, Node 26.15.1 and the same base
+PostgreSQL 14.25 Alpine image. The jemalloc variant installed the package
+in a derived container image and verified it in a running backend.
+Two pairs ran in opposite order at concurrency three with
+`TD_PG_FAULTS=1 TD_PG_LONG_TIMEOUTS=1`. Every run completed all 11
+SqlEventJournal cases. Faults are summed over the two VMs per run.
+
+| Run order | Allocator | Guest page faults | Major faults | File duration |
+| --- | --- | ---: | ---: | ---: |
+| 1 | jemalloc | 14,493 | 0 | 11.26 s |
+| 2 | musl | 52,875 | 0 | 18.03 s |
+| 3 | musl | 51,996 | 0 | 17.66 s |
+| 4 | jemalloc | 15,463 | 0 | 12.24 s |
+
+The difference is in minor faults. The 9p executable cache addresses a
+different cost. Both VMs also run the guest kernel, Docker and the agent.
+These counters cannot attribute all the faults to a specific allocator
+function. Keep the upstream image as the default for Docker comparisons
+and record the allocator with every fixture.
+
+Separate runs of PgConnection and SqlEventJournal used the original
+deadlines with the fault probe and profiler disabled. Each row represents
+one run on the published Bochs build with the same cold fixtures.
+
+| Allocator | Concurrency | Passed | Elapsed |
+| --- | ---: | ---: | ---: |
+| jemalloc | 3 | 58/58 | 26.83 s |
+| jemalloc | 5 | 56/58 | 26.64 s |
+| musl | 5 | 48/58 | 31.32 s |
+| musl | 3 | 55/58 | 33.92 s |
+
+All failures were five-second timeouts. With jemalloc at five, UNLISTEN
+took 5.01 s and concurrent migration took 5.61 s including cancellation.
+The three-way result applies to this subset. The full suite was not rerun.
