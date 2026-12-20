@@ -5,18 +5,25 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { VM } from "../lib/vm.mjs";
+import { BOCHS_FILES } from "../lib/dist.mjs";
 
-// These fixtures supply minimal JSLinux glue and test its pinned WASM.
-process.env.TINYDOCK_EMULATOR = "jslinux";
+// These fixtures replace the Bochs glue with a minimal script.
+function fixture(t, script) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-vm-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const distDir = path.join(root, "dist"), bochsDir = path.join(root, "bochs");
+  fs.mkdirSync(distDir);
+  fs.mkdirSync(bochsDir);
+  fs.writeFileSync(path.join(distDir, "tinydock.cfg"), 'kernel: "kernel", cmdline: "", fs0: { file: "rootfs" }');
+  fs.writeFileSync(path.join(distDir, "kernel"), "");
+  for (const name of BOCHS_FILES) fs.writeFileSync(path.join(bochsDir, name), "");
+  fs.writeFileSync(path.join(bochsDir, "bochs.js"), script);
+  return { distDir, bochsDir };
+}
 
 function startWorker(t, script) {
-  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-vm-"));
-  fs.writeFileSync(path.join(distDir, "x86_64emu-wasm.js"), script);
-  const vm = new VM({ distDir }).start();
-  t.after(async () => {
-    await vm.terminate();
-    fs.rmSync(distDir, { recursive: true, force: true });
-  });
+  const vm = new VM(fixture(t, script)).start();
+  t.after(() => vm.terminate());
   return vm;
 }
 
@@ -75,10 +82,9 @@ test("snapshot resume commands require guest support and stay separate from shel
 
 test("a restore compiles only the pinned emulator build", async (t) => {
   const { SnapshotVM } = await import("../lib/snapshot/runtime.mjs");
-  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-vm-"));
-  t.after(() => fs.rmSync(distDir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(distDir, "x86_64emu-wasm.wasm"), "\0asm\x01\0\0\0");
-  const vm = new SnapshotVM({ distDir, manifest: { docker: false }, restoreDir: "fixture" });
-  assert.throws(() => vm.start(), /Unsupported emulator build \(x86_64emu-wasm\.wasm\)/);
+  const { distDir, bochsDir } = fixture(t, "");
+  const vm = new SnapshotVM({ distDir, manifest: { docker: false, emulator: "0".repeat(64) }, restoreDir: "fixture" });
+  vm.opts.bochsDir = bochsDir;
+  assert.throws(() => vm.start(), /Incompatible snapshot: emulator differs/);
   assert.equal(vm.worker, undefined);
 });

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { generateKey, encrypt, decrypt } from "tinydock";
-import { abi, identity, sha } from "../lib/snapshot/format.mjs";
+import { bochsAbi as abi, digest, identity, sha } from "../lib/snapshot/format.mjs";
 
 const block = 1 << 20;
 async function fixture(t) {
@@ -23,7 +23,7 @@ async function fixture(t) {
   });
   const m = { format: 3, abi, codec: "v8-zstd-v1", node: process.version, arch: process.arch,
     platform: process.platform, title: "sensitive title", docker: false, ip: "", heap: 4 * block,
-    emulator: "a".repeat(64), image: "b".repeat(64), stateHash: sha("s"), memoryHash: sha("m"), blobs };
+    emulatorFiles: [["bochs.wasm", "c".repeat(64)]], emulator: digest(JSON.stringify([["bochs.wasm", "c".repeat(64)]])), image: "b".repeat(64), stateHash: sha("s"), memoryHash: sha("m"), blobs };
   m.id = identity(m);
   const index = Buffer.from(JSON.stringify(m, null, 2));
   fs.writeFileSync(source + "/manifest.json", index);
@@ -378,7 +378,7 @@ test("TDSEAL01 reads an independent Python cryptography reference export", async
     fs.writeFileSync(dir + "/" + role + ".enc", Buffer.from(bytes, "base64"));
   }
   const result = await decrypt(dir, dir + "/out", { keyFile });
-  assert.equal(result.revision, "sha256:f02ba681f0565d1641b98daf1ab8d96cce54ee59bd0e59a3475a31b5cc87ecbc");
+  assert.equal(result.revision, "sha256:a3d0d327e10d844f26c3aa27ff0ee616c5cbf0799394fb5213b7d2fe06358682");
   for (const role of ["state", "memory"]) {
     assert.equal(fs.readFileSync(result.path + "/" + role, "utf8"), role);
   }

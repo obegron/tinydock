@@ -77,9 +77,8 @@ the complete corresponding source code for the GPL-licensed software in this
 image on request, for no more than the cost of distribution. Open an issue at
 https://github.com/obegron/tinydock/issues to request it.
 
-Tinydock downloads the emulator separately. The default is tinydock-bochs
-(https://github.com/obegron/tinydock-bochs). The optional JSLinux emulator
-comes from https://bellard.org/jslinux/.
+Tinydock downloads the emulator, tinydock-bochs, separately
+(https://github.com/obegron/tinydock-bochs).
 EOF
     mkdir -p "$TOP/out"
     out="$TOP/out/tinydock-dist-$version.tar.zst"

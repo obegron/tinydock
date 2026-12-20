@@ -20,22 +20,22 @@ test("image hashing covers short final reads without including bytes from earlie
   }
 });
 
-test("refuse incompatible or incomplete snapshots before boot", t => {
+test("refuse missing, JSLinux and incompatible snapshots before boot", t => {
   const dir = temporaryDirectory(t);
-  const version = { format: 2, node: process.version, emulator: "emulator", image: "image" };
-  const manifest = { ...version, docker: false, stateHash: digest("state") };
+  const version = { format: 3, node: process.version, emulator: "a".repeat(64), image: "image" };
   assert.throws(() => readManifest(dir, version), /ENOENT/);
-  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest));
-  assert.deepEqual(readManifest(dir, version), manifest);
-  for (const key of Object.keys(version)) {
-    assert.throws(() => readManifest(dir, { ...version, [key]: "other" }), /Incompatible snapshot/);
-  }
+  const file = path.join(dir, "manifest.json");
+  fs.writeFileSync(file, JSON.stringify({ format: 2, docker: false, stateHash: digest("state") }));
+  assert.throws(() => readManifest(dir, version), /format differs\. JSLinux snapshots are no longer supported/);
+  fs.writeFileSync(file, JSON.stringify({ format: 3, abi: "jslinux-x86_64-wasm-v1" }));
+  assert.throws(() => readManifest(dir, version), /Unsupported snapshot format or ABI/);
 });
 
-test("legacy snapshots identify the explicit JSLinux fallback", async () => {
-  const { checkCompatibility, emulator } = await import("../lib/snapshot/format.mjs");
-  const manifest = { emulator: digest(JSON.stringify(emulator)) };
-  assert.throws(() => checkCompatibility(manifest, { emulator: digest("bochs") }), /TINYDOCK_EMULATOR=jslinux/);
+test("Bochs build mismatches explain how to restore a pinned snapshot", async () => {
+  const { bochsAbi, checkCompatibility } = await import("../lib/snapshot/format.mjs");
+  const saved = { abi: bochsAbi, emulator: digest("previous") };
+  assert.throws(() => checkCompatibility(saved, { emulator: digest("current") }), /TINYDOCK_BOCHS_DIR/);
+  assert.throws(() => checkCompatibility(saved, { image: digest("changed") }), /^Error: Incompatible snapshot: image differs$/);
 });
 
 test("reject altered snapshot state and compressed memory blocks", t => {

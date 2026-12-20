@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { emulatorEngine, localBochs } from "../lib/dist.mjs";
+import { localBochs } from "../lib/dist.mjs";
 
 const port = process.argv[2];
 assert.match(port || "", /^\d{1,5}$/);
@@ -25,7 +25,7 @@ if (s3) {
 const repo = s3 ? "s3://tinydock/tests/" + randomUUID() : `oci://127.0.0.1:${port}/tinydock/${randomUUID()}`;
 const target = s3 ? repo : repo + ":test";
 // Isolate the snapshot cache while retaining the installed emulator.
-if (emulatorEngine() === "bochs") process.env.TINYDOCK_BOCHS_DIR = localBochs();
+process.env.TINYDOCK_BOCHS_DIR = localBochs();
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-store-test-"));
 const native = path.join(home, "native");
 const layout = "oci-layout://" + path.join(home, "layout");

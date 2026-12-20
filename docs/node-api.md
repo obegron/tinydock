@@ -11,9 +11,7 @@ credentials and random state. Commands run as root in the guest. Keep the
 same Node version, platform, architecture, VM image and emulator for save
 and restore. Image lookup works offline. Pass `dist` or set `TD_DIST` to
 choose a specific image directory. Set `TINYDOCK_BOCHS_DIR` to use a local
-Bochs build. For snapshots captured with JSLinux, set
-`TINYDOCK_EMULATOR=jslinux` before starting Node and keep the original
-emulator files in the image directory.
+Bochs build.
 
 ## Save once and restore for each test
 

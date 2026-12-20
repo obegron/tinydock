@@ -4,12 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { emulatorEngine, localDist, resolveDist } from "../lib/dist.mjs";
+import { checkEmulator, localDist, resolveDist } from "../lib/dist.mjs";
 
-test("Bochs is the default and JSLinux requires explicit selection", () => {
-  assert.equal(emulatorEngine({}), "bochs");
-  assert.equal(emulatorEngine({ TINYDOCK_EMULATOR: "jslinux" }), "jslinux");
-  assert.throws(() => emulatorEngine({ TINYDOCK_EMULATOR: "unknown" }), /unknown TINYDOCK_EMULATOR/);
+test("Bochs is the only emulator and a leftover JSLinux setting fails loudly", () => {
+  checkEmulator({});
+  checkEmulator({ TINYDOCK_EMULATOR: "bochs" });
+  assert.throws(() => checkEmulator({ TINYDOCK_EMULATOR: "jslinux" }), /only runs on Bochs/);
 });
 
 test("offline image lookup uses the package build or the exact release cache", async t => {
@@ -20,8 +20,7 @@ test("offline image lookup uses the package build or the exact release cache", a
   const build = path.join(root, "dist");
   function image(dir) {
     fs.mkdirSync(path.join(dir, "rootfs"), { recursive: true });
-    for (const name of ["tinydock.cfg", "kernel-tinydock.bin", "rootfs/head",
-      "x86_64emu-wasm.js", "x86_64emu-wasm.wasm"]) fs.writeFileSync(path.join(dir, name), "");
+    for (const name of ["tinydock.cfg", "kernel-tinydock.bin", "rootfs/head"]) fs.writeFileSync(path.join(dir, name), "");
   }
   image(path.join(options.cacheBase, "1.0.0"));
   fs.mkdirSync(build);

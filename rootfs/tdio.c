@@ -1,5 +1,5 @@
 /*
- * tdio: fast host <-> guest I/O for tinydock, through the JSLinux 9p ".fscmd"
+ * tdio: fast host <-> guest I/O for tinydock, through the TinyEMU 9p ".fscmd"
  * channel instead of the (slow, CPU-bound) emulated network.
  *
  * The emulator's 9p server implements a command file, /.fscmd. Writing
@@ -25,6 +25,11 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <linux/nbd.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <net/ethernet.h>
+#include <netpacket/packet.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -266,6 +271,56 @@ static void agent_job(const char *job, const char *id)
     unlink(abs);
 }
 
+/* Announce the retained lease to the new relay without starting BusyBox.
+ * SOCK_DGRAM supplies the Ethernet header. Use byte arrays for the fixed
+ * Ethernet/IPv4 ARP payload so the wire format needs no packed accesses. */
+static int announce_lease(void)
+{
+    struct arp {
+        uint8_t header[8], sender_mac[6], sender_ip[4], target_mac[6], target_ip[4];
+    } request = {
+        .header = { 0, 1, 8, 0, 6, 4, 0, 1 },
+        .sender_ip = { 10, 0, 2, 15 }, .target_ip = { 10, 0, 2, 2 }
+    }, reply;
+    struct sockaddr_ll dst = {
+        .sll_family = AF_PACKET, .sll_protocol = htons(ETH_P_ARP), .sll_halen = ETH_ALEN
+    }, src;
+    struct ifreq iface = { .ifr_name = "eth0" };
+    int fd = socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, dst.sll_protocol);
+    if (fd < 0) return 1;
+    int rc = 1;
+    if (ioctl(fd, SIOCGIFINDEX, &iface)) goto out;
+    dst.sll_ifindex = iface.ifr_ifindex;
+    if (ioctl(fd, SIOCGIFADDR, &iface)) goto out;
+    if (memcmp(&((struct sockaddr_in *)&iface.ifr_addr)->sin_addr, request.sender_ip, 4)) goto out;
+    if (ioctl(fd, SIOCGIFHWADDR, &iface)) goto out;
+    memcpy(request.sender_mac, iface.ifr_hwaddr.sa_data, ETH_ALEN);
+    memset(dst.sll_addr, 0xff, ETH_ALEN);
+    if (sendto(fd, &request, sizeof(request), 0, (struct sockaddr *)&dst, sizeof(dst))
+        != sizeof(request)) goto out;
+
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    double deadline = now_ms(CLOCK_MONOTONIC) + 1000;
+    for (;;) {
+        int left = (int)(deadline - now_ms(CLOCK_MONOTONIC));
+        if (left <= 0 || poll(&pfd, 1, left) <= 0) break;
+        socklen_t len = sizeof(src);
+        ssize_t n = recvfrom(fd, &reply, sizeof(reply), MSG_DONTWAIT, (struct sockaddr *)&src, &len);
+        if (n < 0) break;
+        if (n == sizeof(reply) && src.sll_ifindex == dst.sll_ifindex &&
+            !memcmp(reply.header, request.header, 7) && reply.header[7] == 2 &&
+            !memcmp(reply.sender_ip, request.target_ip, 4) &&
+            !memcmp(reply.target_ip, request.sender_ip, 4) &&
+            !memcmp(reply.target_mac, request.sender_mac, ETH_ALEN)) {
+            rc = 0;
+            break;
+        }
+    }
+out:
+    close(fd);
+    return rc;
+}
+
 /* Only restore uses these synchronous jobs. Keep the same network checks
  * as lib/snapshot/network.mjs and let the launcher fall back to the full
  * shell script on any mismatch, failed clock step or missing ARP reply. */
@@ -301,20 +356,7 @@ static int resume_guest(int network)
     fclose(f);
     if (!ok) return 1;
 
-    signal(SIGCHLD, SIG_DFL);
-    pid_t pid = fork();
-    if (pid == 0) {
-        execl("/bin/busybox", "arping", "-q", "-f", "-I", "eth0", "-s",
-              "10.0.2.15", "-c", "1", "-w", "1", "10.0.2.2", (char *)NULL);
-        _exit(126);
-    }
-    int status;
-    pid_t done = -1;
-    if (pid > 0) {
-        do { done = waitpid(pid, &status, 0); } while (done < 0 && errno == EINTR);
-    }
-    signal(SIGCHLD, SIG_IGN);
-    return done <= 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+    return announce_lease();
 }
 
 static int cmd_agent(const char *poll)

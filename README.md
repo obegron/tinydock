@@ -43,7 +43,7 @@ launcher (Node)
            /share    --share directory, FUSE-mounted at /mnt/host by `tdio share`
 ```
 
-On JSLinux the guest network path measured about 1.2 MiB/s. Bulk data goes another way. The emulator's 9p
+The emulated network is CPU-bound (about 1.2 MiB/s when measured), so bulk data goes another way. The emulator's 9p
 server has a command file (`/.fscmd`) that makes the emulator itself issue an
 HTTP request and store the reply in a guest file. In Node, the launcher answers
 those requests in-process, which gives a host↔guest pipe of about 30 MB/s.
@@ -138,8 +138,8 @@ in-VM path, because `docker load` can't record repo digests.
 
 ## Numbers
 
-For current results see [Bochs measurements](#emulator-selection).
-The following baseline used JSLinux on a desktop Linux host with Node 26.
+For current results see [Bochs measurements](#emulator).
+The following baseline used the retired JSLinux engine on a desktop Linux host with Node 26.
 
 | | |
 |---|---|
@@ -201,9 +201,16 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 ## Experimental VM snapshots
 
 Run `tinydock` once to cache the VM image and emulator, then exit the guest.
-**Existing JSLinux snapshots** require `TINYDOCK_EMULATOR=jslinux`.
-A snapshot also pins its Bochs build. Snapshots saved with an earlier
-tinydock-bochs release need `TINYDOCK_BOCHS_DIR` pointing at that release.
+Tinydock uses tinydock-bochs v0.5.0 with trace linking enabled. Each
+snapshot pins its exact emulator build and guest image. For example, to
+restore a v0.4.1 snapshot with its original cached emulator and matching
+guest image, run
+
+```sh
+TINYDOCK_BOCHS_DIR="$HOME/.cache/tinydock/bochs/0.4.1" \
+  tinydock snapshot restore ./old-snapshot --dist /path/to/original/dist --exec 'uname -a'
+```
+
 To move a fixture to Bochs or a new Bochs release, repeat its setup and save a new snapshot. Use a new
 directory for each save. The following commands create a file inside the
 guest and read it back twice. Each restore starts from the saved state.
@@ -235,8 +242,7 @@ for PostgreSQL login, port mapping, tests and compatibility limits.
 
 Use `tinydock snapshot --help` for storage commands. Native
 snapshots can be inspected, verified and copied without booting the guest. The
-[storage guide](docs/oci-snapshots.md) covers migration from format 2,
-local OCI layouts and digest-pinned transfers through OCI registries and
+[storage guide](docs/oci-snapshots.md) covers local OCI layouts and digest-pinned transfers through OCI registries and
 [S3-compatible storage](docs/oci-snapshots.md#s3-compatible-storage).
 
 For related local captures, [experimental snapshot packs](docs/oci-snapshots.md#direct-restore-from-local-packs)
@@ -297,7 +303,7 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
 
 ## Emulator notes
 
-- **Kernel**: Linux 6.19.3, matching Bellard's own. It's built for the
+- **Kernel**: Linux 6.19.3, built for the
   emulator (virtio-pci, 9p root, hvc console, no ACPI/SMP/modules). It adds the
   BPF syscall, seccomp, veth, bridge, netfilter and NBD.
 - **No 9p ACLs**: the emulator's 9p server has no xattrs. With
@@ -310,9 +316,9 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
   and falls back to the RTC if needed.
 - **NBD**: `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
   it read-only. A read-write holder blocks mounting, because `BLK_DEV_WRITE_MOUNTED` is off.
-- **`.fscmd`**: on JSLinux, reads fail with ENODATA or return nothing until
-  the request completes, so `tdio` polls. Bochs holds the read until the reply
-  is ready, so the first read returns it.
+- **`.fscmd`**: the 9p server holds a read of `/.fscmd` until the request
+  completes, so `tdio` sleeps in the kernel instead of polling. It falls back
+  to polling only when all 16 hold slots are busy.
 - **Idle**: on Bochs, a halted guest returns to the host until its next
   PIT or RTC timer is due, and the worker sleeps that long. Console input,
   packets, fetch completions and agent jobs wake it early. An idle restored
@@ -322,43 +328,40 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
   also forwards the body of hijacked requests (`exec start`), which Node parses
   separately from the upgraded socket.
 
-### Emulator selection
+### Emulator
 
-The default Bochs build uses TinyEMU's VirtIO and 9p code. Both engines
-boot the same kernel and root filesystem. Snapshots require the exact engine
-and build used at capture. Snapshot commands run offline, so launch the
-selected engine once before using them.
+Tinydock runs on [tinydock-bochs](https://github.com/obegron/tinydock-bochs),
+an open Bochs x86_64 build for WebAssembly that uses TinyEMU's VirtIO and 9p
+code. Snapshots require the exact build used at capture. Snapshot commands run
+offline, so launch tinydock once to cache the pinned release.
 
-To run Fabrice Bellard's [JSLinux](https://bellard.org/jslinux/) engine
-and restore an older fixture, use the same environment for both commands.
-
-```sh
-export TINYDOCK_EMULATOR=jslinux
-tinydock --no-docker  # downloads the legacy emulator if missing, then exit the guest
-tinydock snapshot restore ./old-fixture
-unset TINYDOCK_EMULATOR
-```
+The earlier JSLinux engine was retired on 2026-12-20, along with format 2
+snapshots and `snapshot migrate`. Recreate snapshots from that engine on Bochs.
 
 On 2026-12-20, Docker was ready in 28 s on Bochs (32 s with a new
 `--disk`). A host-side Alpine pull took 7.5 s. Restoring a Docker snapshot
 with Alpine took 0.6 s to reach API readiness. Published ports, `--share`
 and `--disk` worked.
 
-The Effect PostgreSQL fixture (`tools/effect-pg`, jemalloc) ran back to
-back on the same host.
+Before retiring JSLinux, both engines ran the same Docker setup on
+2026-12-20, from a fresh boot to postgres:14-alpine running (Node 26.15.1,
+tinydock-bochs 0.5.0). Write times are 4,000 rows in 200-row INSERTs and
+include about 3.1 s of `docker exec` overhead.
 
 | Measurement | Bochs | JSLinux |
 | --- | ---: | ---: |
-| Restore | 1.04 s | 1.03 s |
-| First SQL result from launch | 1.22 s | 1.22 s |
-| 4,000-row write | 2.8–3.1 s | 2.9–3.1 s |
-| Full suite | 269 s | 246 s |
-| Timing failures | 6 | 5 |
+| Boot to guest ready | 26 s | 26 s |
+| Setup with two PostgreSQL servers and a jemalloc build | 5.6 min | did not finish in 30 min |
+| One PostgreSQL server, no jemalloc | — | not ready 20 min after the image import |
+| 4,000-row write, musl | 4.4–4.6 s | — |
+| 4,000-row write, jemalloc | 4.5–5.3 s | — |
+| Restore | 0.81 s | — |
+| Idle agent CPU in the guest | 0% (held 9p read) | 17–43% (polling) |
 
 ## License
 
 The code in this repository uses the MIT license (see `LICENSE`). The
 separately downloaded Bochs release includes its LGPL and TinyEMU MIT
-notices. The optional JSLinux emulator comes directly from bellard.org.
+notices.
 The kernel and root filesystem contain GPL software (Linux, BusyBox, e2fsprogs) and Apache-2.0 software
 (Docker, containerd, runc) under their own licenses.

@@ -14,8 +14,7 @@ with Zstandard support. Snapshot commands look for a build in the package's
 `dist/` directory, then the release image cached by a normal first launch
 under `~/.cache/tinydock/dist/<version>`. They never download an image.
 Use `--dist DIR` to override `TD_DIST` for one command. Launch tinydock once
-to cache Bochs, or point `TINYDOCK_BOCHS_DIR` at a local build. Use
-`TINYDOCK_EMULATOR=jslinux` for existing JSLinux snapshots.
+to cache Bochs, or point `TINYDOCK_BOCHS_DIR` at a local build.
 
 ```sh
 node tools/snapshot.mjs save "$HOME/td-docker" --docker
@@ -126,25 +125,29 @@ Bochs captures between CPU slices once the agent poll is the only pending
 request. The snapshot stores WASM memory in 4 MiB Zstandard blocks, along
 with the stack pointer, clock, open file descriptors and poll continuation.
 Restore skips boot, loads memory into a fresh instance, restores the open
-files and reconnects the poll to the job queue. The optional JSLinux
-adapter also saves its scheduled callbacks and JavaScript filesystem buffers.
+files and reconnects the poll to the job queue.
 
 The guest receives the clock sync command
 through that poll. A new Node process resets performance.now(). The
 worker offsets the emulator's monotonic clock to resume at capture time.
 Without this correction the guest waited almost the entire previous process
-uptime before responding. The launcher also refreshes guest wall time and
-sends an ARP request to the default gateway so the fresh relay learns
-the guest's MAC and IP. The DHCP client continues its normal renewal
-schedule. Custom network settings or a failed ARP probe trigger immediate
-DHCP renewal instead.
+uptime before responding. The launcher also refreshes guest wall time.
+On the default network the guest agent checks the retained configuration
+and sends an ARP request to the gateway so the fresh relay learns the
+guest's MAC and IP. The agent waits up to one second for a matching reply
+on eth0. The socket lives inside the guest and needs no host privileges.
+If the probe fails or the snapshot lacks direct resume support, the launcher
+runs the shell checks and BusyBox arping. If those fail, or the network
+uses custom settings, the guest renews DHCP immediately. Otherwise the
+DHCP client keeps its normal schedule.
 
 ## Limits
 
 - The format depends on a specific emulator build and private Emscripten
   interfaces. The tool checks the emulator, kernel, configuration, root
   filesystem, Node version, platform and architecture. Keep the original
-  distribution available. Legacy format 2 remains readable and can be migrated.
+  distribution available. Snapshots from the retired JSLinux engine, including
+  format 2, are no longer readable.
 - No persistent disks, host shares, in-flight transfers or existing network
   connections are restored. Take snapshots only when applications are idle.
 - Restores duplicate kernel identity, random generator state and application

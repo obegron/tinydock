@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { encode } from "../lib/snapshot/codec.mjs";
-import { digest, emulator, sha } from "../lib/snapshot/format.mjs";
+import { digest, sha } from "../lib/snapshot/format.mjs";
 import { envelope } from "../lib/snapshot/oci.mjs";
 
 test("cached operations use the exact bytes verified against their S3 or OCI pin", async t => {
@@ -25,10 +25,11 @@ test("cached operations use the exact bytes verified against their S3 or OCI pin
   fs.unlinkSync(cache);
   ensureCache();
 
-  const state = { size: 65536, stack: 42, next: 2, nextFile: 2, files: {},
-    timers: [[7, 101, 2]], monotonic: 100, poll: { handle: 1, arg: 5, callback: 12 } };
+  const state = { engine: "bochs", size: 65536, stack: 42, next: 2, monotonic: 100, fds: [],
+    poll: { handle: 1, arg: 5, callback: 12 } };
+  const emulatorFiles = [["bochs.wasm", "c".repeat(64)]];
   const manifest = encode(home, { node: process.version, arch: process.arch, platform: process.platform,
-    emulator: digest(JSON.stringify(emulator)), image: "b".repeat(64), docker: false, ip: "" },
+    emulatorFiles, emulator: digest(JSON.stringify(emulatorFiles)), image: "b".repeat(64), docker: false, ip: "" },
     state, (_, length) => Buffer.alloc(length));
   const index = Buffer.from(JSON.stringify(manifest));
   const originalOpen = fs.openSync, originalClose = fs.closeSync;
