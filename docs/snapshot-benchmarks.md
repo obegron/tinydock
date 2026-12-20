@@ -1264,3 +1264,66 @@ off, but it also hides subsequent updates to those files. Mounts are
 confined to the disposable benchmark VM. Keep normal boots unchanged.
 The two configurations ran in separate batches, with other setup work
 running on the host. Treat the numbers as a guide to where time goes.
+
+#### Reusing 9p executable pages (2026-12-20)
+
+Linux 6.19.3 accepts a numeric cache mask for 9p. Setting `cache=2`
+on the guest root enables `CACHE_META`. Keeping the inode between
+executions lets Linux reuse the pages it faulted in for the executable.
+The mount still uses direct read and write requests with Bochs's zero
+qid versions. This setting covers the whole 9p root, including libraries.
+It doesn't change the mount options of the Docker data disk or the FUSE
+host share.
+
+One pair of disposable Alpine boots with the same original rootfs and
+kernel isolated the mount option. BusyBox `time -v docker --version`
+measured 1.13, 1.01 and 1.03 seconds with the old settings and 1.56, 0.39
+and 0.39 seconds with metadata caching. The first cold invocation can be
+slower. With the rebuilt guest, dropping caches inside a disposable
+restored VM changed the following measurements.
+
+| Guest measurement | Warm | After dropping caches | Next invocation |
+| --- | ---: | ---: | ---: |
+| Cached memory before invocation, KiB | 13,140 | 812 | 12,688 |
+| Major faults | 7 | 2,943 | 14 |
+| Docker version, ms | 440 | 1,500 | 400 |
+
+The guest can reclaim these pages. No tmpfs copies or bind mounts are
+needed. The emulator creates fresh response files outside the guest
+kernel, so Linux can retain a previous inode for a reused name. In the
+initial experiment, consecutive `tdio get clock` calls returned identical
+timestamps. The updated guest unlinks scratch responses through Linux
+while holding the open file and uses rename for named destinations.
+Rebuild the rootfs and configuration together. Keep the old image for
+existing snapshots that pin it.
+
+The disk smoke test reads a random payload from a host share, writes it
+to the guest data disk, reboots and returns it through the share for
+byte comparison. It also checks repeated clock requests and rewriting
+an executable in place. The packaged restore test covers native, encrypted
+and packed snapshot round trips.
+
+Two independent cold PostgreSQL 14.25 fixtures used the same container
+image, guest package versions, Node 26.15.1 and Bochs v0.5.0. Setup took
+197 s originally and 198 s with the new image. The compressed native
+memory files were 369.3 and 367.5 MB respectively. One capture each
+doesn't establish a size or cold boot improvement.
+
+Each pair ran `latency.mjs SNAPSHOT connect` and `exec.mjs SNAPSHOT 1`
+in separate processes for each image. The original ran first in pairs
+one and three. The second pair reversed the order. The CLI exec always
+preceded the API exec within a restore. Neither image used tmpfs copies.
+
+| Median across three runs, ms | Original | 9p metadata cache |
+| --- | ---: | ---: |
+| Restore in connect probe | 791 | 793 |
+| Restore through first SQL result | 998 | 1,005 |
+| Guest docker --version | 1,289 | 524 |
+| Guest docker inspect | 1,318 | 544 |
+| Guest docker exec pg true | 3,051 | 1,925 |
+| Guest docker exec pg pg_isready | 3,310 | 2,084 |
+| Host Docker API exec | 1,619 | 1,289 |
+
+The guest CLI exec improved consistently across the three pairs. Host
+API exec varied more, including one cached run of 2,272 ms. The SQL
+probe uses the forwarded port and doesn't invoke the guest Docker CLI.

@@ -135,10 +135,23 @@ static int write_full(int fd, const void *buf, size_t len)
     return 0;
 }
 
-/* Read a 9p file produced by an xhr into buf; returns its size or -1. */
-static ssize_t slurp(const char *abs, void *buf, size_t max)
+/* The emulator replaces responses outside the Linux VFS. With 9p
+ * metadata caching a second open can still find the old inode. Unlink
+ * reusable scratch responses through Linux while the fd holds the data. */
+static int open_response(const char *abs)
 {
     int fd = open(abs, O_RDONLY);
+    if (fd >= 0 && unlink(abs) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* Consume a 9p response into buf; return its size or -1. */
+static ssize_t slurp(const char *abs, void *buf, size_t max)
+{
+    int fd = open_response(abs);
     ssize_t total = 0, n;
     if (fd < 0)
         return -1;
@@ -180,7 +193,6 @@ static int cmd_cat(const char *path, size_t chunk)
         if ((size_t)n < chunk)
             break;
     }
-    unlink(abs);
     free(buf);
     return 0;
 }
@@ -205,7 +217,7 @@ static int cmd_clock(double min_step_ms)
     int rc = fscmd_xhr("clock", NULL, rel);
     double rtt = now_ms(CLOCK_MONOTONIC) - start;
     ssize_t n = rc == 0 ? slurp(abs, buf, sizeof(buf) - 1) : -1;
-    unlink(abs);
+    if (rc) unlink(abs);
     if (n <= 0)
         return 1;
     buf[n] = 0;
@@ -407,7 +419,16 @@ static int cmd_agent(const char *poll)
 
 static int cmd_get(const char *path, const char *out_rel)
 {
-    return fscmd_xhr(path, NULL, out_rel) == 0 ? 0 : 1;
+    /* Publish through the VFS so a cached destination is replaced too. */
+    char rel[256], abs[256], dest[4096];
+    if (snprintf(dest, sizeof(dest), "/%s", out_rel) >= (int)sizeof(dest))
+        return 1;
+    setup_workdir("get", rel, abs, sizeof(rel));
+    if (fscmd_xhr(path, NULL, rel) || rename(abs, dest)) {
+        unlink(abs);
+        return 1;
+    }
+    return 0;
 }
 
 static int cmd_post(const char *path)
@@ -429,7 +450,6 @@ static int cmd_post(const char *path)
     n = slurp(oabs, buf, sizeof(buf));
     if (n > 0)
         write_full(1, buf, n);
-    unlink(oabs);
     return rc == 0 ? 0 : 1;
 }
 
@@ -610,7 +630,7 @@ static int sh_call(const char *op, const char *path, const char *extra,
     }
     if (fscmd_xhr(url, body ? sh_qrel : NULL, sh_rrel) != 0)
         return -EIO;
-    fd = open(sh_rabs, O_RDONLY);
+    fd = open_response(sh_rabs);
     if (fd < 0 || fstat(fd, &st) < 0 || st.st_size < 4) {
         if (fd >= 0)
             close(fd);

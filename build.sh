@@ -14,7 +14,6 @@ KSRC=$TOP/kernel/linux-$KVER
 what=${1:-all}
 
 mkdir -p "$WEB"
-cp "$TOP/rootfs/tinydock.cfg" "$WEB/tinydock.cfg"
 
 build_kernel() {
     if [ ! -d "$KSRC" ]; then
@@ -44,6 +43,8 @@ build_rootfs() {
     docker run --rm --entrypoint apk tinydock-rootfs info -v 2>/dev/null | sort >"$WEB/packages.txt"
     echo ">> converting to TinyEMU 9p layout"
     python3 -I "$TOP/tools/tar2vfsync.py" "$tmp/rootfs.tar" "$WEB/rootfs"
+    # The 9p cache settings must match the tdio binary in this image.
+    cp "$TOP/rootfs/tinydock.cfg" "$WEB/tinydock.cfg"
 }
 
 bundle() {

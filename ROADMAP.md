@@ -10,14 +10,12 @@ The following items are candidates for future releases.
 
 The Bochs-only build and packaged restore checks pass. PostgreSQL 14
 can now [initialize without a host Docker seed](docs/effect-postgres.md#1-make-preparation-observable-and-recoverable).
-The [exec measurements](docs/snapshot-benchmarks.md#docker-exec-on-bochs-v050-2026-12-20)
-show the cost of loading the Docker CLI over 9p and starting a process
-inside the container.
+The [9p cache measurements](docs/snapshot-benchmarks.md#reusing-9p-executable-pages-2026-12-20)
+cover repeated executable loads, snapshot size and restoring Docker guests.
 
-1. **Reduce executable loading costs.** Compare repeated CLI and API
-   calls with the tmpfs experiment. Investigate caching executable pages
-   without duplicating whole binaries or affecting agent reads. Check
-   memory pressure, snapshot size and cold boot before changing defaults.
+1. **Check memory pressure.** Profile guest cache eviction during builds
+   and repeated Docker commands on small VMs. Check the first invocation
+   after eviction as well as subsequent warm calls.
 2. **Profile the busy VM.** The [Effect runs](docs/snapshot-benchmarks.md#effect-concurrency-on-the-published-bochs-v050-build)
    passed 256/256 at concurrency three and 253/256 at five. Profile the
    overlapping cases at five before changing the emulator. Keep the original
