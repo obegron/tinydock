@@ -1568,3 +1568,53 @@ the first result sooner in 7/12. The data show no consistent restore
 winner. The release fixture copied 1052 MiB of RAM and the candidate
 1060 MiB. Each build used one capture, so the 8 MiB difference also
 reflects guest state at capture.
+
+## Bochs v0.5.2 release check and RAM copy overlap (2026-12-20)
+
+The [release](https://github.com/obegron/tinydock-bochs/releases/tag/v0.5.2)
+uses the same source as the 256K candidate above. Bochs embeds the build
+time in the WASM binary. The clean release rebuild changed the file hash,
+so the full-suite timings above apply to the pre-release binary. Tinydock
+`e65f5d3` pins the published archive. Its downloaded files matched the
+smoke-tested package. We captured a new PostgreSQL fixture from the same
+seed, keeping the guest image and jemalloc settings unchanged.
+
+### Decode experiments
+
+We compared verified local restores with `tools/snapshot-decode-probe.mjs`
+in fresh processes. Eight rounds reversed the order on alternate rounds.
+The experiments started copying the next 4 MiB frame while waiting for
+the previous frame's Linux page allocation to finish. Each asynchronous
+read from `/dev/zero` populated a separate region of fresh WASM memory.
+Times are medians in milliseconds.
+
+| Strategy | Decode | Copy phase | Frame wait | Process CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Existing, two reads | 570.5 | 440.8 | 102.3 | 3127 |
+| Overlap, two reads | 568.5 | 396.3 | 144.3 | 3150 |
+| Overlap, one read | 596.0 | 499.1 | 73.9 | 3061 |
+
+The two-read experiment shifted time from copying to waiting for frames.
+Its 2 ms difference was smaller than run-to-run variation. Neither change
+shipped. A separate scan counted 1015.4 MiB of nonzero 4 KiB pages versus
+1068 MiB of nonzero 4 MiB blocks, before comparing initialized heap bytes.
+Finer skipping alone could avoid at most about 53 MiB on this fixture.
+
+### Published build with PostgreSQL
+
+After the initial smoke query and decode experiments, we ran 12 consecutive
+`latency.mjs connect` probes with phase timings and the default downloaded
+emulator. Each used a fresh Node process, the same local snapshot and warm
+host file caches. Timing starts at the restore call. All 12 first verified
+SQL results arrived in under one second.
+
+| Stage | Median | Range |
+| --- | ---: | ---: |
+| Memory decode | 584 ms | 572–599 ms |
+| Restore through forwarding | 798 ms | 780–806 ms |
+| First connection and query | 142 ms | 138–160 ms |
+| Restore through first SQL result | 943 ms | 925–956 ms |
+
+This series used a fresh capture at a different time from the paired
+comparison. It measures the published build on this host. It cannot
+isolate the effect of the larger index or predict cold file-cache times.
