@@ -1224,3 +1224,43 @@ the large batch 50.07 s. The previous default run passed 253/256 in
 206.18 s. These single runs show similar elapsed time. The concurrency
 limit is an explicit benchmark setting and the original five-way case
 remains open.
+
+#### Docker exec on Bochs v0.5.0 (2026-12-20)
+
+The [exec probe](../tools/effect-pg/exec.mjs) used Node 26.15.1 and three
+fresh restores of the same PostgreSQL 14 Alpine fixture per configuration.
+The second configuration copied the guest Docker CLI and runc to tmpfs and
+bind-mounted the copies over the original executables after each restore.
+The host timed completed requests. The Docker API probe created an attached
+exec, read the start response through EOF and verified the exit code. The
+two exec paths swapped order on the second restore.
+
+| Operation, median ms | Normal guest | Guest with tmpfs copies |
+| --- | ---: | ---: |
+| Copy and mount both binaries | — | 1,266 |
+| Guest shell true | 67 | 55 |
+| Guest docker --version | 1,164 | 435 |
+| Guest docker inspect | 1,205 | 501 |
+| Host Docker API container inspect | 20 | 18 |
+| Guest docker exec pg true | 3,054 | 2,067 |
+| Host Docker API exec (create + start + inspect) | 1,760 | 1,275 |
+| Guest docker exec pg pg_isready over TCP | 3,426 | 2,150 |
+| Host pg_isready over the forwarded port | 71 | 76 |
+
+The host readiness check ran first. The guest probe ran after the exec
+tests. Both target a database already running at capture. Container
+inspection shows liveness only. Use a real application query to confirm
+readiness during initialization.
+
+In a separate guest BusyBox time -v sample, two consecutive docker exec
+calls incurred 3,166 and 3,182 major faults in the CLI on the 9p root.
+After copying just the CLI to tmpfs, both reported zero. These counters
+describe the guest process and exclude dockerd and its runtime processes.
+They do not measure physical disk I/O on the host.
+
+Copying both binaries used 41,292 KiB of guest tmpfs. The copy cost exceeds
+the median saving on a single CLI exec. For repeated commands it can pay
+off, but it also hides subsequent updates to those files. Mounts are
+confined to the disposable benchmark VM. Keep normal boots unchanged.
+The two configurations ran in separate batches, with other setup work
+running on the host. Treat the numbers as a guide to where time goes.

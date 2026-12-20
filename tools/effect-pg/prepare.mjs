@@ -1,5 +1,5 @@
-// Disposable fixture builder. Feed a stopped PostgreSQL 14 Alpine data tar
-// to the guest privately over 9p. No host paths survive capture.
+// Initialize PostgreSQL 14 Alpine inside the VM or supply a stopped data
+// archive privately over 9p. No host paths survive capture.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import os from "node:os";
@@ -12,9 +12,13 @@ import { fastPull } from "../../lib/fast-pull.mjs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
+import { waitForPostgres } from "./readiness.mjs";
 
 const [seed, dest] = process.argv.slice(2);
-if (!seed || !dest || !fs.statSync(seed).isFile() || fs.existsSync(dest)) throw new Error("Expected seed tar and new directory");
+const cold = seed === "--cold";
+if (!seed || !dest || (!cold && !fs.statSync(seed).isFile()) || fs.existsSync(dest)) {
+  throw new Error("Expected seed tar or --cold and a new directory");
+}
 const distDir = process.env.TD_DIST || fileURLToPath(new URL("../../dist", import.meta.url));
 const manifest = { ...compatibility(distDir), docker: true };
 const log = (...args) => console.log(Math.round(performance.now() / 1000), ...args);
@@ -37,16 +41,22 @@ try {
     emit({ status }) { if (status !== last) log(status); last = status; } });
   const image = (await docker("GET", "/images/postgres:14-alpine/json")).json.Id;
   log(image);
-  if (image !== process.env.PG_IMAGE_ID) throw new Error("Guest and host PostgreSQL image IDs differ");
+  if ((!cold || process.env.PG_IMAGE_ID) && image !== process.env.PG_IMAGE_ID) {
+    throw new Error("Guest and host PostgreSQL image IDs differ");
+  }
   async function run(script) {
     const { output, rc } = await vm.run("set -eu\n" + script);
     log(output);
     if (rc) throw new Error("Guest command failed with " + rc);
   }
-  const id = vm.shareFile(path.resolve(seed));
-  try {
-    await run("mkdir /tmp/pgdata; tdio cat file/" + id + " 8388608 | tar -xf - -C /tmp/pgdata; ls -ld /tmp/pgdata; cat /tmp/pgdata/PG_VERSION");
-  } finally { vm.unshareFile(id); }
+  if (cold) {
+    await run("mkdir /tmp/pgdata");
+  } else {
+    const id = vm.shareFile(path.resolve(seed));
+    try {
+      await run("mkdir /tmp/pgdata; tdio cat file/" + id + " 8388608 | tar -xf - -C /tmp/pgdata; ls -ld /tmp/pgdata; cat /tmp/pgdata/PG_VERSION");
+    } finally { vm.unshareFile(id); }
+  }
   // Opt-in: musl returns freed blocks to the kernel after almost every
   // statement, and each later page fault is slow under emulation.
   // jemalloc keeps them for reuse. Installing it needs guest network access.
@@ -57,29 +67,29 @@ try {
     pgImage = "pg-jemalloc";
     preload = "-e LD_PRELOAD=/usr/lib/libjemalloc.so.2 ";
   }
+  log("Starting PostgreSQL", cold ? "cold" : "seeded");
   await run("docker run -d --name pg " + preload + "-e POSTGRES_DB=test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -v /tmp/pgdata:/var/lib/postgresql/data -p 25432:5432 " + pgImage + " postgres -c fsync=off");
   // Exercise the same TCP path as the restored tests. Host deadlines
   // still fire when a guest Docker CLI or its timeout process stalls.
   const pg = await relay.forwardLocal(ip, 25432);
   try {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
     const execute = promisify(execFile);
     const args = ["-XwAt", "-h", "127.0.0.1", "-p", String(pg.host_port),
       "-U", "test", "-d", "test", "-v", "ON_ERROR_STOP=1"];
-    const options = { signal: deadline, timeout: 10000,
+    const options = { signal, timeout: 10000,
       env: { PATH: process.env.PATH, PGPASSWORD: "test", PGSSLMODE: "disable" } };
     log("Waiting for PostgreSQL through the relay");
-    for (;;) {
-      try {
-        const { stdout } = await execute("psql", [...args, "-c", "SELECT version()"], options);
-        log(stdout.trim());
-        break;
-      } catch (error) {
-        if (deadline.aborted || error.code !== 2) throw error;
-        log("PostgreSQL connection unavailable, retrying");
-        await sleep(1000, undefined, { signal: deadline });
-      }
-    }
+    const version = await waitForPostgres({
+      signal, log, timeoutMs: cold ? 300000 : 60000,
+      query: signal => execute("psql", [...args, "-c", "SELECT version()"], { ...options, signal }),
+      async inspect(signal) {
+        const response = await fetch("http://127.0.0.1:" + port + "/containers/pg/json",
+          { signal, redirect: "error", headers: { Connection: "close" } });
+        if (!response.ok) throw new Error("Container inspection failed with " + response.status);
+        return (await response.json()).State;
+      },
+    });
+    log(version.stdout.trim());
     const { stdout } = await execute("psql", [...args, "-c", "SHOW fsync", "-c", "CHECKPOINT"], options);
     log(stdout.trim());
     const maps = await execute("psql", [...args, "-c",

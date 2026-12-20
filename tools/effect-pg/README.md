@@ -33,9 +33,26 @@ node "$td/tools/effect-pg/summary.mjs" docker.log snapshot.log
 echo "Snapshot suite exit code $status"
 ```
 
-The builder checks that the image IDs match. It runs the host's `psql`
+For a snapshot without host Docker or a seed archive, run the following
+from the Tinydock checkout with a new destination. The host needs `psql`,
+the guest image, Bochs and registry access. If set, `PG_IMAGE_ID` must
+match the guest image ID. The seeded path always requires that match.
+
+```bash
+node tools/effect-pg/prepare.mjs --cold "$work/ready-cold"
+node tools/effect-pg/exec.mjs "$work/ready-cold" 3
+node tools/effect-pg/exec.mjs "$work/ready-cold" 3 tmpfs
+```
+
+The optional exec probes require host `pg_isready`. Each emits one JSON
+record per restore. The tmpfs variant stages Docker and runc in the
+disposable guest. See the [timings](../../docs/snapshot-benchmarks.md#docker-exec-on-bochs-v050-2026-12-20).
+
+The builder checks container state through the Docker API after failed
+connection attempts. It runs the host's `psql`
 through a temporary loopback relay port to verify authenticated TCP access
-and issue `CHECKPOINT`. The host enforces a 60-second readiness deadline
+and issue `CHECKPOINT`. The host enforces a 60-second readiness deadline for seeded runs
+and five minutes for cold initialization
 even if the guest stops responding. The builder closes the SQL forward,
 checks Docker's live port list and waits two seconds before capture.
 This one-time delay reduced first-query latency in the local comparison.
