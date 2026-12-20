@@ -1,6 +1,6 @@
 // Re-measure the README's Numbers table against a real launcher.
 //
-//   node tools/readme-numbers.mjs [dist] [--quick]
+//   node tools/readme-numbers.mjs [dist] [--quick] [--boots-only]
 //
 // Each VM runs with a fresh HOME, so the host layer cache starts cold. Guest
 // commands go through the console, timed on the host between marker lines.
@@ -19,6 +19,7 @@ import { localBochs } from "../lib/dist.mjs";
 import { freePort } from "../lib/relay.mjs";
 
 const run = promisify(execFile);
+const bootsOnly = process.argv.includes("--boots-only");
 const quick = process.argv.includes("--quick");
 const dist = process.argv.slice(2).find(a => !a.startsWith("--")) || "dist";
 const MiB = 1 << 20;
@@ -163,14 +164,21 @@ try {
   for (let i = 0; i < boots; i++) await (await boot("boot_docker_ram_s", [])).stop();
 
   console.error("boot, --disk (new, then existing)");
-  const home = newHome();
-  const disk = path.join(home, "data.img");
-  const share = fs.mkdtempSync(path.join(home, "share-"));
-  await (await boot("boot_disk_new_s", ["--disk", disk], home)).stop();
-  for (let i = 0; i < boots - 1; i++) await (await boot("boot_disk_existing_s", ["--disk", disk], home)).stop();
+  for (let i = 0; i < boots; i++) {
+    const home = newHome();
+    const disk = path.join(home, "data.img");
+    await (await boot("boot_disk_new_s", ["--disk", disk], home)).stop();
+    await (await boot("boot_disk_existing_s", ["--disk", disk], home)).stop();
+    if (!bootsOnly && i === boots - 1) await workloads(home, disk);
+  }
+} finally {
+  for (const home of homes) fs.rmSync(home, { recursive: true, force: true });
+}
 
+async function workloads(home, disk) {
+  const share = fs.mkdtempSync(path.join(home, "share-"));
   console.error("Docker work on --disk, cold host layer cache");
-  const vm = await boot("boot_disk_existing_s", ["--disk", disk, "--share", share], home);
+  const vm = await boot("boot_disk_share_s", ["--disk", disk, "--share", share], home);
   record("pull_alpine_s", (await vm.dockerCli("pull", "alpine:3.23"))[0]);
   record("pull_nginx_cold_s", (await vm.dockerCli("pull", "nginx:alpine"))[0]);
   await vm.dockerCli("rmi", "nginx:alpine");
@@ -222,11 +230,9 @@ try {
   await vm.stop();
 
   console.error("in-VM pull (--no-fast-pull)");
-  const slow = await boot("boot_docker_ram_s", ["--no-fast-pull"]);
+  const slow = await boot("boot_no_fast_pull_s", ["--no-fast-pull"]);
   record("pull_nginx_in_vm_s", (await slow.dockerCli("pull", "nginx:alpine"))[0]);
   await slow.stop();
-} finally {
-  for (const home of homes) fs.rmSync(home, { recursive: true, force: true });
 }
 
 const median = values => {
