@@ -722,3 +722,101 @@ The warm pull reuses a local base pack.
 | --- | ---: | ---: | ---: |
 | RustFS | 26,780,778 | 6,985,644 | 0 |
 | Garage | 26,497,828 | 6,763,129 | 0 |
+
+### Bochs instruction dispatch (2026-12-20)
+
+The Node 26.15.1 worker profile of the PostgreSQL 14.25 jemalloc snapshot
+covered a 4,000-row write and retry over each of the three paths in
+`tools/effect-pg/latency.mjs`. WASM accounted for 34,599 of 35,219 samples.
+About 22.5% of all samples landed in `BX_CPU_C::cpu_loop`. The symbol build
+reordered functions, so the lookup used unique disassembly matches after
+removing direct call target numbers. Sample shares include the work of the
+loop itself and do not predict the savings from eliminating a call.
+
+The experiment used Clang's `musttail` for instruction dispatch and the
+transition to `linkTrace`. The release had 36 `return_call_indirect` sites.
+Forcing tail calls within traces produced 1,723. Adding trace linking and a
+tail call into the linker produced 1,725. Trace linking remains opt-in.
+
+Build from the tinydock-bochs checkout, then compare with the cached release
+from the tinydock checkout using the same local image.
+
+```sh
+docker build --build-arg TRACE_LINKING=yes -f tinydock/Dockerfile -o tinydock/out .
+cd ../jsdocker
+node tools/bochs-cpu.mjs ../tinydock-bochs/tinydock/out
+```
+
+#### Check the guest timer before timing the workload
+
+An early trace-linking prototype completed 250 of 256 Effect tests in
+244 s. Three of the failures were early queue deliveries. Repeating just
+the queue-delay tests reproduced all three failures. The release fixture
+passed all four. An idle PostgreSQL clock advanced 15.98 seconds during
+3.01 seconds on the host. This invalidated the initial speed comparison.
+
+Both Alpine guests reported `refined-jiffies` as the clock source. The key
+difference was the clock event device in
+`/sys/devices/system/clockevents/clockevent0/current_device`. Linux had
+selected `lapic` on the faster build. A four-second sleep finished in
+773 ms. Booting with `noapictimer` kept interrupt routing intact and
+selected the host-synchronized `pit` on both builds. A four-second sleep
+then took 4,105 ms on the candidate and 4,110 ms on the release.
+Existing snapshots retain their original timer selection.
+
+Four alternating pairs of fresh Alpine restores compared Bochs 0.2.0
+with the opt-in Docker build. The probe checked the clock device, timed
+a guest sleep, verified the arithmetic result and compared decompressed
+data with the original input. The medians for the 10,000-iteration awk
+loop were 1,205 and 1,009 ms. Gzip on 512 KiB of zeros took 282 and
+240 ms. PostgreSQL fixture preparation ran during part of this test.
+
+#### PostgreSQL after the timer fix
+
+Bochs 0.2.0 and the opt-in build from tinydock-bochs `de74397bc` used
+separate captures of the same guest image, seed, postgres:14-alpine
+image ID and jemalloc. The candidate used a fresh boot with `noapictimer`.
+The original release fixture already used a host-paced timer. The new
+candidate passed the four isolated delay tests. Over three seconds per
+load, the difference between guest and host elapsed time was −10 ms idle,
++8 ms paced and +4 ms saturated. The measurement uncertainties from the
+SQL round trips were about 9, 5 and 6 ms respectively.
+
+Each row gives the mean of two observations per build, in release,
+candidate, candidate, release order. The `connect` and `bulk 4000 1`
+commands in [the fixture guide](../tools/effect-pg/README.md) each started
+in a fresh process. Times are milliseconds.
+
+| Measurement | Release | Candidate | Time saved |
+| --- | ---: | ---: | ---: |
+| Restore | 1,094 | 1,058 | 3.2% |
+| Launch through first SQL result | 1,296 | 1,239 | 4.4% |
+| Guest loopback write | 3,292 | 2,738 | 16.8% |
+| Forwarded write | 3,328 | 2,711 | 18.5% |
+| Server-side write | 3,149 | 2,421 | 23.1% |
+| Guest loopback retry | 1,584 | 1,350 | 14.8% |
+| Forwarded retry | 1,752 | 1,378 | 21.3% |
+| Server-side retry | 1,749 | 1,214 | 30.6% |
+
+Each path checked the row count, distinct IDs and contents after both
+passes. The samples give stronger evidence for faster execution than for
+a change in restore latency.
+
+The corrected candidate ran the full Effect suite in 258.99 s with 247
+of 256 tests passing and all 31 VMs closed. Eight tests exceeded five
+seconds and the 65,536-ID batch exceeded 60 seconds. All queue delay
+assertions passed. The earlier release run took 268.94 s with 250 passing.
+These were separate runs and the number of timeouts varied with load.
+
+The isolated `SqlEventJournal` file used the original five-second deadline.
+Run it with `TD_PG_CONCURRENCY=2` or `5` and the fixture guide's
+`run.sh snapshot SNAPSHOT_DIR SqlEventJournal` command.
+
+| Concurrent tests | Release passed | Candidate passed |
+| --- | ---: | ---: |
+| 2 | 11/11 | 11/11 |
+| 5 | 2/11 | 8/11 |
+
+All failures in these isolated runs were timeouts. Keep trace linking
+opt-in while testing sustained clock accuracy, load sensitivity and the
+large batch deadline.
