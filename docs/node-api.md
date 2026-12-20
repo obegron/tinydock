@@ -178,6 +178,12 @@ text and captured output. Ordinary command output and errors are separate.
 
 ## Docker guests
 
+New Docker snapshots boot Linux with `init_on_free=1`. The kernel clears
+freed memory, which reduces the amount of old data captured after image
+imports. This setting stays active after restore and can add work when
+applications free memory. Existing snapshots keep their boot settings.
+Snapshots still contain live data and may contain secrets.
+
 ```js
 import { save, restore } from "tinydock";
 

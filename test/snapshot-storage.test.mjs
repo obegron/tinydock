@@ -195,6 +195,30 @@ test("fresh WASM writes replace all three ranges even after short or failed prea
   }
 });
 
+test("sparse WASM writes skip zero pages during both preallocation and copy", async t => {
+  const { copyFreshBlock } = await import("../lib/snapshot/ram-copy.mjs");
+  const { dir } = fixture(t);
+  const page = 65536;
+  const heap = new Uint8Array(new WebAssembly.Memory({ initial: block / page + 2 }).buffer);
+  heap[page - 1] = 45;
+  heap[page + block] = 46;
+  // Nonzero file contents make any read into a skipped page visible.
+  const file = dir + "/prefault";
+  fs.writeFileSync(file, Buffer.alloc(block, 0xab));
+  const fd = fs.openSync(file, "r");
+  try {
+    const bytes = Buffer.alloc(block);
+    assert.equal(await copyFreshBlock(fd, heap, page, bytes), 0);
+    for (const i of [0, 3, 15, 16, 20, 21, 39, 40, 42, 63]) {
+      bytes[(i + 1) * page - 1] = i + 1;
+    }
+    assert.equal(await copyFreshBlock(fd, heap, page, bytes), 10 * page);
+    assert.ok(bytes.equals(heap.subarray(page, page + block)));
+    assert.equal(heap[page - 1], 45);
+    assert.equal(heap[page + block], 46);
+  } finally { fs.closeSync(fd); }
+});
+
 test("parallel RAM reader preserves zero frames and requires verified completion", async t => {
   const { parallelFrames } = await import("../lib/snapshot/memory-reader.mjs");
   const { dir, m, state } = fixture(t);

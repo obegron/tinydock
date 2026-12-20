@@ -60,7 +60,7 @@ node bin/tinydock.mjs [options]
                         Without it, Docker data lives in RAM and is lost on exit.
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
-  --no-docker           plain Alpine machine: no dockerd, ready in about 6 s
+  --no-docker           plain Alpine machine: no dockerd, ready in about 3 s
   --mem MIB             guest RAM (default 1536, max 1792: wasm32 memory cap)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
@@ -138,18 +138,23 @@ in-VM path, because `docker load` can't record repo digests.
 
 ## Numbers
 
-Measured on 2026-12-20 with `node tools/readme-numbers.mjs` on tinydock-bochs
-v0.5.2, Node 26.15.1 and an AMD Ryzen 7 5800H running Linux. Boot times are
-medians of at least three launches, from starting the launcher to its ready
-line. The other rows are single runs. Pulls use Docker Hub, so they depend on
-the network. Each run starts with an empty host layer cache.
+Measured on Linux with Node 26.15.1 and an AMD Ryzen 7 5800H. The four boot
+times are medians of three launches each on 2026-12-21 with tinydock-bochs
+v0.5.3 and the BIOS boot menu delay disabled. Run
+`node tools/readme-numbers.mjs --boots-only` to time the launcher from
+process start to its ready line. Each disk pair formats a fresh disk and
+then reopens it.
+
+The other rows are single measurements from 2026-12-20 on v0.5.2 with
+`node tools/readme-numbers.mjs`. Each run starts with an empty host layer
+cache. Pulls use Docker Hub, so they depend on the network.
 
 | | |
 |---|---|
-| boot to Docker API ready, Docker data in RAM | 23.5 s |
-| boot to Docker API ready, new `--disk` (formatted) | 25.6 s |
-| boot to Docker API ready, existing `--disk` (checked) | 28.2 s |
-| boot to a shell, `--no-docker` | 6.3 s |
+| boot to Docker API ready, Docker data in RAM | 20.5 s |
+| boot to Docker API ready, new `--disk` (formatted) | 23.9 s |
+| boot to Docker API ready, existing `--disk` (checked) | 25.7 s |
+| boot to a shell, `--no-docker` | 3.2 s |
 | `docker pull alpine:3.23` | 6.0 s |
 | `docker pull nginx:alpine`, empty host cache | 32 s |
 | `docker pull nginx:alpine`, warm host cache | 30 s (nearly all of it is the guest's `docker load`) |
@@ -203,14 +208,14 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 ## Experimental VM snapshots
 
 Run `tinydock` once to cache the VM image and emulator, then exit the guest.
-Tinydock uses [tinydock-bochs v0.5.2](https://github.com/obegron/tinydock-bochs/releases/tag/v0.5.2)
+Tinydock uses [tinydock-bochs v0.5.3](https://github.com/obegron/tinydock-bochs/releases/tag/v0.5.3)
 with trace linking and a 256K trace index. Each
 snapshot pins its exact emulator build and guest image. For example, to
-restore a v0.5.1 snapshot with its original cached emulator and matching
+restore a v0.5.2 snapshot with its original cached emulator and matching
 guest image, run
 
 ```sh
-TINYDOCK_BOCHS_DIR="$HOME/.cache/tinydock/bochs/0.5.1" \
+TINYDOCK_BOCHS_DIR="$HOME/.cache/tinydock/bochs/0.5.2" \
   tinydock snapshot restore ./old-snapshot --dist /path/to/original/dist --exec 'uname -a'
 ```
 
