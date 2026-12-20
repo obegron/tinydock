@@ -46,3 +46,28 @@ passed 256/256 at concurrency three and 252/256 at five.
 - **Lazy RAM restoration.** Investigate whether the emulator can load pages on
   demand while checking integrity before use. Measure first useful response,
   later page faults and peak memory on real workloads.
+
+## Node-backed devices
+
+Start with an opt-in virtio-blk prototype for `--disk`. The shipped kernel
+already has `CONFIG_VIRTIO_BLK=y`. Today a block request crosses guest NBD,
+`tdio`, 9p and the worker's local XHR handler before reaching Node.
+The [disk profile](docs/snapshot-benchmarks.md#data-disk-baseline-2026-12-21)
+shows that the host file calls take less than 1% of the elapsed time.
+
+1. Add one virtio PCI block queue to tinydock-bochs only when a disk is
+   attached. Bound descriptor walks, guest memory spans and total lengths.
+   Start with ordered reads, writes and flushes. Return I/O errors to Linux.
+2. Pass requests to the worker's synchronous disk backend using the existing
+   locked descriptor. Keep paths and host device access out of the guest
+   interface. No host mounts, privileged helpers or native addons are needed.
+3. Reuse the ext4 format, new-disk check and shutdown logic. Keep NBD as a
+   fallback selected before mounting. Test both directions of reopening an
+   image across transports, flush ordering, full disks and interrupted writes.
+4. Compare the same 64 MiB transfers, small random I/O, Docker image import,
+   PostgreSQL commits and clean shutdown. Check that diskless guests and
+   snapshots incur no new device work before changing the default.
+
+Consider crypto once a measured workload can use the offload. The current
+kernel disables `CONFIG_CRYPTO_DEV_VIRTIO`, and applications doing crypto
+entirely in userspace would need a way to submit that work to the device.

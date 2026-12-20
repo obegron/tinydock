@@ -1,0 +1,87 @@
+// node tools/disk-profile.mjs [dist]
+// Measure guest ext4 throughput and synchronous host file time on a disposable disk.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import { prepareDisk } from "../lib/disk.mjs";
+import { VM } from "../lib/vm.mjs";
+
+if (isMainThread) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-disk-profile-"));
+  let disk, vm;
+  const timeout = setTimeout(() => vm?.terminate(), 180000);
+  try {
+    disk = prepareDisk(path.join(dir, "test.img"), "1G");
+    vm = new VM({
+      distDir: path.resolve(process.argv[2] || "dist"), mem: 1536, disk,
+      cmdline: `TD_AGENT=1 NODOCKER=1 TD_DISK_SIZE=${disk.size} TD_DISK_NEW=1`,
+    });
+    const info = await vm.start(new URL(import.meta.url)).ready;
+    assert.equal(info.data, "disk");
+    const stats = () => new Promise((resolve, reject) => {
+      if (vm.failure) return reject(vm.failure);
+      const exited = () => reject(vm.failure);
+      vm.once("exit", exited);
+      function receive(message) {
+        if (message.type !== "disk-stats") return;
+        vm.worker.off("message", receive);
+        vm.off("exit", exited);
+        resolve(message.stats);
+      }
+      vm.worker.on("message", receive);
+      vm.worker.postMessage({ type: "disk-stats" });
+    });
+    async function run(script) {
+      const result = await vm.run(script);
+      assert.equal(result.rc, 0, result.output);
+    }
+    for (let trial = 1; trial <= 3; trial++) {
+      for (const dir of ["/tmp", "/mnt/data"]) {
+        for (const [op, args] of [
+          ["write", `if=/dev/zero of=${dir}/t conv=fsync`],
+          ["read", `if=${dir}/t of=/dev/null`],
+        ]) {
+          await run("sync && echo 3 >/proc/sys/vm/drop_caches");
+          await stats();
+          const start = performance.now();
+          await run(`dd ${args} bs=1M count=64`);
+          const ms = performance.now() - start;
+          const host = await stats();
+          if (dir === "/mnt/data") assert.ok(host[op + "Sync"]?.bytes >= 64 * 1024 ** 2);
+          console.log(JSON.stringify({ trial, dir, op, ms, MiBs: 64000 / ms, host }));
+        }
+        await run(`rm ${dir}/t`);
+      }
+    }
+    await run("td-shutdown");
+  } finally {
+    clearTimeout(timeout);
+    await vm?.terminate();
+    if (disk) fs.closeSync(disk.fd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+} else {
+  // Instrument only the emulator worker and only the image descriptor.
+  let stats = {};
+  for (const name of ["readSync", "writeSync", "fsyncSync"]) {
+    const original = fs[name];
+    fs[name] = function (fd, ...args) {
+      if (fd !== workerData.disk.fd) return original(fd, ...args);
+      const entry = stats[name] ??= { calls: 0, bytes: 0, ms: 0 };
+      const start = performance.now();
+      const bytes = original(fd, ...args);
+      entry.ms += performance.now() - start;
+      entry.calls++;
+      entry.bytes += bytes ?? 0;
+      return bytes;
+    };
+  }
+  parentPort.on("message", ({ type }) => {
+    if (type !== "disk-stats") return;
+    parentPort.postMessage({ type, stats });
+    stats = {};
+  });
+  await import("../lib/emulator-worker.mjs");
+}
