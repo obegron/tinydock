@@ -964,3 +964,62 @@ took 1,171–1,179 ms: restore 971–982 ms, including 700 ms of decode
 that copies 1.09 GB of non-zero heap. Filling free guest memory with zeros
 before capture saved only 25 MB of copying, so most of the non-zero heap is
 in use or held by the emulator.
+
+#### Where the Bochs 0.4.1 PostgreSQL snapshot spends memory
+
+The 1,052 MiB copied during restore counts whole 4 MiB frames. A scan of
+the same decoded heap at 4 KiB granularity gives a different breakdown.
+
+| Region | Approximate MiB in pages containing nonzero bytes |
+| --- | ---: |
+| Before the guest RAM vector | 20 |
+| Guest physical RAM (1,536 MiB capacity) | 723 |
+| ROM and alignment after guest RAM | 2 |
+| Allocator space following that allocation | 256 |
+
+This is a diagnostic on a single build. Locate the large dlmalloc chunk
+using the guest RAM size plus Bochs's 2 MiB BIOS, 128 KiB expansion ROM,
+4 KiB extra page and alignment allowance. Round the payload start up to
+4 KiB as in `alloc_vector_aligned`. Walking subsequent chunk headers up
+to the allocator's top chunk gave about 197 MiB allocated and 65 MiB
+free, including a 56 MiB top chunk. The scan cannot attribute those free
+bytes to a particular subsystem.
+
+Immediately after restore, Linux reported 525 MiB used (MemTotal minus
+MemFree). The Docker tmpfs alone held 286 MiB. Linux can count a page
+as free while its bytes remain nonzero. The gap between Linux usage and
+copied frames therefore spans guest memory, live emulator allocations,
+allocator slack and the frame granularity.
+
+In a decode-only experiment, clearing the free payloads on a disposable
+copy and re-encoding reduced copying by 56 MiB and compressed size by
+23 MiB. Four alternating samples per version gave median verified decode
+times of 675 and 641 ms. No guest executed the modified data. Production
+code makes no assumptions about allocator metadata.
+
+#### Parallel native RAM verification
+
+For native V2 snapshots with a stored memory blob of at least 128 MiB
+and at least eight available CPUs, two workers hash independent frames.
+Restore combines the leaf digests in input order. Up to six frames can
+be pending, up from three, at a cost of one additional worker and up to
+12 MiB of extra frame buffers. The stored format and checksums are unchanged.
+
+Five pairs alternated which decoder started first on the same 16-thread
+Linux host with Node 26.15.1. Each sample ran a fresh process with
+`TD_PG_TIMINGS=1 node tools/effect-pg/latency.mjs SNAPSHOT connect`
+from the disposable Effect checkout, using the absolute tool path.
+Medians for the same 0.4.1 PostgreSQL fixture were:
+
+| Measurement | da14b53 | Two hash workers |
+| --- | ---: | ---: |
+| Waiting on RAM hashes | 106 ms | 15 ms |
+| Waiting on the frame reader | 83 ms | 109 ms |
+| Heap copy | 474 ms | 484 ms |
+| Total decode | 673 ms | 615 ms |
+| Restore including port publication | 949 ms | 901 ms |
+| Launch to first SQL result | 1,143 ms | 1,101 ms |
+
+First SQL ranged from 1,130–1,146 ms before and 1,087–1,116 ms after.
+The copy and reader now account for most of decode. These timings cover
+a single restore at a time and do not measure Effect suite throughput.
