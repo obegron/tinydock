@@ -18,14 +18,18 @@ confirmed reclaim and reuse of guest executable pages. The [worker profile](docs
 identified the main CPU loop and trace linking as the largest individual
 sources of WASM samples.
 
-1. **Measure trace linking.** Count hits, misses and returns for timer or
-   event checks in a diagnostic Bochs build. Compare an Alpine workload
-   and overlapping Effect tests. Verify clock drift and idle CPU before
-   shipping any change to dispatch.
-2. **Control allocator differences.** Compare like-for-like snapshots,
-   including the PostgreSQL allocator, across emulator builds. Recheck
-   the original deadlines at three and five concurrent tests. Measure
-   guest faults separately to avoid adding work to timed runs.
+The [256K trace index](docs/snapshot-benchmarks.md#bochs-instruction-dispatch-and-trace-linking-2026-12-20)
+reduced misses. The [full Effect comparison](docs/snapshot-benchmarks.md#full-effect-suite-and-isolated-restores-2026-12-20)
+used matching jemalloc fixtures and the original deadlines. Both builds
+passed 256/256 at concurrency three and 252/256 at five.
+
+1. **Check restore cost across captures.** Measure how much decoded RAM
+   each snapshot copies and how long it takes. Compare independent
+   captures on the same build to separate fixture variation from the
+   cost of a larger index.
+2. **Investigate five-way timeouts.** Compare queue locks, UNLISTEN and
+   journal migration at three and five concurrent tests. Measure guest
+   faults separately to avoid adding work to timed runs.
 3. **Generalize fixture setup.** Prototype a scoped Node helper for dynamic
    ports, readiness and cleanup. Verify it with PostgreSQL and a small HTTP
    service, including cancellation during startup.

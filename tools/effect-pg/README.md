@@ -267,10 +267,14 @@ on the sql-pg project itself. Leave `TD_PG_SERIAL` unset. Check
 `peakTests` in the summary to verify the observed overlap. The limit
 applies to test cases, so the count of live fixtures can differ.
 
+For the [full suite on Bochs v0.5.1 and the larger trace index](../../docs/snapshot-benchmarks.md#full-effect-suite-and-isolated-restores-2026-12-20),
+three concurrent tests passed all 256 cases with the original deadlines
+on the benchmark host. Use five to reproduce the higher load.
+
 ```bash
 cp "$td/tools/effect-pg/config.ts" "$work/td.config.ts"
-TD_PG_CONCURRENCY=2 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" 2>&1 | tee two.log
-node "$td/tools/effect-pg/summary.mjs" two.log
+TD_PG_CONCURRENCY=3 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "$work/ready" 2>&1 | tee three.log
+node "$td/tools/effect-pg/summary.mjs" three.log
 ```
 
 To investigate cases close to the five-second deadline, use the same
@@ -372,3 +376,36 @@ function offsets against the supplied binary. Keep the map and binary
 from the same link together. Adding the map can change function order
 even when the file size stays identical. Profiling adds overhead, so
 use separate runs for timing comparisons.
+
+### Counting Bochs trace links
+
+Use a counter build for diagnostics and a separate build without counters
+for timings. Both require their own snapshots. The example uses the same
+disposable Effect checkout and paths as the profile procedure above.
+
+```bash
+docker build --build-arg TRACE_STATS=1 -f "$bochs/tinydock/Dockerfile" \
+  -o "$work/trace-build" "$bochs"
+(
+  export TINYDOCK_BOCHS_DIR="$work/trace-build"
+  TD_PG_JEMALLOC=1 node "$td/tools/effect-pg/prepare.mjs" --cold "$work/trace-pg"
+  status=0
+  NODE_OPTIONS="--require=$td/tools/bochs-traces.cjs" TD_PG_CONCURRENCY=5 \
+    TD_PG_LONG_TIMEOUTS=1 bash "$td/tools/effect-pg/run.sh" snapshot \
+    "$work/trace-pg" PgConnection SqlEventJournal >"$work/trace.log" 2>&1 || status=$?
+  node "$td/tools/bochs-traces.cjs" "$work/trace.log"
+  exit "$status"
+)
+```
+
+The preload runs only in restored VM workers. It takes the first reading
+at the first agent job, subtracting counts saved in the snapshot. It logs
+deltas every 250 ms until worker termination, so each worker can omit a
+partial final interval. Use sufficiently long workloads. The summary
+aggregates all workers in a single log. A dispatch starts a chain in the
+CPU loop. A link attempt either uses the cached target (`hit`), finds the
+target after a lookup (`relink`), misses the lookup (`miss`), or exits for
+an asynchronous event, depth limit or timer. A prefetch can interrupt
+the lookup before any outcome is recorded (`unfinished`). The prefetch
+counter overlaps outcomes. The CPU loop's `lookupMiss` count includes
+lookups following a link miss, so don't add the two miss counts.

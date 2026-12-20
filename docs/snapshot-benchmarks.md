@@ -1426,3 +1426,290 @@ one run on the published Bochs build with the same cold fixtures.
 All failures were five-second timeouts. With jemalloc at five, UNLISTEN
 took 5.01 s and concurrent migration took 5.61 s including cancellation.
 The three-way result applies to this subset. The full suite was not rerun.
+
+## Bochs instruction dispatch and trace linking (2026-12-20)
+
+Bochs keeps an index of decoded traces keyed by physical address and
+fetch mode. With 65,536 entries, code addresses 64 KiB apart can compete
+for the same slot. The Bochs candidate (`tinydock-bochs` commit `eed442d83`)
+uses 262,144 entries in WASM. This costs 4.5 MiB per virtual CPU. The
+decoded instruction pool, invalidation, timer and chain depth checks
+are unchanged. Each build requires its own snapshot.
+
+### Where chains end
+
+[Trace counters](../tools/effect-pg/README.md#counting-bochs-trace-links)
+on the v0.5.0 source measured two Effect files, PgConnection and
+SqlEventJournal. Both runs completed 58/58 with extended deadlines
+and five concurrent tests. Each restored a 1536 MiB guest with seeded
+PostgreSQL 14.25 on Alpine using jemalloc, on Node 26.15.1.
+
+| Sampled counter | 64K entries | 256K entries |
+| --- | ---: | ---: |
+| CPU-loop dispatches | 53,471,345 | 55,700,073 |
+| CPU-loop misses per dispatch | 6.55% | 2.29% |
+| Link attempts | 143,115,403 | 150,596,966 |
+| Direct hits per attempt | 89.60% | 90.93% |
+| Lookup misses per attempt | 1.61% | 0.52% |
+| Event, depth or timer exits per attempt | 0.12% | 0.11% |
+
+Most remaining links found an existing trace after lookup. A link miss
+can also contribute to CPU-loop misses. The two rates have different
+denominators and overlap. Sampling excludes work before the first agent
+job and can miss the final partial 250 ms of each worker.
+
+### Timing with counters disabled
+
+Four alternating pairs on Alpine (v0.5.0) gave median awk times of
+850 → 840 ms and gzip times of 194 → 188 ms. A two-second sleep took
+2024–2044 ms with 130–208 ms of CPU across both builds. Inlining the
+cached branch target and changing the chain budget each gave mixed
+results, so both experiments were dropped.
+
+The same two Effect files ran with the original deadlines. Each cell
+shows elapsed seconds and passing tests out of 58. The v0.5.0 pairs
+reversed order on the second run. Some preparation work overlapped
+those runs. The v0.5.1 comparison used freshly captured fixtures from
+the same seed with the same PostgreSQL image and allocator.
+
+| Source | Concurrency | 64K entries | 256K entries |
+| --- | ---: | --- | --- |
+| v0.5.0 | 5 | 24.92 (56), 28.82 (55) | 22.32 (56), 23.47 (56) |
+| v0.5.0 | 3 | 26.57 (58), 29.61 (56) | 23.74 (58), 23.87 (58) |
+| v0.5.1 | 5 | 24.05 (56) | 23.53 (56) |
+| v0.5.1 | 3 | 24.98 (58) | 23.20 (58) |
+
+At five on v0.5.1, both builds timed out waiting for UNLISTEN at pin
+release and migrating a legacy database on concurrent opens. At three,
+both finished all tests. These are small samples and cancellation affects
+elapsed time. The larger index reduced misses substantially, but the
+wall-clock gain varied. Full-suite results follow below.
+
+The first restore to application readiness in each v0.5.1 run took
+884 and 944 ms on the release versus 980 and 949 ms on the candidate
+(five and three respectively). Two later restores overlapped in each
+run. The compressed memory files were 360.9 and 363.9 MB respectively
+for the release and candidate, with one capture each.
+
+### Clock and sustained queries on v0.5.1
+
+Two clock probes per build ran in candidate, release, release, candidate
+order. Each probe measured about three seconds per load level.
+
+| Measurement | 64K entries | 256K entries |
+| --- | ---: | ---: |
+| Idle CPU time (ms) | 259, 271 | 218, 258 |
+| Saturated queries completed | 1306, 1273 | 1432, 1425 |
+| Largest absolute drift across idle, paced and saturated (ms) | 6.94 | 7.75 |
+
+Mean saturated query count rose by 10.8%. Clock measurement uncertainty
+ranged from 2.8 to 7.2 ms, so the small drift differences are inconclusive.
+
+## Full Effect suite and isolated restores (2026-12-20)
+
+Tinydock `e96129d`, Node 26.15.1, Vitest 5.1.2 and Effect `ae6ddf87a1`.
+Both Bochs builds include the v0.5.1 randomness fix. The candidate is
+`eed442d83` with diagnostics disabled. Each build restored its own local
+1536 MiB snapshot from the same PostgreSQL 14.25 Alpine seed with jemalloc
+and the same guest image. See the [Effect setup](../tools/effect-pg/README.md).
+
+### Full suite with original deadlines
+
+We ran all ten PostgreSQL files sequentially with one Vitest worker,
+`TD_PG_TIMINGS=1` and the indicated `TD_PG_CONCURRENCY`. Each row is one
+run, in order. Vitest can reorder files between runs. The reporter
+confirmed the requested peak test overlap. Each run restored 31 VMs.
+Ready is the median through successful `pg_isready`, including overlapping
+restores. Peak RSS is the largest individual process high-water mark
+reported by Linux `wait4` across the run.
+
+| Bochs | Concurrency | Passed | Vitest | 65,536-ID batch | Ready | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| v0.5.1 | 5 | 252/256 | 229.36 s | 51.56 s | 1506 ms | 6.05 GiB |
+| 256K | 5 | 252/256 | 215.05 s | 49.06 s | 1509 ms | 6.12 GiB |
+| 256K | 3 | 256/256 | 221.10 s | 51.99 s | 1203 ms | 3.84 GiB |
+| v0.5.1 | 3 | 256/256 | 242.85 s | 58.73 s | 1108 ms | 3.77 GiB |
+
+At five, both builds exceeded five seconds on queue lock refresh,
+UNLISTEN at pin release and concurrent journal migration. The fourth
+timeout affected concurrent projection updates on v0.5.1 and malformed
+JSON handling on the candidate. At three, both builds passed all tests.
+The candidate took 6.2% less time at five and 9.0% less at three. The
+60-second batch passed in every run. Compare timings cautiously given
+the different file orders and run-to-run variation.
+
+Use three concurrent tests on this machine for the full suite. On the
+candidate, that cost six seconds versus five concurrent tests, eliminated
+four timeouts and lowered peak RSS by 2.3 GiB. Keep five as a separate
+stress test. These measurements leave Effect's defaults unchanged.
+
+### Isolated restore and first SQL result
+
+We ran the [connect probe](../tools/effect-pg/README.md#postgresql-latency-and-relay-settings)
+in fresh Node processes with phase timings enabled, one VM at a time.
+After one warmup per build we measured 12 pairs, alternating which build
+went first. Restore ends after port forwarding. First result includes
+restore, authentication and the first verified SELECT without a preceding
+readiness probe. Each process opened five connections before exit.
+File caches were warm. RSS covers the process lifetime.
+
+| Median | v0.5.1 | 256K | Median paired change |
+| --- | ---: | ---: | ---: |
+| Restore | 913.5 ms | 933.9 ms | +10.0 ms |
+| Memory decode | 685 ms | 694 ms | +4 ms |
+| First connection and query | 194.9 ms | 172.6 ms | −19.4 ms |
+| Restore through first SQL result | 1109.5 ms | 1086.3 ms | −9.1 ms |
+| Peak process RSS | 1297.8 MiB | 1303.0 MiB | +8.7 MiB |
+
+The last column takes the median of candidate minus release within each
+pair. Medians of separate columns need not add up. The candidate restored
+faster in 6/12 pairs, connected and queried faster in 10/12 and reached
+the first result sooner in 7/12. The data show no consistent restore
+winner. The release fixture copied 1052 MiB of RAM and the candidate
+1060 MiB. Each build used one capture, so the 8 MiB difference also
+reflects guest state at capture.
+
+## Bochs v0.5.2 release check and RAM copy overlap (2026-12-20)
+
+The [release](https://github.com/obegron/tinydock-bochs/releases/tag/v0.5.2)
+uses the same source as the 256K candidate above. Bochs embeds the build
+time in the WASM binary. The clean release rebuild changed the file hash,
+so the full-suite timings above apply to the pre-release binary. Tinydock
+`e65f5d3` pins the published archive. Its downloaded files matched the
+smoke-tested package. We captured a new PostgreSQL fixture from the same
+seed, keeping the guest image and jemalloc settings unchanged.
+
+### Decode experiments
+
+We compared verified local restores with `tools/snapshot-decode-probe.mjs`
+in fresh processes. Eight rounds reversed the order on alternate rounds.
+The experiments started copying the next 4 MiB frame while waiting for
+the previous frame's Linux page allocation to finish. Each asynchronous
+read from `/dev/zero` populated a separate region of fresh WASM memory.
+Times are medians in milliseconds.
+
+| Strategy | Decode | Copy phase | Frame wait | Process CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Existing, two reads | 570.5 | 440.8 | 102.3 | 3127 |
+| Overlap, two reads | 568.5 | 396.3 | 144.3 | 3150 |
+| Overlap, one read | 596.0 | 499.1 | 73.9 | 3061 |
+
+The two-read experiment shifted time from copying to waiting for frames.
+Its 2 ms difference was smaller than run-to-run variation. Neither change
+shipped. A separate scan counted 1015.4 MiB of nonzero 4 KiB pages versus
+1068 MiB of nonzero 4 MiB blocks, before comparing initialized heap bytes.
+Finer skipping alone could avoid at most about 53 MiB on this fixture.
+
+### Published build with PostgreSQL
+
+After the initial smoke query and decode experiments, we ran 12 consecutive
+`latency.mjs connect` probes with phase timings and the default downloaded
+emulator. Each used a fresh Node process, the same local snapshot and warm
+host file caches. Timing starts at the restore call. All 12 first verified
+SQL results arrived in under one second.
+
+| Stage | Median | Range |
+| --- | ---: | ---: |
+| Memory decode | 584 ms | 572–599 ms |
+| Restore through forwarding | 798 ms | 780–806 ms |
+| First connection and query | 142 ms | 138–160 ms |
+| Restore through first SQL result | 943 ms | 925–956 ms |
+
+This series used a fresh capture at a different time from the paired
+comparison. It measures the published build on this host. It cannot
+isolate the effect of the larger index or predict cold file-cache times.
+
+## Compressed input lifetime and fresh RAM writes (2026-12-20)
+
+The native reader now releases each dedicated compressed input buffer
+when Zstd finishes with it. The stored checksum already includes those
+bytes. On the existing Linux parallel copy path, each full 4 MiB frame
+now starts with a 1 MiB VM write and two 1.5 MiB reads from `/dev/zero`.
+The VM still waits for both reads and overwrites their entire ranges
+from the verified stream before resuming the guest.
+
+In ten rounds, reusing a fixed ring of compressed input buffers saved
+about 70 MiB of peak RSS per pair but reached the first query later
+in seven rounds. Releasing inputs immediately with the previous write
+split saved about 62 MiB per pair and also reached SQL later in seven
+rounds. We tested the combined change separately.
+
+The comparison used the same PostgreSQL fixture and published Bochs
+v0.5.2 as the release check, Node 26.15.1 and the `connect` probe. Each
+pair ran in fresh processes with warm file caches and reversed the order
+on alternate pairs. The first 12 pairs tested the prototype. Eight more
+compared the final code with Tinydock `94b9fbc`. Phase timings were on.
+
+| Median across 20 pairs | Previous | Combined | Median paired change |
+| --- | ---: | ---: | ---: |
+| Peak process RSS | 1309.5 MiB | 1251.3 MiB | −60.2 MiB |
+| Process CPU | 5.18 s | 5.06 s | −0.10 s |
+| Decode | 603.5 ms | 595.0 ms | −4.0 ms |
+| Restore | 820.4 ms | 809.4 ms | −5.2 ms |
+| Restore through first SQL | 971.9 ms | 963.4 ms | −1.8 ms |
+
+Peak RSS fell in 20/20 pairs and CPU time fell in 16/20. First SQL was
+faster in 8/12 prototype pairs and 2/8 final pairs. The final eight had
+a median paired increase of 9.3 ms through first SQL. The consistent
+benefit was lower memory use. There was no clear latency improvement.
+
+The [decode probe](../tools/snapshot-decode-probe.mjs) now reports process
+user and system CPU time and minor and major page faults during decode.
+Use `--verify-heap` to read back the destination after recording timings.
+The probe compares its digest with the manifest separately from the
+normal checks on the input streams.
+
+```sh
+node tools/snapshot-decode-probe.mjs --verify-heap "$work/pg1"
+node tools/snapshot-decode-probe.mjs --verify-heap "$work/packed" "$PACK_DIGEST"
+```
+
+The 2,018,836,480-byte PostgreSQL heap passed on 16 CPUs and with affinity
+limited to four CPUs to exercise the direct copy path. A separate packed
+shell fixture also passed. The two Effect files PgConnection and
+SqlEventJournal passed 58/58 with three concurrent tests in 23.45 s.
+
+## Clearing free emulator memory at capture (2026-12-20)
+
+Bochs `f7167bcb3` exposes the allocator's free-region visitor. With
+the CPU paused, Tinydock asks it to zero the unused payloads before
+encoding the snapshot. dlmalloc excludes live allocations and allocator
+bookkeeping. Guest physical memory is a live allocation, even for pages
+Linux considers free. Clearing free emulator regions cannot remove all
+secrets, so treat snapshots as sensitive. Builds without the export,
+including the pinned v0.5.2 release, keep the previous capture behavior.
+
+Two uncached builds produced identical files. We captured a seeded
+PostgreSQL 14 Alpine guest with jemalloc and 1536 MiB of guest RAM
+twice at the same pause point in a diagnostic launcher. The first
+encode preceded the call to `_td_clear_free()` and the second followed
+it without resuming the guest. The hook visited 65,804,872 bytes in
+6.5 ms, including space that was already zero. The compressed memory
+blob shrank from 361,518,734 to 338,799,252 bytes. Neither snapshot
+needed a new format. Full heap readback matched the corresponding
+manifest for each capture.
+
+Ten pairs of [connect probes](../tools/effect-pg/README.md#postgresql-latency-and-relay-settings)
+used Node 26.15.1, the same decoder, fresh processes, warm file caches
+and alternating order. Times below are medians. The paired column
+takes the median of the individual differences.
+
+| Measurement | Original | Cleared | Paired change |
+| --- | ---: | ---: | ---: |
+| Copied RAM | 1060 MiB | 1000 MiB | −60 MiB |
+| Peak process RSS | 1246.3 MiB | 1182.4 MiB | −65.3 MiB |
+| Memory decode | 613 ms | 582 ms | −38.5 ms |
+| Restore through forwarding | 808.6 ms | 776.9 ms | −28.2 ms |
+| Restore through first SQL | 995.0 ms | 960.3 ms | −35.6 ms |
+
+Peak RSS fell in all ten pairs. Eight decoded faster and seven reached
+the first result sooner. Repeating the same snapshot isolates the
+effect of clearing these particular free allocations. The amount
+reclaimed will vary with the workload and allocation history.
+
+The second build restored the first build's cleared snapshot for all
+ten Effect PostgreSQL files. With three concurrent tests and the original
+deadlines, 256/256 passed in 209.78 s, including the 65,536-ID batch in
+49.35 s. All 31 fixtures started and stopped. Median readiness including
+`pg_isready` was 982 ms. This was a compatibility run without a matching
+uncleared full suite.

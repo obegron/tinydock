@@ -82,6 +82,8 @@ test("Bochs captures the initial resume capability on a later plain poll", { tim
     // Simulate a booted agent after a setup job consumed its first poll.
     fs.writeFileSync(path.join(dir, "bochs.js"), `
       Module.HEAPU8 = new Uint8Array(65536);
+      Module.HEAPU8.set([42, 99]);
+      ${supported ? "Module._td_clear_free = () => { Module.HEAPU8[1] = 0; };" : ""}
       Module.FS = { streams: [] };
       Module._emscripten_stack_get_current = () => 1024;
       Module.tdNextRequest = 3;
@@ -98,8 +100,10 @@ test("Bochs captures the initial resume capability on a later plain poll", { tim
     try {
       await vm.ready;
       const manifest = await vm.capture(dest, AbortSignal.timeout(3000));
-      const state = await decode(dest, manifest, Buffer.alloc);
+      let heap;
+      const state = await decode(dest, manifest, size => heap = Buffer.alloc(size));
       assert.equal(state.poll.resumeAgent, supported);
+      assert.deepEqual([...heap.subarray(0, 2)], [42, supported ? 0 : 99]);
     } finally { await vm.terminate(); }
   }
 });
