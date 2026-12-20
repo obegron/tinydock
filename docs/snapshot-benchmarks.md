@@ -919,3 +919,48 @@ these times in milliseconds.
 The 0.3.0 writes in this run were slower than in the earlier comparison,
 so treat the write difference as load-sensitive. The real-image smoke test
 booted Docker in 33.7 s on the candidate and 27.4 s on the release.
+
+#### Guest clock after restore (tinydock-bochs 0.4.1)
+
+On 0.4.0 the full Effect suite failed "never delivers a delayed offer early
+at a second boundary": a 1-second delay ended after 508 ms. The clock mode
+of `latency.mjs` showed PostgreSQL's clock 175–184 ms ahead after three idle
+seconds on 0.4.0, against −8 to +2 ms on 0.2.0. Guest uptime gained
+120–133 ms in the first second after restore and then kept time.
+A plain Alpine guest kept exact time on both builds.
+
+Logging `_td_realtime_lag_usec()` every 50 ms after restore showed the
+realtime timers falling 67, 138 and 214 ms behind host time while the guest
+was busy, then catching up at once. Skipping a halted CPU ahead to timer
+events had inflated Bochs's estimate of emulated time per real second, so
+a busy guest's next realtime check was scheduled too late. Re-syncing the
+realtime clock at capture did not help. Pacing emulated time to host time
+while halted, with the realtime check polled directly, made Alpine run
+2–3% fast. 0.4.1 runs the check at least every millisecond of emulated time.
+
+| Measurement, PostgreSQL fixture | 0.4.0 | 0.4.1 |
+| --- | ---: | ---: |
+| Guest uptime gain in the first second after restore | 120–133 ms | −7 to +9 ms |
+| `latency.mjs clock` idle drift over 3 s | +175 to +184 ms | −8 to −6 ms |
+| Paced and saturated drift | −4 to +6 ms | −3 to +3 ms |
+
+On plain Alpine, 0.4.1 delivered 100.0–100.1 timer interrupts per host
+second and used 8.3% of a core during a 10-second sleep (0.4.0: 6.1–6.6%).
+
+#### Effect suite on Bochs (2026-12-20)
+
+| Run | Passed | Duration | Failures |
+| --- | ---: | ---: | --- |
+| 0.4.0, original deadlines | 248/256 | 242 s | seven 5 s timeouts, 60 s batch |
+| 0.4.0, long deadlines | 254/256 | 242 s | delayed offer early, lock refresh |
+| 0.4.1 candidate, original deadlines | 252/256 | 233 s | three 5 s timeouts, 60 s batch |
+| 0.4.1 candidate, long deadlines | 256/256 | 236 s | none |
+| 0.4.1 release, original deadlines | 251/256 | 232 s | four 5 s timeouts, 60 s batch |
+
+With long deadlines, the 65,536-ID batch took 64.2 s against its 60 s limit.
+The slowest 5-second tests took 6.5–7.2 s while the suite ran them
+concurrently. Launch through the first SQL result on the 0.4.1 fixture
+took 1,171–1,179 ms: restore 971–982 ms, including 700 ms of decode
+that copies 1.09 GB of non-zero heap. Filling free guest memory with zeros
+before capture saved only 25 MB of copying, so most of the non-zero heap is
+in use or held by the emulator.
