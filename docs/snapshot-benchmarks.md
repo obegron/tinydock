@@ -1756,3 +1756,37 @@ Median fixture readiness including overlapping starts and `pg_isready`
 was 1492 and 1566 ms respectively. Some build and diagnostic work
 overlapped the first run. The two suite timings do not establish a
 steady-state speed difference.
+
+### Skipping zero pages within nonzero frames
+
+The Linux parallel decoder examines each fresh 4 MiB frame in 64 KiB
+WASM pages. It joins adjacent populated pages and restricts both the
+asynchronous reads from `/dev/zero` and the final writes to those ranges.
+A single nonzero byte keeps the whole page. This only applies where the
+allocator guarantees zero-initialized memory. The initial heap, short
+last frame, packed decoder and direct copy fallback keep their existing
+behavior. Full frames still go through RAM checksum verification.
+
+Ten alternating pairs on the same guest-clearing snapshot compared
+the previous full-frame writer with a prototype using vectored reads.
+
+| Measurement | Full frames | Skip zero pages |
+| --- | ---: | ---: |
+| Copied RAM | 908 MiB | 802.6 MiB |
+| Median peak RSS | 1090.1 MiB | 988.2 MiB |
+| Median decode | 478 ms | 466 ms |
+| Median restore | 666.1 ms | 655.7 ms |
+| Median restore through first SQL | 827.8 ms | 817.2 ms |
+
+The median paired peak memory reduction was 103.5 MiB, with a decrease
+in every pair. Eight decoded faster, and six reached SQL faster. Median
+paired time to first result fell by 4.3 ms. This series primarily shows
+a memory saving. Its baseline already includes Linux free-page clearing.
+
+The final decoder passed full heap readback on both PostgreSQL fixtures
+and on the four-CPU fallback with clearing enabled. The full Effect
+run with clearing and sparse writes passed 256/256 in 201.37 s at
+concurrency three with original deadlines. The batch took 47.47 s.
+All 31 fixtures started and stopped. Median readiness including
+overlapping restores and the additional `pg_isready` probe was 1095 ms.
+The isolated first SQL timings above use a single VM without that probe.
