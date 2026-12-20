@@ -1668,3 +1668,48 @@ The 2,018,836,480-byte PostgreSQL heap passed on 16 CPUs and with affinity
 limited to four CPUs to exercise the direct copy path. A separate packed
 shell fixture also passed. The two Effect files PgConnection and
 SqlEventJournal passed 58/58 with three concurrent tests in 23.45 s.
+
+## Clearing free emulator memory at capture (2026-12-20)
+
+Bochs `f7167bcb3` exposes the allocator's free-region visitor. With
+the CPU paused, Tinydock asks it to zero the unused payloads before
+encoding the snapshot. dlmalloc excludes live allocations and allocator
+bookkeeping. Guest physical memory is a live allocation, even for pages
+Linux considers free. Clearing free emulator regions cannot remove all
+secrets, so treat snapshots as sensitive. Builds without the export,
+including the pinned v0.5.2 release, keep the previous capture behavior.
+
+Two uncached builds produced identical files. We captured a seeded
+PostgreSQL 14 Alpine guest with jemalloc and 1536 MiB of guest RAM
+twice at the same pause point in a diagnostic launcher. The first
+encode preceded the call to `_td_clear_free()` and the second followed
+it without resuming the guest. The hook visited 65,804,872 bytes in
+6.5 ms, including space that was already zero. The compressed memory
+blob shrank from 361,518,734 to 338,799,252 bytes. Neither snapshot
+needed a new format. Full heap readback matched the corresponding
+manifest for each capture.
+
+Ten pairs of [connect probes](../tools/effect-pg/README.md#postgresql-latency-and-relay-settings)
+used Node 26.15.1, the same decoder, fresh processes, warm file caches
+and alternating order. Times below are medians. The paired column
+takes the median of the individual differences.
+
+| Measurement | Original | Cleared | Paired change |
+| --- | ---: | ---: | ---: |
+| Copied RAM | 1060 MiB | 1000 MiB | −60 MiB |
+| Peak process RSS | 1246.3 MiB | 1182.4 MiB | −65.3 MiB |
+| Memory decode | 613 ms | 582 ms | −38.5 ms |
+| Restore through forwarding | 808.6 ms | 776.9 ms | −28.2 ms |
+| Restore through first SQL | 995.0 ms | 960.3 ms | −35.6 ms |
+
+Peak RSS fell in all ten pairs. Eight decoded faster and seven reached
+the first result sooner. Repeating the same snapshot isolates the
+effect of clearing these particular free allocations. The amount
+reclaimed will vary with the workload and allocation history.
+
+The second build restored the first build's cleared snapshot for all
+ten Effect PostgreSQL files. With three concurrent tests and the original
+deadlines, 256/256 passed in 209.78 s, including the 65,536-ID batch in
+49.35 s. All 31 fixtures started and stopped. Median readiness including
+`pg_isready` was 982 ms. This was a compatibility run without a matching
+uncleared full suite.
