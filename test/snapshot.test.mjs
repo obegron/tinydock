@@ -32,6 +32,12 @@ test("refuse incompatible or incomplete snapshots before boot", t => {
   }
 });
 
+test("legacy snapshots identify the explicit JSLinux fallback", async () => {
+  const { checkCompatibility, emulator } = await import("../lib/snapshot/format.mjs");
+  const manifest = { emulator: digest(JSON.stringify(emulator)) };
+  assert.throws(() => checkCompatibility(manifest, { emulator: digest("bochs") }), /TINYDOCK_EMULATOR=jslinux/);
+});
+
 test("reject altered snapshot state and compressed memory blocks", t => {
   const dir = temporaryDirectory(t);
   for (const name of ["state", "0"]) {

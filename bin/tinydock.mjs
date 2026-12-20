@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// tinydock: boot Alpine + Docker in Bellard's JSLinux x86_64 emulator, headless,
+// tinydock: boot Alpine + Docker in a WebAssembly x86_64 emulator, headless,
 // and expose its Docker API on the host.
 import fs from "node:fs";
 import os from "node:os";
@@ -41,6 +41,7 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
   -v, --verbose         log proxy/forwarding activity
   -h, --help
 
+Emulator: Bochs by default. Set TINYDOCK_EMULATOR=jslinux for the legacy engine.
 Console: exit, Ctrl-D or Ctrl-] shuts the VM down cleanly.`;
 
 const { values: opt } = parseArgs({

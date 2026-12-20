@@ -4,7 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { localDist, resolveDist } from "../lib/dist.mjs";
+import { emulatorEngine, localDist, resolveDist } from "../lib/dist.mjs";
+
+test("Bochs is the default and JSLinux requires explicit selection", () => {
+  assert.equal(emulatorEngine({}), "bochs");
+  assert.equal(emulatorEngine({ TINYDOCK_EMULATOR: "jslinux" }), "jslinux");
+  assert.throws(() => emulatorEngine({ TINYDOCK_EMULATOR: "unknown" }), /unknown TINYDOCK_EMULATOR/);
+});
 
 test("offline image lookup uses the package build or the exact release cache", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "td-dist-"));

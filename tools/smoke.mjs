@@ -6,11 +6,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { emulatorEngine, localBochs } from "../lib/dist.mjs";
 import { freePort } from "../lib/relay.mjs";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-smoke-"));
 const disk = path.join(home, "data.img");
 const env = { ...process.env, HOME: home, USERPROFILE: home };
+if (emulatorEngine() === "bochs") env.TINYDOCK_BOCHS_DIR = localBochs();
 const args = ["bin/tinydock.mjs", "--dist", process.argv[2] || "dist", "--disk", disk, "--disk-size", "1G", "-v"];
 
 async function boot(docker) {

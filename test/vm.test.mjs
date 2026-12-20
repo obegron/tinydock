@@ -6,6 +6,9 @@ import path from "node:path";
 import test from "node:test";
 import { VM } from "../lib/vm.mjs";
 
+// These fixtures supply minimal JSLinux glue and test its pinned WASM.
+process.env.TINYDOCK_EMULATOR = "jslinux";
+
 function startWorker(t, script) {
   const distDir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-vm-"));
   fs.writeFileSync(path.join(distDir, "x86_64emu-wasm.js"), script);

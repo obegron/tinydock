@@ -11,7 +11,6 @@ TOP=$(pwd)
 WEB=$TOP/dist  # output directory
 KVER=6.19.3
 KSRC=$TOP/kernel/linux-$KVER
-JSLINUX=https://bellard.org/jslinux
 what=${1:-all}
 
 mkdir -p "$WEB"
@@ -78,8 +77,9 @@ the complete corresponding source code for the GPL-licensed software in this
 image on request, for no more than the cost of distribution. Open an issue at
 https://github.com/obegron/tinydock/issues to request it.
 
-Not included: the x86_64 JSLinux emulator (x86_64emu-wasm.js/.wasm) by
-Fabrice Bellard. tinydock downloads it from https://bellard.org/jslinux/.
+Tinydock downloads the emulator separately. The default is tinydock-bochs
+(https://github.com/obegron/tinydock-bochs). The optional JSLinux emulator
+comes from https://bellard.org/jslinux/.
 EOF
     mkdir -p "$TOP/out"
     out="$TOP/out/tinydock-dist-$version.tar.zst"
@@ -91,12 +91,12 @@ EOF
 }
 
 fetch_emulator() {
-    # Bellard's x86_64 emulator (not redistributed here).
-    for f in x86_64emu-wasm.js x86_64emu-wasm.wasm; do
-        [ -s "$WEB/$f" ] && continue
-        echo ">> fetching $f"
-        curl -fsS -o "$WEB/$f" "$JSLINUX/$f"
-    done
+    node --input-type=module -e '
+        import { distOptions, emulatorEngine, resolveBochs, resolveDist } from "./lib/dist.mjs";
+        const say = console.log;
+        if (emulatorEngine() === "bochs") await resolveBochs({ say });
+        else await resolveDist({ ...distOptions(), explicit: "dist", say });
+    '
 }
 
 case $what in

@@ -32,18 +32,23 @@ try {
   for (const guide of ["tools/snapshot-probe.md", "docs/oci-snapshots.md", "docs/snapshot-benchmarks.md"]) {
     assert.ok(fs.statSync(path.join(pkg, guide)).size, guide);
   }
-  const { resolveDist, RELEASE_URL } = await import(pathToFileURL(path.join(pkg, "lib/dist.mjs")));
+  const { emulatorEngine, localBochs, resolveDist, RELEASE_URL, BOCHS } = await import(pathToFileURL(path.join(pkg, "lib/dist.mjs")));
   const { version } = JSON.parse(fs.readFileSync(path.join(pkg, "package.json")));
   const bundle = "tinydock-dist-" + version + ".tar.zst";
   const files = new Map();
   for (const file of [bundle, bundle + ".sha256"]) {
     files.set(RELEASE_URL + "/v" + version + "/" + file, path.join(out, file));
   }
-  for (const file of emulator) {
-    files.set("https://bellard.org/jslinux/" + file, path.join(root, "dist", file));
+  if (emulatorEngine() === "bochs") {
+    // Seed only the isolated emulator cache from the build step.
+    delete env.TINYDOCK_BOCHS_DIR;
+    fs.cpSync(localBochs(), path.join(home, ".cache", "tinydock", "bochs", BOCHS.version), { recursive: true });
+  } else {
+    for (const file of emulator) {
+      files.set("https://bellard.org/jslinux/" + file, path.join(root, "dist", file));
+    }
   }
-  // Serve only the local release inputs. Both emulator files must be
-  // requested separately because they must stay outside the release.
+  // Reject unexpected downloads, including any JSLinux request on Bochs.
   delete process.env.TINYDOCK_RELEASE_URL;
   globalThis.fetch = async url => {
     const file = files.get(url);
@@ -52,7 +57,7 @@ try {
     return new Response(Readable.toWeb(fs.createReadStream(file)));
   };
   await resolveDist({ packageRoot: pkg, version, cacheBase: path.join(home, ".cache", "tinydock", "dist") });
-  assert.equal(files.size, 0, "Expected separate bundle, checksum and emulator downloads");
+  assert.equal(files.size, 0, "Missing release downloads");
 
   // Bare imports from a consumer, including a file worker launched from -e.
   fs.mkdirSync(path.join(home, "node_modules"));

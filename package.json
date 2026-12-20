@@ -1,11 +1,12 @@
 {
   "name": "tinydock",
   "version": "0.2.0",
-  "description": "Docker Engine in an emulated x86_64 PC (Bellard's JSLinux wasm emulator), run headless from Node: no root, no KVM, no host kernel features",
+  "description": "Docker Engine in an emulated x86_64 PC (Bochs WebAssembly emulator), run headless from Node: no root, no KVM, no host kernel features",
   "keywords": [
     "docker",
     "wasm",
     "emulator",
+    "bochs",
     "jslinux",
     "testcontainers",
     "rootless",
