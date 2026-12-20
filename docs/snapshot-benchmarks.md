@@ -1063,3 +1063,60 @@ and median first SQL of 1,007 ms. Across all 15 optimized launches,
 median restore was 799 ms and first SQL was 1,005 ms (962–1,103 ms).
 Seven reached SQL in under a second. A separate three-second clock probe
 per load measured +1.6 ms idle, −2.6 ms paced and +6.4 ms saturated drift.
+
+#### Direct guest ARP and Bochs 0.4.1 trace linking (2026-12-20)
+
+The guest agent now sends one ARP request from eth0 for the default
+gateway. It checks the retained IPv4 address and waits up to one second
+for the matching reply. In separate Docker and PostgreSQL restores, a
+test launcher dropped the first ARP reply or changed its sender IP.
+Both cases returned a failed direct probe, retried via the existing shell
+path and reached a working Docker API. A subsequent guest command passed.
+Older images retain their original agent.
+
+The comparison used Node 26.15.1 on Linux x64 and the same PostgreSQL
+14.25 Alpine image, jemalloc and seed. Each column needed its own
+capture. Changing either the guest image or the emulator invalidates
+the build pin. The third column used tinydock-bochs `92615cc7a` with
+`--build-arg TRACE_LINKING=yes`. Each variant ran six times in alternating
+order using `latency.mjs connect`. Values are medians in milliseconds.
+
+| Phase | BusyBox, release | Direct ARP, release | Direct ARP, linked |
+| --- | ---: | ---: | ---: |
+| Decode | 607 | 597 | 592 |
+| Guest clock and network | 80 | 52 | 53 |
+| Docker API with port listing | 57 | 97 | 54 |
+| Restore | 838 | 845 | 795 |
+| First connection and query | 217 | 171 | 189 |
+| Launch to first SQL | 1,060 | 1,018 | 985 |
+
+The direct probe shortened the network step. On the release build the
+Docker API took longer on this capture and total restore was slightly
+slower. Differences between captures also affect first connection cost.
+Four of six linked launches reached SQL in under a second (954–1,046 ms).
+All three clock workloads measured less than 8 ms absolute drift over
+three seconds on both direct ARP builds.
+
+A single `latency.mjs bulk 4000 1` run per direct ARP build measured
+these durations in milliseconds. Each path checked row count, distinct
+IDs and contents after both the write and retry.
+
+| Path | Release write | Linked write | Release retry | Linked retry |
+| --- | ---: | ---: | ---: | ---: |
+| Guest loopback | 2,816 | 2,215 | 1,393 | 1,100 |
+| Forwarded | 2,833 | 2,206 | 1,441 | 1,104 |
+| Server-side | 2,642 | 2,071 | 1,270 | 1,032 |
+
+The linked fixture ran the full Effect SQL PostgreSQL suite with its
+original deadlines and concurrency. It passed 254/256 in 221.92 s and
+closed all 31 VMs. The 65,536-ID batch passed its 60-second deadline.
+Two tests exceeded five seconds, the PgConnection UNLISTEN case
+(5,747 ms) and concurrent legacy migration in SqlEventJournal (5,686 ms).
+The earlier 251/256 release run used a different guest image and launcher,
+so the full-suite difference cannot be attributed to trace linking alone.
+Trace linking remains opt-in.
+
+Rerunning just PgConnection and SqlEventJournal at concurrency five
+reproduced both timeouts (56/58 in 25.65 s). At concurrency two all
+58 passed in 29.17 s with the same deadlines. This diagnostic changed
+test scheduling only. The default suite settings are unchanged.

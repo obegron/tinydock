@@ -133,11 +133,15 @@ The guest receives the clock sync command
 through that poll. A new Node process resets performance.now(). The
 worker offsets the emulator's monotonic clock to resume at capture time.
 Without this correction the guest waited almost the entire previous process
-uptime before responding. The launcher also refreshes guest wall time and
-sends an ARP request to the default gateway so the fresh relay learns
-the guest's MAC and IP. The DHCP client continues its normal renewal
-schedule. Custom network settings or a failed ARP probe trigger immediate
-DHCP renewal instead.
+uptime before responding. The launcher also refreshes guest wall time.
+On the default network the guest agent checks the retained configuration
+and sends an ARP request to the gateway so the fresh relay learns the
+guest's MAC and IP. The agent waits up to one second for a matching reply
+on eth0. The socket lives inside the guest and needs no host privileges.
+If the probe fails or the snapshot lacks direct resume support, the launcher
+runs the shell checks and BusyBox arping. If those fail, or the network
+uses custom settings, the guest renews DHCP immediately. Otherwise the
+DHCP client keeps its normal schedule.
 
 ## Limits
 
