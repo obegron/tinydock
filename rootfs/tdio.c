@@ -17,6 +17,7 @@
  *   tdio post <path>                  POST stdin to http://tinydock.local/<path>, print reply
  *   tdio share <mountpoint>           FUSE mount of the launcher's --share directory
  *   tdio clock [min-step-ms]          set the wall clock from the launcher's clock
+ *   tdio reseed                       reseed the kernel RNG (after a restore)
  */
 #define _GNU_SOURCE
 #define FUSE_USE_VERSION 31
@@ -25,6 +26,7 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <linux/nbd.h>
+#include <linux/random.h>
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <net/ethernet.h>
@@ -333,12 +335,24 @@ out:
     return rc;
 }
 
+/* Every VM restored from one snapshot starts with the same kernel RNG
+ * state. Force a reseed before any other job runs: the kernel then mixes in
+ * RDRAND/RDSEED, which tinydock-bochs serves from the host's secure RNG. */
+static int cmd_reseed(void)
+{
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 1;
+    int rc = ioctl(fd, RNDRESEEDCRNG) ? 1 : 0;
+    close(fd);
+    return rc;
+}
+
 /* Only restore uses these synchronous jobs. Keep the same network checks
  * as lib/snapshot/network.mjs and let the launcher fall back to the full
  * shell script on any mismatch, failed clock step or missing ARP reply. */
 static int resume_guest(int network)
 {
-    if (cmd_clock(0))
+    if (cmd_reseed() || cmd_clock(0))
         return 1;
     if (!network)
         return 0;
@@ -927,7 +941,9 @@ int main(int argc, char **argv)
         return cmd_clock(argc >= 3 ? strtod(argv[2], NULL) : 0);
     if (argc >= 3 && !strcmp(argv[1], "share"))
         return cmd_share(argv[2]);
+    if (argc == 2 && !strcmp(argv[1], "reseed"))
+        return cmd_reseed();
     fprintf(stderr,
-            "usage: tdio nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | agent <poll-path> | clock [min-step-ms]\n");
+            "usage: tdio nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | agent <poll-path> | clock [min-step-ms] | reseed\n");
     return 2;
 }
