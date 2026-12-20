@@ -43,7 +43,7 @@ launcher (Node)
            /share    --share directory, FUSE-mounted at /mnt/host by `tdio share`
 ```
 
-The emulated network is CPU-bound (about 1.2 MiB/s when measured), so bulk data goes another way. The emulator's 9p
+The emulated network is CPU-bound (about 2.6 MiB/s down when measured), so bulk data goes another way. The emulator's 9p
 server has a command file (`/.fscmd`) that makes the emulator itself issue an
 HTTP request and store the reply in a guest file. In Node, the launcher answers
 those requests in-process, which gives a host↔guest pipe of about 30 MB/s.
@@ -60,7 +60,7 @@ node bin/tinydock.mjs [options]
                         Without it, Docker data lives in RAM and is lost on exit.
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
-  --no-docker           plain Alpine machine: no dockerd, ready in about 4 s
+  --no-docker           plain Alpine machine: no dockerd, ready in about 6 s
   --mem MIB             guest RAM (default 1536, max 1792: wasm32 memory cap)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
@@ -138,24 +138,28 @@ in-VM path, because `docker load` can't record repo digests.
 
 ## Numbers
 
-For current results see [Bochs measurements](#emulator).
-The following baseline used the retired JSLinux engine on a desktop Linux host with Node 26.
+Measured on 2026-12-20 with `node tools/readme-numbers.mjs` on tinydock-bochs
+v0.5.2, Node 26.15.1 and an AMD Ryzen 7 5800H running Linux. Boot times are
+medians of at least three launches, from starting the launcher to its ready
+line. The other rows are single runs. Pulls use Docker Hub, so they depend on
+the network. Each run starts with an empty host layer cache.
 
 | | |
 |---|---|
-| boot to Docker API ready, with `--disk` | ~42 s (includes the disk check; a new disk is formatted) |
-| boot to Docker API ready, Docker data in RAM | ~26 s |
-| boot to a shell, `--no-docker` | ~4 s |
-| `docker pull alpine:3.23` | 10.7 s (in-VM, old setup: 28 s) |
-| `docker pull nginx:alpine`, cold host cache | 70 s |
-| `docker pull nginx:alpine`, warm host cache | 60 s (remaining time is the guest's `docker load`) |
-| `docker pull nginx:alpine`, in-VM (`--no-fast-pull`) | 159 s |
-| re-pull of a present image | 1.3 s |
-| `docker run -d` nginx | ~10 s |
-| data disk (ext4 on `/dev/nbd0`) write / read | ~10 MB/s |
-| host share (`/mnt/host`) write | ~3 MB/s |
-| guest network through the relay | ~1.2 MiB/s down, ~3 MiB/s up |
-| guest CPU: sha256 / gzip | ~2 MB/s / ~0.5 MB/s |
+| boot to Docker API ready, Docker data in RAM | 23.5 s |
+| boot to Docker API ready, new `--disk` (formatted) | 25.6 s |
+| boot to Docker API ready, existing `--disk` (checked) | 28.2 s |
+| boot to a shell, `--no-docker` | 6.3 s |
+| `docker pull alpine:3.23` | 6.0 s |
+| `docker pull nginx:alpine`, empty host cache | 32 s |
+| `docker pull nginx:alpine`, warm host cache | 30 s (nearly all of it is the guest's `docker load`) |
+| `docker pull nginx:alpine`, in-VM (`--no-fast-pull`) | 55 s |
+| re-pull of a present image | 1.0 s |
+| `docker run -d -p` nginx, to the command returning / first HTTP response | 7.5 s / 8.2 s |
+| data disk (ext4 on `/dev/nbd0`) write / read | 20 MB/s / 35 MB/s |
+| host share (`/mnt/host`) write / read | 26 MB/s / 17 MB/s |
+| guest network through the relay | 2.6 MiB/s down, 10 MiB/s up |
+| guest CPU: sha256 / gzip | 2.6 MB/s / 0.8 MB/s |
 
 Relay tuning (see `lib/relay.mjs`). The rate cap is lifted, the window is 65535,
 and pacing is fixed at 16 segments every 5 ms. Jumbo frames stall the emulated
@@ -168,7 +172,7 @@ NIC, so MTU stays 1500.
   x86-64-v4 fail; glibc reports "CPU ISA level is lower than required".
 - Guest RAM is at most about 1.75 GiB, the emulator's wasm heap limit.
 - It's an emulator: CPU-heavy work runs hundreds of times slower than native
-  (sha256 at about 2 MB/s, gzip at about 0.5 MB/s).
+  (sha256 at about 2.6 MB/s, gzip at about 0.8 MB/s).
 
 ## Build
 
@@ -342,10 +346,8 @@ offline, so launch tinydock once to cache the pinned release.
 The earlier JSLinux engine was retired on 2026-12-20, along with format 2
 snapshots and `snapshot migrate`. Recreate snapshots from that engine on Bochs.
 
-On 2026-12-20, Docker was ready in 28 s on Bochs (32 s with a new
-`--disk`). A host-side Alpine pull took 7.5 s. Restoring a Docker snapshot
-with Alpine took 0.6 s to reach API readiness. Published ports, `--share`
-and `--disk` worked.
+See [Numbers](#numbers) for current timings. Restoring a Docker snapshot
+reaches Docker API readiness in about 0.5 s.
 
 Before retiring JSLinux, both engines ran the same Docker setup on
 2026-12-20, from a fresh boot to postgres:14-alpine running (Node 26.15.1,
