@@ -11,7 +11,6 @@ const [candidate, baseline = localBochs()] = process.argv.slice(2);
 if (!candidate) throw new Error("Usage: node tools/bochs-cpu.mjs CANDIDATE_DIR [BASELINE_DIR]");
 const builds = { baseline, candidate };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "td-bochs-cpu-"));
-process.env.TINYDOCK_EMULATOR = "bochs";
 
 async function sample(name) {
   process.env.TINYDOCK_BOCHS_DIR = path.resolve(builds[name]);

@@ -23,32 +23,26 @@ try {
     "--cache", path.join(home, "npm"), "--pack-destination", home,
   ], root);
   run("tar", ["-xzf", name]);
-  const emulator = ["x86_64emu-wasm.js", "x86_64emu-wasm.wasm"];
+  // The emulator ships as its own tinydock-bochs release, not in the package.
   for (const file of fs.readdirSync(pkg, { recursive: true })) {
-    assert.ok(!emulator.includes(path.basename(file)), "Emulator in npm package: " + file);
+    assert.ok(!["bochs.js", "bochs.wasm"].includes(path.basename(file)), "Emulator in npm package: " + file);
   }
   // Use the checkout's locked dependencies without a second registry install.
   fs.symlinkSync(path.join(root, "node_modules"), path.join(pkg, "node_modules"), "dir");
   for (const guide of ["tools/snapshot-probe.md", "docs/oci-snapshots.md", "docs/snapshot-benchmarks.md"]) {
     assert.ok(fs.statSync(path.join(pkg, guide)).size, guide);
   }
-  const { emulatorEngine, localBochs, resolveDist, RELEASE_URL, BOCHS } = await import(pathToFileURL(path.join(pkg, "lib/dist.mjs")));
+  const { localBochs, resolveDist, RELEASE_URL, BOCHS } = await import(pathToFileURL(path.join(pkg, "lib/dist.mjs")));
   const { version } = JSON.parse(fs.readFileSync(path.join(pkg, "package.json")));
   const bundle = "tinydock-dist-" + version + ".tar.zst";
   const files = new Map();
   for (const file of [bundle, bundle + ".sha256"]) {
     files.set(RELEASE_URL + "/v" + version + "/" + file, path.join(out, file));
   }
-  if (emulatorEngine() === "bochs") {
-    // Seed only the isolated emulator cache from the build step.
-    delete env.TINYDOCK_BOCHS_DIR;
-    fs.cpSync(localBochs(), path.join(home, ".cache", "tinydock", "bochs", BOCHS.version), { recursive: true });
-  } else {
-    for (const file of emulator) {
-      files.set("https://bellard.org/jslinux/" + file, path.join(root, "dist", file));
-    }
-  }
-  // Reject unexpected downloads, including any JSLinux request on Bochs.
+  // Seed only the isolated emulator cache from the build step.
+  delete env.TINYDOCK_BOCHS_DIR;
+  fs.cpSync(localBochs(), path.join(home, ".cache", "tinydock", "bochs", BOCHS.version), { recursive: true });
+  // Reject unexpected downloads.
   delete process.env.TINYDOCK_RELEASE_URL;
   globalThis.fetch = async url => {
     const file = files.get(url);

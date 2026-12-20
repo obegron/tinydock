@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { encode, decode, validateState } from "../lib/snapshot/codec.mjs";
-import { block, identity, imageDigest, parseIndex, sha, digest, emulator } from "../lib/snapshot/format.mjs";
+import { block, identity, imageDigest, parseIndex, sha, digest } from "../lib/snapshot/format.mjs";
 import { filesystem, staging, transfer } from "../lib/snapshot/store.mjs";
 import { layout, registry } from "../lib/snapshot/oci.mjs";
 import { storageCommand } from "../lib/snapshot/transfer.mjs";
@@ -16,11 +16,13 @@ function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const state = {
-    size: block + 65536, stack: 42, next: 2, nextFile: 2, files: { 1: new Uint8Array([5]) },
-    timers: [[7, 101, 2]], monotonic: 100, poll: { handle: 1, arg: 5, callback: 12 },
+    engine: "bochs", size: block + 65536, stack: 42, next: 2, monotonic: 100,
+    fds: [{ fd: 3, path: "/pack/tdboot.img", flags: 0, position: 7 }],
+    poll: { handle: 1, arg: 5, callback: 12 },
   };
+  const emulatorFiles = [["bochs.wasm", "c".repeat(64)]];
   const meta = { node: process.version, arch: process.arch, platform: process.platform,
-    emulator: digest(JSON.stringify(emulator)), image: "b".repeat(64), docker: false, ip: "" };
+    emulatorFiles, emulator: digest(JSON.stringify(emulatorFiles)), image: "b".repeat(64), docker: false, ip: "" };
   const m = encode(dir, meta, state, (offset, n) => Buffer.alloc(n, offset ? 2 : 1));
   fs.writeFileSync(dir + "/manifest.json", JSON.stringify(m));
   return { dir, m, state };
@@ -61,7 +63,7 @@ test("corruption, cancellation and incompatible runtimes never publish a partial
 
 test("metadata, memory framing and callbacks are bounded", async t => {
   const { dir, m, state } = fixture(t);
-  assert.throws(() => validateState({ ...state, timers: [[7,0,Infinity]] }, state.size));
+  assert.throws(() => validateState({ ...state, fds: [{ fd: 3, path: "/etc/passwd", flags: 0, position: 0 }] }, state.size));
   assert.throws(() => parseIndex(JSON.stringify({ ...m, heap: 2 ** 32 })));
   assert.throws(() => parseIndex(JSON.stringify({ ...m, warm: [] })), /Experimental warm snapshot/);
   const pack = fs.readFileSync(dir + "/memory");
@@ -77,7 +79,7 @@ test("large native state must pass both checks and validation before restore com
   const file = new Uint8Array(32 << 20);
   file[0] = 17;
   file[file.length - 1] = 42;
-  state.files[2] = file;
+  state.padding = file; // Bochs state is small; extra fields exercise the worker path
   state.size += 65536;
   const manifest = encode(source, m, state, (_, n) => Buffer.alloc(n, 5));
   const profile = decodeTimings();

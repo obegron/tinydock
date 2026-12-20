@@ -10,7 +10,7 @@ import { prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
-import { distOptions, emulatorEngine, resolveBochs, resolveDist } from "../lib/dist.mjs";
+import { checkEmulator, distOptions, resolveBochs, resolveDist } from "../lib/dist.mjs";
 
 if (process.argv[2] === "snapshot") {
   process.argv.splice(2, 1);
@@ -41,7 +41,7 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
   -v, --verbose         log proxy/forwarding activity
   -h, --help
 
-Emulator: Bochs by default. Set TINYDOCK_EMULATOR=jslinux for the legacy engine.
+Emulator: tinydock-bochs, downloaded once to ~/.cache/tinydock/bochs (or TINYDOCK_BOCHS_DIR).
 Console: exit, Ctrl-D or Ctrl-] shuts the VM down cleanly.`;
 
 const { values: opt } = parseArgs({
@@ -86,7 +86,8 @@ try {
   process.exit(1);
 }
 try {
-  if (emulatorEngine() === "bochs") bochsDir = await resolveBochs({ say });
+  checkEmulator();
+  bochsDir = await resolveBochs({ say });
 } catch (e) {
   say(`cannot get the emulator: ${e.message}`);
   process.exit(1);

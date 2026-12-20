@@ -53,7 +53,7 @@ test("Bochs keeps early relay readiness and switches compiled builds", { timeout
   });
   for (const name of ["a", "b"]) {
     const dir = path.join(root, name);
-    process.env = { ...env, TINYDOCK_EMULATOR: "bochs", TINYDOCK_BOCHS_DIR: dir };
+    process.env = { ...env, TINYDOCK_BOCHS_DIR: dir };
     const manifest = fixture(dir, name);
     const vm = new SnapshotVM({ distDir: dir, manifest, restoreDir: dir, netUrl: null }).start();
     const timeout = setTimeout(() => vm.terminate(), 4000);
@@ -77,7 +77,7 @@ test("Bochs captures the initial resume capability on a later plain poll", { tim
   });
   for (const supported of [true, false]) {
     const dir = path.join(root, String(supported));
-    process.env = { ...env, TINYDOCK_EMULATOR: "bochs", TINYDOCK_BOCHS_DIR: dir };
+    process.env = { ...env, TINYDOCK_BOCHS_DIR: dir };
     fixture(dir, "a");
     // Simulate a booted agent after a setup job consumed its first poll.
     fs.writeFileSync(path.join(dir, "bochs.js"), `

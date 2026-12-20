@@ -1,5 +1,5 @@
 /*
- * tdio: fast host <-> guest I/O for tinydock, through the JSLinux 9p ".fscmd"
+ * tdio: fast host <-> guest I/O for tinydock, through the TinyEMU 9p ".fscmd"
  * channel instead of the (slow, CPU-bound) emulated network.
  *
  * The emulator's 9p server implements a command file, /.fscmd. Writing

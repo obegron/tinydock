@@ -45,15 +45,8 @@ verification downloads all payloads without caching them. The reported byte
 count covers compressed payloads only. This check does not deserialize guest
 state, confirm runtime compatibility or authenticate the publisher.
 
-The old format 2 remains directly restorable. To distribute a trusted old
-snapshot, convert it once with the original Node version and distribution.
-Migration reconstructs the RAM in memory and needs additional host memory.
-It leaves the original alone.
-
-```sh
-tinydock snapshot migrate ./old-pg ./pg
-tinydock snapshot restore ./pg -p 5432:25432
-```
+Snapshots from the retired JSLinux engine, including the old format 2,
+are refused. Recreate them on Bochs.
 
 ## Private registry pilot
 
@@ -246,10 +239,10 @@ the original pinned reference again to recover it.
 ## Architecture
 
 ```text
-SnapshotVM → Bochs or JSLinux adapter → native codec → native directory
-                                                    ↕
-                                           transfer coordinator
-                                   filesystem  OCI layout  registry  S3
+SnapshotVM → Bochs adapter → native codec → native directory
+                                                 ↕
+                                        transfer coordinator
+                                filesystem  OCI layout  registry  S3
 ```
 
 Capture and restore always use the local runtime and native codec. The

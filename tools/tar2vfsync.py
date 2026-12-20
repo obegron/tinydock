@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Convert a root filesystem tarball (e.g. `docker export`) into the TinyEMU /
-JSLinux network 9p filesystem layout (the format of TinyEMU's build_filelist):
+"""Convert a root filesystem tarball (e.g. `docker export`) into the TinyEMU
+network 9p filesystem layout that tinydock-bochs's fs_net serves (the format
+of TinyEMU's build_filelist):
 
     <out>/head               version, RootID, sizes
     <out>/files/<16 hex>     one file per regular file, plus the file list

@@ -7,7 +7,6 @@
     "wasm",
     "emulator",
     "bochs",
-    "jslinux",
     "testcontainers",
     "rootless",
     "userland"
