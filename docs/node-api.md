@@ -1,7 +1,7 @@
 # Experimental Node.js snapshot API
 
-Use Node.js 22.15 or newer. This API is on the development branch after
-v0.2.0. From a checkout run `npm ci`, then launch `node bin/tinydock.mjs`
+Use Node.js 22.15 or newer. This API ships in v0.3.0.
+From a checkout run `npm ci`, then launch `node bin/tinydock.mjs`
 once and exit the guest to cache the image and Bochs emulator. You can also use an existing
 build in `dist/`. Save the examples as `.mjs` files in the checkout, or
 install that checkout into another project with `npm install /path/to/tinydock`.

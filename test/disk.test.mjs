@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { prepareDisk, lockDisk } from "../lib/disk.mjs";
+import { prepareDisk, lockDisk, diskIO } from "../lib/disk.mjs";
 
 function tempDisk(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-"));
@@ -76,4 +76,33 @@ test("a disk stays locked across hard links until released", async (t) => {
     lock.close();
   }
   (await lockDisk(alias)).close();
+});
+
+test("disk requests stay within the advertised capacity", (t) => {
+  const disk = prepareDisk(tempDisk(t), "8K");
+  t.after(() => fs.closeSync(disk.fd));
+  for (const [off, len] of [[-1, 1], [1.5, 1], [0, NaN], [0, -1], [8192, 1], [8191, 2]]) {
+    for (const op of ["read", "write"]) {
+      assert.throws(() => diskIO(disk, op, off, len), /invalid disk range/);
+    }
+  }
+  assert.throws(() => diskIO(disk, "write", 0, 2, Buffer.alloc(1)), /disk write/);
+  assert.deepEqual(diskIO(disk, "read", 4096, 4096), Buffer.alloc(4096));
+  fs.ftruncateSync(disk.fd, 4096);
+  assert.throws(() => diskIO(disk, "read", 0, 8192), /short disk read/);
+});
+
+test("disk writes retry partial transfers and fail on zero progress", (t) => {
+  const disk = prepareDisk(tempDisk(t), "8K");
+  t.after(() => fs.closeSync(disk.fd));
+  const write = fs.writeSync;
+  const mock = t.mock.method(fs, "writeSync", (fd, buf, off, len, pos) =>
+    write(fd, buf, off, Math.min(len, 512), pos));
+  const data = Buffer.alloc(4096);
+  data.write("last", 4092);
+  diskIO(disk, "write", 4096, data.length, data);
+  diskIO(disk, "flush");
+  assert.deepEqual(diskIO(disk, "read", 4096, data.length), data);
+  mock.mock.mockImplementation(() => 0);
+  assert.throws(() => diskIO(disk, "write", 0, data.length, data), /short disk write/);
 });

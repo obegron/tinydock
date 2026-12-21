@@ -10,8 +10,18 @@ mkdir -p $W
 dv=none
 if [ "$NODOCKER" != "1" ]; then
     i=0
-    until docker version >/dev/null 2>&1 || [ $i -ge 600 ]; do sleep 1; i=$((i+1)); done
-    dv=$(docker version -f '{{.Server.Version}}' 2>/dev/null)
+    # Starting the Go CLI repeatedly competes with containerd and dockerd
+    # on the emulated CPU. The socket appears before the API can serve
+    # requests, so also ping the listener used by the launcher.
+    until [ -S /var/run/docker.sock ] &&
+        reply=$(wget -Y off -T 5 -S -O /dev/null http://127.0.0.1:2375/_ping 2>&1)
+    do
+        i=$((i+1))
+        [ "$i" -lt 2400 ] || { reply=; break; }
+        usleep 250000
+    done
+    dv=$(printf '%s\n' "$reply" | sed -n 's|^[[:space:]]*Server: Docker/\([A-Za-z0-9._+-]\{1,\}\).*|\1|p' | head -1)
+    [ -n "$dv" ] || dv=$(docker version -f '{{.Server.Version}}' 2>/dev/null)
 fi
 ip=$(ip -4 -o addr show dev eth0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
 q="?ready=1&resume=1&ip=$ip&data=$DATA&docker=$dv"

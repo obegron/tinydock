@@ -1,6 +1,6 @@
 # Encrypted snapshot exports
 
-Experimental, available after v0.2.0. Use only disposable test guests.
+Experimental, available since v0.3.0. Use only disposable test guests.
 See the [internal security review](snapshot-security-review.md) for scope
 and limitations. This format has not had an external security audit.
 

@@ -46,3 +46,29 @@ passed 256/256 at concurrency three and 252/256 at five.
 - **Lazy RAM restoration.** Investigate whether the emulator can load pages on
   demand while checking integrity before use. Measure first useful response,
   later page faults and peak memory on real workloads.
+
+## Node-backed devices
+
+The [virtio-blk prototype](README.md#experimental-virtio-blk) uses the
+kernel's existing driver, one synchronous queue and the worker's locked
+file descriptor. NBD remains the default. The [disk profile](docs/snapshot-benchmarks.md#data-disk-baseline-2026-12-21)
+measures the current path. A cross-driver smoke test covers formatting,
+mounting, Docker API readiness, clean shutdown and reopening in both
+directions. A simulated host write failure during formatting stopped the
+guest from starting Docker.
+
+Before changing the default, follow up on these checks.
+
+1. Compare small random I/O, Docker image import, PostgreSQL commits and
+   shutdown on both drivers. Include CPU cost and tail latency.
+2. Exercise interrupted writes and recovery on disposable images. Inject
+   flush failures and verify guest-visible errors and write ordering.
+3. Stress the queue with fragmented memory, repeated descriptor reuse
+   and long transfers. Measure the effect of synchronous file calls on
+   network latency during disk-heavy workloads.
+4. Publish matching Bochs and guest builds once the checks pass. Keep
+   NBD selectable and verify packaged startup with both drivers.
+
+Consider crypto once a measured workload can use the offload. The current
+kernel disables `CONFIG_CRYPTO_DEV_VIRTIO`, and applications doing crypto
+entirely in userspace would need a way to submit that work to the device.

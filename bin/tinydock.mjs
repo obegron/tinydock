@@ -25,6 +25,7 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
 
   --disk FILE           persistent data disk image (Docker images, containers, volumes);
                         created sparse if missing. Without it, Docker data lives in RAM.
+  --disk-driver NAME    nbd (default) or experimental virtio
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory to show in the guest at /mnt/host
   --mem MIB             guest RAM in MiB (default 1536, max 1792)
@@ -47,6 +48,7 @@ Console: exit, Ctrl-D or Ctrl-] shuts the VM down cleanly.`;
 const { values: opt } = parseArgs({
   options: {
     disk: { type: "string" },
+    "disk-driver": { type: "string" },
     "disk-size": { type: "string", default: "20G" },
     share: { type: "string" },
     mem: { type: "string", default: "1536" },
@@ -66,6 +68,11 @@ const { values: opt } = parseArgs({
 if (opt.help) {
   console.log(HELP);
   process.exit(0);
+}
+
+if (opt["disk-driver"] !== undefined && (!opt.disk || !["nbd", "virtio"].includes(opt["disk-driver"]))) {
+  console.error("--disk-driver requires --disk and must be nbd or virtio");
+  process.exit(1);
 }
 
 const stateDir = path.join(os.homedir(), ".tinydock");
@@ -106,7 +113,16 @@ if (opt.share) {
 let disk = null, diskLock;
 if (opt.disk) {
   try {
+    const virtio = opt["disk-driver"] === "virtio";
+    if (virtio) {
+      // Check before creating an image. An unformatted file cannot be reopened.
+      if (!/\bvirtio_blk:\s*1,/.test(fs.readFileSync(path.join(distDir, "tinydock.cfg"), "utf8")))
+        throw new Error("virtio requires a guest image built with virtio-blk support");
+      if (!fs.readFileSync(path.join(bochsDir, "bochs.js"), "utf8").includes("_td_block_abi"))
+        throw new Error("virtio requires a tinydock-bochs build with virtio-blk support");
+    }
     disk = prepareDisk(opt.disk, opt["disk-size"]);
+    disk.virtio = virtio;
     diskLock = await lockDisk(disk);
     if (disk.fresh) say(`created ${disk.path} (${opt["disk-size"]}, sparse)`);
   } catch (e) {
@@ -207,6 +223,7 @@ async function onReady(info) {
   if (opt["no-docker"]) {
     say(`ready in ${elapsed()}s: VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
   } else {
+    if (!info.docker || info.docker === "none") throw new Error("Docker did not start in the guest");
     const { host_port: upstreamPort } = await relay.forwardLocal(info.ip, 2375);
 
     const dockerPort = Number(opt["docker-port"]);
