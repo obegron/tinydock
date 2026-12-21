@@ -97,7 +97,8 @@ desktop. Use `--web` to print the link without launching a window.
 
 **Terminal** connects to the Alpine shell. It supports ANSI 24-bit color,
 Unicode emoji, window resizing, and Ctrl+Shift+C / Ctrl+Shift+V for copy
-and paste. The page serves xterm.js and a fallback emoji font locally.
+and paste. The page serves xterm.js locally. Emoji use the system's emoji
+font; without one they show as boxes.
 To try the colors, run this in the browser terminal.
 
 ```sh

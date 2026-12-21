@@ -27,13 +27,13 @@ test("browser console uses a private loopback session and forwards VM bytes and 
     const bad = new WebSocket(endpoint, protocol, { origin });
     await once(bad, "error");
   }
-  for (const file of ["", "app.js", "style.css", "xterm.js", "xterm.css", "fit.js", "unicode.js",
-    "emoji.css", "files/noto-color-emoji-0-400-normal.woff2"]) {
+  for (const file of ["", "app.js", "style.css", "xterm.js", "xterm.css", "fit.js", "unicode.js"]) {
     const res = await fetch(new URL(file, url));
     assert.equal(res.status, 200, file);
     await res.arrayBuffer();
   }
   assert.equal((await fetch(new URL("server.mjs", url))).status, 404);
+  assert.equal((await fetch(new URL("emoji.css", url))).status, 404);
   const sample = Buffer.from("\x1b[38;2;1;2;3m🐳\x1b[0m");
   vm.emit("console", sample);
   const ws = new WebSocket(endpoint, token, { origin: url.origin });
