@@ -1,0 +1,27 @@
+name: macos
+
+# macOS runners often wait in the queue, so this suite runs on demand:
+# gh workflow run macos.yml --ref <branch> [-f runner=macos-14]
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner label (another label can have a shorter queue)
+        default: macos-latest
+        type: choice
+        options: [macos-latest, macos-15, macos-14]
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: npm test
