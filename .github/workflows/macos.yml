@@ -1,8 +1,11 @@
 name: macos
 
-# macOS runners often wait in the queue, so this suite runs on demand:
-# gh workflow run macos.yml --ref <branch> [-f runner=macos-14]
+# macOS runners often wait in the queue, so this suite runs on request:
+# - add the "macos" label to a pull request, or
+# - gh workflow run macos.yml --ref <branch> [-f runner=macos-14]
 on:
+  pull_request:
+    types: [labeled]
   workflow_dispatch:
     inputs:
       runner:
@@ -16,7 +19,8 @@ permissions:
 
 jobs:
   unit:
-    runs-on: ${{ inputs.runner }}
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'macos'
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

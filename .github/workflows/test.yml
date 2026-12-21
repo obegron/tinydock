@@ -21,7 +21,7 @@ jobs:
         node: ["22.15.0", "24"]
         include:
           - { os: windows-latest, node: "24" }
-        # macOS runners often queue for minutes; run macos.yml by hand.
+        # macOS runners often queue for minutes: label a PR "macos" or run macos.yml.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
