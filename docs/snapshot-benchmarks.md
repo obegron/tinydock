@@ -1852,3 +1852,54 @@ These are sequential transfers. They do not predict database commit
 latency or image import time. A separate series overlapping the smoke
 test showed more variability, with virtio medians of 40 MiB/s write
 and 119 MiB/s read.
+
+## crun, pulled Docker snapshots and the Effect suite on v0.5.4 (2026-12-21)
+
+Tinydock `61a8a9e` plus the crun image, tinydock-bochs v0.5.4, Node
+26.15.1, Vitest 5.1.2 and Effect `ae6ddf87a1`, on an AMD Ryzen 7 5800H.
+
+### Container runtime
+
+`tools/exec-bench.mjs` times eight calls each through the host Docker API
+into a RAM-only Docker guest, after one warm-up call. Values are medians
+with ranges.
+
+| Runtime | `docker exec c true` | `docker run --rm alpine true` |
+| --- | ---: | ---: |
+| runc, default seccomp | 1131 ms (1091–1400) | 3265 ms (3056–3435) |
+| runc, `seccomp=unconfined` | 610 ms (543–654) | 2858 ms (2474–3023) |
+| crun, default seccomp | 393 ms (321–552) | 2121 ms (1964–2472) |
+
+runc is a Go binary. The emulator starts it for every exec and reads it
+over 9p, and runc compiles the seccomp filter each time. crun keeps the
+default profile and is faster than runc without seccomp.
+
+### Pulled Docker snapshots
+
+On v0.3.0, a snapshot saved with `--pull` could not be restored. The
+Docker API probe timed out after 10 s, which also failed
+`tools/testcontainers-probe.sh`. At capture, the guest still held fast
+pull's keep-alive connection, `10.0.2.15:2375` to `10.0.2.2:30000`. The
+relay numbers host-side connections from 30000 after each start, so the
+first connection after restore reused those addresses and the handshake
+never completed. Saves now close host connections from the host side and
+wait until the guest has none to the relay. The probe passes both
+restore rounds.
+
+### Effect suite
+
+Each fixture was prepared with `prepare.mjs --cold` on the same image.
+The full suite ran with `TD_PG_CONCURRENCY=3`, `TD_PG_TIMINGS=1` and the
+original deadlines.
+
+| Fixture | Passed | Vitest | 65,536-ID batch | Ready |
+| --- | ---: | ---: | ---: | ---: |
+| cold, musl malloc | 255/256 | 245.56 s | over 60 s (deadline) | 1365 ms |
+| cold, jemalloc | 256/256 | 208.06 s | 48.32 s | 1467 ms |
+
+The musl failure was the 65,536-ID batch. Run alone, it again exceeded
+60 s, so the deadline miss came from the allocator, not from contention.
+With long deadlines it took 94.5 s on the musl v0.5.4 fixture, and the
+same with `init_on_free` disabled at capture. It took 106.7 s on a musl
+v0.5.3 fixture built the same way. Earlier 256/256 results all used
+jemalloc fixtures.

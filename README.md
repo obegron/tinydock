@@ -189,6 +189,12 @@ guest-side `docker version` command then takes about 1.7 s in a RAM guest.
 | guest network through the relay | 2.5 MiB/s down, 9.8 MiB/s up | 2.6 MiB/s down, 9.3 MiB/s up |
 | guest CPU: BusyBox sha256sum / gzip | 2.5 MB/s / 0.8 MB/s | 2.6 MB/s / 0.8 MB/s |
 
+Docker in the guest now uses crun instead of runc. Through the host
+Docker API, `docker exec` into a running container takes 0.39 s instead of
+1.13 s, and `docker run --rm alpine true` 2.1 s instead of 3.3 s, with the
+default seccomp profile (`node tools/exec-bench.mjs`; the table above was
+measured with runc).
+
 On v0.5.2 the warm nginx pull took 30 s and the in-VM pull 55 s. Most of
 the difference is SHA-256 hashing in `dockerd`, which now uses the emulated
 SHA instructions. Go hashing in the guest runs 6.3x faster
