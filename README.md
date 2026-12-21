@@ -116,13 +116,21 @@ or combined Docker and containerd RAM filesystem usage otherwise.
   stderr. New output streams while the container runs.
 - **Shell** opens an interactive `/bin/sh` inside a running container.
   The image must include that shell. Use `exit` to finish the session.
+- **Stop** and **Restart** act on a running container. Docker waits up to
+  10 s for it to exit before killing it. A stopped container offers
+  **Start** and **Remove**. Remove asks for confirmation, keeps named
+  volumes, and never forces a running container. One container or image
+  action runs at a time.
 
 Under **Docker → Images**, each row represents a local image tag or an
 untagged image. **Pull image** accepts a repository with an optional tag
 (default `latest`). **Pull again** fills in the selected tag so you can
 refresh it or change it to `:latest`. Pulls use the launcher's Docker proxy
 and don't replace existing containers. The dashboard doesn't send registry
-credentials.
+credentials. A progress bar follows the download by bytes and layers. With
+fast pull, the import into the VM (`docker load`) reports no progress of its
+own, so the bar moves with an elapsed time instead. For `nginx:alpine` this
+step took about 15 s of a 17 s pull.
 
 **Run** starts a new container in the background. For example, choose
 `nginx:latest`, enter `8888:80` for published ports, and leave the command

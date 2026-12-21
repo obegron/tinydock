@@ -99,7 +99,9 @@ meter { display: block; width: 100%; margin-top: 8px; height: 10px; accent-color
 #count { font-size: 13px; margin-left: 6px }
 #pullImage, #submitImage { background: var(--accent); color: #0c202e; font-weight: 600; padding: 8px 14px }
 #feedback { margin-bottom: 12px; color: var(--accent); overflow-wrap: anywhere }
+#pullBar { display: block; width: 100%; height: 8px; margin-top: 8px; accent-color: var(--accent) }
 #feedback.error, .controls .remove { color: #ff9a9a }
+.controls .stop { color: #ffd27a }
 #submitImage.remove { background: #ff9a9a; color: #321412 }
 #imageRows td { padding: 12px 14px }
 #imageRows td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 150px }

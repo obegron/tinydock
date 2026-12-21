@@ -188,3 +188,58 @@ test("dashboard image actions preserve tags, use the pull proxy and validate por
   assert.equal((await action("pull", { reference: "localhost:5000/team/demo" })).error, false);
   assert.deepEqual(calls.at(-1), ["POST", "/images/create?fromImage=localhost%3A5000%2Fteam%2Fdemo&tag=latest"]);
 });
+
+test("dashboard container actions stop, start and remove only listed containers", {
+  skip: !startWeb && "web dependencies omitted", timeout: 10000,
+}, async t => {
+  const id = "4".repeat(64);
+  let running = true;
+  const calls = [];
+  const engine = http.createServer((req, res) => {
+    req.resume();
+    calls.push([req.method, req.url]);
+    if (req.url === `/containers/${id}/json`) return res.end(JSON.stringify({ Name: "/web", State: { Running: running } }));
+    if (req.url.startsWith("/containers/" + "5".repeat(64))) return res.writeHead(404).end("{}");
+    if (req.url === `/containers/${id}/stop?t=10`) {
+      if (!running) return res.writeHead(304).end();
+      running = false;
+      return setTimeout(() => res.writeHead(204).end(), 50);
+    }
+    if (req.url === `/containers/${id}/start`) { running = true; return res.writeHead(204).end(); }
+    if (req.method === "DELETE") return res.writeHead(204).end();
+    res.writeHead(500).end("{}");
+  });
+  engine.listen(0, "127.0.0.1");
+  await once(engine, "listening");
+  t.after(() => engine.close());
+  const web = await startWeb({ vm: new EventEmitter(), docker: true, mem: 512 });
+  t.after(() => web.close());
+  web.setDockerPort(engine.address().port, null, null);
+  const url = new URL(web.url);
+  const ws = new WebSocket(`ws://${url.host}/console`, url.hash.slice(1), { origin: url.origin });
+  t.after(() => ws.terminate());
+  await once(ws, "message");
+  const replies = [];
+  ws.on("message", bytes => { const m = JSON.parse(bytes); if (m.type === "container") replies.push(m); });
+  async function action(action, target = id) {
+    const n = replies.length;
+    ws.send(JSON.stringify({ type: "container", action, id: target }));
+    while (replies.length === n) await new Promise(r => setTimeout(r, 5));
+    return replies.at(-1);
+  }
+  assert.deepEqual(await action("stop"), { type: "container", text: "Stopped web.", done: true, error: false });
+  assert.equal((await action("stop")).text, "web was already stopped.");
+  assert.equal((await action("remove")).text, "Removed web.");
+  assert.deepEqual(calls.at(-1), ["DELETE", `/containers/${id}?v=false`]);
+  assert.equal((await action("start")).text, "Started web.");
+  const refused = await action("remove");
+  assert.deepEqual([refused.error, refused.text], [true, "Stop web before removing it."]);
+  assert.notEqual(calls.at(-1)[0], "DELETE");
+  assert.match((await action("stop", "5".repeat(64))).text, /no longer exists/);
+  assert.match((await action("kill")).text, /Unknown container action/);
+  assert.match((await action("stop", "../images")).text, /Invalid container ID/);
+  // A second action while one runs is refused, not queued.
+  ws.send(JSON.stringify({ type: "container", action: "stop", id }));
+  const busy = await action("start");
+  assert.deepEqual([busy.error, busy.text], [true, "Another action is already running."]);
+});

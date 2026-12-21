@@ -63,10 +63,10 @@
         <button id="refresh">Refresh</button>
         <button id="pullImage" hidden>Pull image</button>
       </div>
-      <div id="feedback" role="status" hidden></div>
+      <div id="feedback" role="status" hidden><span id="feedbackText"></span><progress id="pullBar" max="1" hidden></progress></div>
       <div class="table" id="containers">
         <table>
-          <thead><tr><th>Name</th><th>Image</th><th>Status</th><th>Published ports</th><th>Console</th></tr></thead>
+          <thead><tr><th>Name</th><th>Image</th><th>Status</th><th>Published ports</th><th>Console</th><th>Actions</th></tr></thead>
           <tbody id="containerRows"></tbody>
         </table>
         <p id="empty">Connecting…</p>
