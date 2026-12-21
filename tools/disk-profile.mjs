@@ -1,4 +1,5 @@
-// node tools/disk-profile.mjs [dist] [--virtio]
+// node tools/disk-profile.mjs [dist] [--virtio] [--random=PATH]
+// gcc -O2 -static -s tools/disk-random.c -o out/disk-random
 // Measure guest ext4 throughput and synchronous host file time on a disposable disk.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { prepareDisk } from "../lib/disk.mjs";
+import { diskStats } from "./disk-stats.mjs";
 import { VM } from "../lib/vm.mjs";
 
 if (isMainThread) {
@@ -25,36 +27,45 @@ if (isMainThread) {
     }
     const info = await vm.start(new URL(import.meta.url)).ready;
     assert.equal(info.data, "disk");
-    const stats = () => new Promise((resolve, reject) => {
-      if (vm.failure) return reject(vm.failure);
-      const exited = () => reject(vm.failure);
-      vm.once("exit", exited);
-      function receive(message) {
-        if (message.type !== "disk-stats") return;
-        vm.worker.off("message", receive);
-        vm.off("exit", exited);
-        resolve(message.stats);
-      }
-      vm.worker.on("message", receive);
-      vm.worker.postMessage({ type: "disk-stats" });
-    });
     async function run(script) {
       const result = await vm.run(script);
       assert.equal(result.rc, 0, result.output);
+      return result.output.trim();
     }
     await run(`grep -q '^/dev/${disk.virtio ? "vda" : "nbd0"} /mnt/data ' /proc/mounts`);
-    for (let trial = 1; trial <= 3; trial++) {
+    const random = process.argv.find(arg => arg.startsWith("--random="))?.slice(9);
+    if (random) {
+      const id = vm.shareFile(path.resolve(random));
+      try {
+        await run(`tdio cat file/${id} >/tmp/random && chmod +x /tmp/random`);
+      } finally { vm.unshareFile(id); }
+      const count = Number(await run("/tmp/random init 0"));
+      assert.ok(count > 0);
+      for (let trial = 1; trial <= 3; trial++) {
+        for (const op of ["write", "read"]) {
+          await diskStats(vm);
+          const start = performance.now();
+          const done = await run(`/tmp/random ${op} ${trial}`);
+          const ms = performance.now() - start;
+          assert.equal(Number(done), count);
+          const host = await diskStats(vm);
+          assert.ok(host[op + "Sync"]?.bytes >= count * 4096);
+          if (op === "write") assert.ok(host.fsyncSync?.calls >= count, "missing host flushes");
+          console.log(JSON.stringify({ trial, virtio: disk.virtio, op, count, ms, iops: count * 1000 / ms, host }));
+        }
+      }
+    } else for (let trial = 1; trial <= 3; trial++) {
       for (const dir of ["/tmp", "/mnt/data"]) {
         for (const [op, args] of [
           ["write", `if=/dev/zero of=${dir}/t conv=fsync`],
           ["read", `if=${dir}/t of=/dev/null`],
         ]) {
           await run("sync && echo 3 >/proc/sys/vm/drop_caches");
-          await stats();
+          await diskStats(vm);
           const start = performance.now();
           await run(`dd ${args} bs=1M count=64`);
           const ms = performance.now() - start;
-          const host = await stats();
+          const host = await diskStats(vm);
           if (dir === "/mnt/data") {
             assert.ok(host[op + "Sync"]?.bytes >= 64 * 1024 ** 2);
             if (op === "write") assert.ok(host.fsyncSync?.calls > 0, "guest fsync did not reach the host");
