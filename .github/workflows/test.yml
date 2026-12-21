@@ -12,6 +12,8 @@ permissions:
 jobs:
   unit:
     runs-on: ubuntu-24.04
+    # The suite takes about 20 s; a hang should fail fast, not run for hours.
+    timeout-minutes: 10
     strategy:
       matrix:
         node: ["22.15.0", "24"]
