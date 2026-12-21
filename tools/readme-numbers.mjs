@@ -1,6 +1,10 @@
 // Re-measure the README's Numbers table against a real launcher.
 //
-//   node tools/readme-numbers.mjs [dist] [--quick] [--boots-only]
+//   node tools/readme-numbers.mjs [dist] [--quick] [--boots-only] [--disk-only]
+//                                 [--disk-driver=nbd|virtio]
+//
+// --disk-only skips the launches without --disk. --disk-driver passes the
+// driver to every --disk launch.
 //
 // Each VM runs with a fresh HOME, so the host layer cache starts cold. Guest
 // commands go through the console, timed on the host between marker lines.
@@ -21,6 +25,9 @@ import { freePort } from "../lib/relay.mjs";
 const run = promisify(execFile);
 const bootsOnly = process.argv.includes("--boots-only");
 const quick = process.argv.includes("--quick");
+const diskOnly = process.argv.includes("--disk-only");
+const driver = process.argv.find(a => a.startsWith("--disk-driver="))?.split("=")[1];
+const diskArgs = file => ["--disk", file, ...(driver ? ["--disk-driver", driver] : [])];
 const dist = process.argv.slice(2).find(a => !a.startsWith("--")) || "dist";
 const MiB = 1 << 20;
 const results = {};
@@ -158,17 +165,19 @@ function hostAddress() {
 
 try {
   const boots = quick ? 1 : 3;
-  console.error("boot, --no-docker");
-  for (let i = 0; i < boots; i++) await (await boot("boot_no_docker_s", ["--no-docker"])).stop();
-  console.error("boot, Docker data in RAM");
-  for (let i = 0; i < boots; i++) await (await boot("boot_docker_ram_s", [])).stop();
+  if (!diskOnly) {
+    console.error("boot, --no-docker");
+    for (let i = 0; i < boots; i++) await (await boot("boot_no_docker_s", ["--no-docker"])).stop();
+    console.error("boot, Docker data in RAM");
+    for (let i = 0; i < boots; i++) await (await boot("boot_docker_ram_s", [])).stop();
+  }
 
   console.error("boot, --disk (new, then existing)");
   for (let i = 0; i < boots; i++) {
     const home = newHome();
     const disk = path.join(home, "data.img");
-    await (await boot("boot_disk_new_s", ["--disk", disk], home)).stop();
-    await (await boot("boot_disk_existing_s", ["--disk", disk], home)).stop();
+    await (await boot("boot_disk_new_s", diskArgs(disk), home)).stop();
+    await (await boot("boot_disk_existing_s", diskArgs(disk), home)).stop();
     if (!bootsOnly && i === boots - 1) await workloads(home, disk);
   }
 } finally {
@@ -178,7 +187,7 @@ try {
 async function workloads(home, disk) {
   const share = fs.mkdtempSync(path.join(home, "share-"));
   console.error("Docker work on --disk, cold host layer cache");
-  const vm = await boot("boot_disk_share_s", ["--disk", disk, "--share", share], home);
+  const vm = await boot("boot_disk_share_s", [...diskArgs(disk), "--share", share], home);
   record("pull_alpine_s", (await vm.dockerCli("pull", "alpine:3.23"))[0]);
   record("pull_nginx_cold_s", (await vm.dockerCli("pull", "nginx:alpine"))[0]);
   await vm.dockerCli("rmi", "nginx:alpine");
@@ -229,6 +238,7 @@ async function workloads(home, disk) {
   server.close();
   await vm.stop();
 
+  if (diskOnly) return;
   console.error("in-VM pull (--no-fast-pull)");
   const slow = await boot("boot_no_fast_pull_s", ["--no-fast-pull"]);
   record("pull_nginx_in_vm_s", (await slow.dockerCli("pull", "nginx:alpine"))[0]);
@@ -241,5 +251,5 @@ const median = values => {
 };
 const summary = Object.fromEntries(Object.entries(results).map(([key, values]) =>
   [key, { median: +median(values).toFixed(2), min: +Math.min(...values).toFixed(2), max: +Math.max(...values).toFixed(2), n: values.length }]));
-console.log(JSON.stringify({ date: new Date().toISOString(), node: process.version, host: `${os.cpus()[0].model}, ${os.cpus().length} threads`, summary }, null, 2));
+console.log(JSON.stringify({ date: new Date().toISOString(), node: process.version, driver: driver ?? "nbd", host: `${os.cpus()[0].model}, ${os.cpus().length} threads`, summary }, null, 2));
 process.exit(0);
