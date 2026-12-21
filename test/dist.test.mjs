@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { BOCHS_FILES, checkEmulator, localDist, resolveDist } from "../lib/dist.mjs";
+import { chooseDiskDriver } from "../lib/disk.mjs";
 
 test("Bochs is the only emulator and a leftover JSLinux setting fails loudly", () => {
   checkEmulator({});
@@ -84,6 +85,25 @@ test("the Bochs emulator comes from TINYDOCK_BOCHS_DIR or the pinned, verified r
 
   assert.equal(await resolveBochs({ env: { TINYDOCK_BOCHS_DIR: pkg }, cacheBase, release }), pkg);
   await assert.rejects(resolveBochs({ env: { TINYDOCK_BOCHS_DIR: root }, cacheBase, release }), /no tinydock-bochs build/);
+});
+
+test("the default disk driver is virtio-blk and falls back to NBD on older builds", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-driver-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const write = (cfg, js) => {
+    fs.writeFileSync(path.join(dir, "tinydock.cfg"), cfg);
+    fs.writeFileSync(path.join(dir, "bochs.js"), js);
+  };
+  write("{ virtio_blk: 1, }", "Module._td_block_abi");
+  assert.deepEqual(chooseDiskDriver(undefined, dir, dir), { virtio: true });
+  assert.deepEqual(chooseDiskDriver("nbd", dir, dir), { virtio: false });
+  write("{ }", "Module._td_block_abi");
+  const old = chooseDiskDriver(undefined, dir, dir);
+  assert.equal(old.virtio, false);
+  assert.match(old.note, /NBD.*guest image built with virtio-blk/);
+  assert.throws(() => chooseDiskDriver("virtio", dir, dir), /guest image built with virtio-blk/);
+  write("{ virtio_blk: 1, }", "");
+  assert.match(chooseDiskDriver(undefined, dir, dir).note, /tinydock-bochs build with virtio-blk/);
 });
 
 test("virtio rejects incompatible builds before creating the image", t => {

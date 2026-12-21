@@ -34,11 +34,11 @@ launcher (Node)
  ├─ auto-forward ────── container start/die events → relay port rules
  ├─ rootlessRelay child (npm dependency, unmodified): DHCP, NAT, TCP, port forwards
  └─ emulator worker thread (Bochs WASM)
-      ├─ virtio-blk ⇄ Node file descriptor (experimental --disk-driver virtio)
+      ├─ virtio-blk ⇄ Node file descriptor (--disk, the default driver)
       ├─ virtio-net ⇄ relay WebSocket (Docker API, container networking)
       └─ 9p ".fscmd" xhr channel ⇄ launcher (in-process, no network):
            /dist/…   root filesystem and kernel
-           /disk     data disk, served to the guest as /dev/nbd0 by `tdio nbd`
+           /disk     data disk with --disk-driver nbd, as /dev/nbd0 via `tdio nbd`
            /file/…   image archives for `docker load`
            /agent/…  guest job queue (fast pull, shutdown)
            /share    --share directory, FUSE-mounted at /mnt/host by `tdio share`
@@ -48,9 +48,9 @@ The emulated network is CPU-bound (about 2.6 MiB/s down when measured), so bulk 
 server has a command file (`/.fscmd`) that makes the emulator itself issue an
 HTTP request and store the reply in a guest file. In Node, the launcher answers
 those requests in-process, which gives a host↔guest pipe of about 30 MB/s.
-`rootfs/tdio.c` uses it for the default data disk (a kernel NBD device with no network
-involved), for streaming pulled images in, for the agent's job queue, and for
-the host share.
+`rootfs/tdio.c` uses it for streaming pulled images in, for the agent's job
+queue, for the host share and for the NBD data disk (`--disk-driver nbd`, a
+kernel NBD device with no network involved).
 
 ## Usage
 
@@ -59,7 +59,7 @@ node bin/tinydock.mjs [options]
 
   --disk FILE           persistent data disk (images, containers, volumes); created sparse.
                         Without it, Docker data lives in RAM and is lost on exit.
-  --disk-driver NAME    nbd (default) or experimental virtio
+  --disk-driver NAME    virtio (default) or nbd; both use the same disk image
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
   --no-docker           plain Alpine machine: no dockerd, ready in about 3.5 s
@@ -93,21 +93,25 @@ and inode, so a second local launcher also detects hard links. This is a
 local safeguard. Keep images on one host and avoid opening the same image
 from separate containers or network namespaces.
 
-#### Experimental virtio-blk
+#### Disk drivers
 
-tinydock-bochs v0.5.4 includes the block device. With a rebuilt guest, try
-a disposable disk first.
+`--disk` attaches the data disk as a virtio-blk device. Linux sees
+`/dev/vda`, and the emulator worker serves block requests directly from the
+locked file descriptor. This needs no host mount, NBD module or elevated
+privileges. Random 4 KiB I/O is about 10x faster than NBD (see
+[Numbers](#numbers)).
 
-```sh
-node bin/tinydock.mjs --dist dist --disk test.img --disk-driver virtio
-```
+`--disk-driver nbd` selects the older path: `tdio nbd` serves the disk to
+the guest's NBD driver over the `.fscmd` channel. Both drivers use the same
+ext4 image, so a disk can move between them. Shut down cleanly before
+switching. `node tools/disk-switch.mjs` checks that images, containers and
+volumes survive switching in both directions.
 
-Older Bochs builds lack the device. The launcher checks both the emulator
-and the guest image before creating the disk image. Linux sees `/dev/vda`, and the worker serves block
-requests directly from the locked file descriptor. This needs no host
-mount, NBD module or elevated privileges. Both drivers use the same ext4
-image. Shut down cleanly before changing drivers. Omitting `--disk-driver`
-selects NBD. Diskless guests and snapshots don't attach a block device.
+The launcher checks the emulator and the guest image before creating a
+disk. An explicit `--disk-driver virtio` fails on builds without
+virtio-blk (tinydock-bochs before v0.5.4, or an older guest image). Without
+`--disk-driver`, those builds fall back to NBD with a note. Diskless guests
+and snapshots don't attach a block device.
 
 ### Plain machine and host share
 
@@ -161,14 +165,14 @@ v0.5.4, Node 26.15.1 and an AMD Ryzen 7 5800H running Linux. Boot times are
 medians of three launches, from starting the launcher to its ready line. Each
 disk pair formats a fresh disk and then reopens it. The other rows are single
 runs. Pulls use Docker Hub, so they depend on the network. Each run starts
-with an empty host layer cache. The virtio-blk column is the same script with
-`--disk-only --disk-driver=virtio`.
+with an empty host layer cache. The columns use `--disk-driver=nbd` and
+`--disk-driver=virtio` (`--disk-only` for the second run).
 
 The agent waits for the Docker socket and probes `/_ping` on the guest API.
 This avoids starting the Docker CLI repeatedly during boot. The first
 guest-side `docker version` command then takes about 1.7 s in a RAM guest.
 
-| | NBD disk (default) | virtio-blk disk |
+| | NBD disk | virtio-blk disk (default) |
 |---|---|---|
 | boot to Docker API ready, Docker data in RAM | 17.3 s | |
 | boot to Docker API ready, new `--disk` (formatted) | 18.4 s | 17.6 s |
@@ -360,7 +364,7 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
   recreate it from a fresh boot. Restore preserves the captured timer
   choice. Every two minutes, init checks the host clock with `tdio clock`
   and falls back to the RTC if needed.
-- **NBD**: `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
+- **NBD** (`--disk-driver nbd`): `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
   it read-only. A read-write holder blocks mounting, because `BLK_DEV_WRITE_MOUNTED` is off.
 - **`.fscmd`**: the 9p server holds a read of `/.fscmd` until the request
   completes, so `tdio` sleeps in the kernel instead of polling. It falls back
