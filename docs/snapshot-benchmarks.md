@@ -1988,3 +1988,38 @@ paths were checked by SHA-256. Median elapsed time for
 `docker exec pg cat /io/data.sql` captured in a host buffer.
 The commands use different sinks and Docker archive handling. Switching
 to `docker cp` did not improve this single-file workload.
+
+## Docker API throughput and relay pacing (2026-12-21)
+
+`tools/api-throughput.mjs` moves 32 MiB of random data between a RAM-only
+Docker guest and the host over each layer, in both directions, with
+SHA-256 checks. Each row is the median of three rounds in rotated order
+on tinydock-bochs v0.5.4, crun and Node 26.15.1.
+
+| Path | Guest to host | Host to guest |
+| --- | ---: | ---: |
+| `docker exec` inside the guest | 15.0 MiB/s | 14.4 MiB/s |
+| TCP over a relay forward, 16-segment pacing | 9.4 MiB/s | 4.3 MiB/s |
+| Docker API, direct to the forward | 7.0 MiB/s | 2.1 MiB/s |
+| Docker API through the launcher proxy | 7.0 MiB/s | 2.2 MiB/s |
+
+`docker exec true` took 0.39 s direct and 0.41 s through the proxy. Host
+to guest TCP matched the 16-segment pacing ceiling of about 4.5 MiB/s.
+
+### Pacing sweep
+
+One run per setting, three rounds each, MiB/s:
+
+| `TCP_SEND_BURST_SEGMENTS` / interval | TCP in | API in | TCP out | API out |
+| --- | ---: | ---: | ---: | ---: |
+| 16 / 5 ms (previous) | 4.0 | 2.3 | 10.3 | 7.2 |
+| 32 / 5 ms | 6.3, 6.4 | 3.3, 3.2 | 10.0, 9.8 | 7.3, 6.9 |
+| 32 / 4 ms | 6.2 | 3.5 | 9.0 | 6.8 |
+| 48 / 5 ms | 6.1 | 3.2 | 9.5 | 6.4 |
+| 64 / 5 ms | 6.5 | 2.8 | 7.9 | 5.5 |
+| pacing off | 7.9 | 2.5 | 8.1 | 5.9 |
+
+32 segments every 5 ms is now the default. With it the Effect suite on
+the jemalloc fixture passed 256/256 at concurrency 3 in 193.61 s, against
+208.06 s with 16 segments. The 65,536-ID batch took 45.23 s instead of
+48.32 s.
