@@ -62,7 +62,7 @@ node bin/tinydock.mjs [options]
   --disk-driver NAME    nbd (default) or experimental virtio
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
-  --no-docker           plain Alpine machine: no dockerd, ready in about 3 s
+  --no-docker           plain Alpine machine: no dockerd, ready in about 3.5 s
   --mem MIB             guest RAM (default 1536, max 1792: wasm32 memory cap)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
@@ -95,16 +95,15 @@ from separate containers or network namespaces.
 
 #### Experimental virtio-blk
 
-With a rebuilt guest and a local tinydock-bochs build that supports the
-block device, try a disposable disk first.
+tinydock-bochs v0.5.4 includes the block device. With a rebuilt guest, try
+a disposable disk first.
 
 ```sh
-TINYDOCK_BOCHS_DIR=../tinydock-bochs/tinydock/out \
-  node bin/tinydock.mjs --dist dist --disk test.img --disk-driver virtio
+node bin/tinydock.mjs --dist dist --disk test.img --disk-driver virtio
 ```
 
-Bochs v0.5.3 lacks this device. The launcher checks both builds before
-creating the image. Linux sees `/dev/vda`, and the worker serves block
+Older Bochs builds lack the device. The launcher checks both the emulator
+and the guest image before creating the disk image. Linux sees `/dev/vda`, and the worker serves block
 requests directly from the locked file descriptor. This needs no host
 mount, NBD module or elevated privileges. Both drivers use the same ext4
 image. Shut down cleanly before changing drivers. Omitting `--disk-driver`
@@ -113,7 +112,7 @@ selects NBD. Diskless guests and snapshots don't attach a block device.
 ### Plain machine and host share
 
 `tinydock --no-docker --share ~/stuff` boots Alpine x86_64 to a shell in about
-4 seconds, with `~/stuff` mounted at `/mnt/host`. The mount is live and
+3.5 seconds, with `~/stuff` mounted at `/mnt/host`. The mount is live and
 read-write in both directions: no network, scp or netcat involved. In Docker
 mode, containers can bind-mount it (`docker run -v /mnt/host:/data …`).
 
@@ -157,38 +156,45 @@ in-VM path, because `docker load` can't record repo digests.
 
 ## Numbers
 
-Measured on Linux with Node 26.15.1 and an AMD Ryzen 7 5800H. The four boot
-times are medians of three launches each on 2026-12-21 with tinydock-bochs
-v0.5.3, the BIOS boot menu delay disabled and a rebuilt guest image. Run
-`node tools/readme-numbers.mjs --boots-only` to time the launcher from
-process start to its ready line. Each disk pair formats a fresh disk and
-then reopens it.
+Measured on 2026-12-21 with `node tools/readme-numbers.mjs` on tinydock-bochs
+v0.5.4, Node 26.15.1 and an AMD Ryzen 7 5800H running Linux. Boot times are
+medians of three launches, from starting the launcher to its ready line. Each
+disk pair formats a fresh disk and then reopens it. The other rows are single
+runs. Pulls use Docker Hub, so they depend on the network. Each run starts
+with an empty host layer cache. The virtio-blk column is the same script with
+`--disk-only --disk-driver=virtio`.
 
-The agent waits for the Docker socket and probes `/_ping` on the guest
-API. This avoids starting the Docker CLI repeatedly during boot. The
-first guest-side `docker version` command now takes about 1.7 s in a RAM
-guest, up from 0.6 s when the readiness check had already loaded the CLI.
+The agent waits for the Docker socket and probes `/_ping` on the guest API.
+This avoids starting the Docker CLI repeatedly during boot. The first
+guest-side `docker version` command then takes about 1.7 s in a RAM guest.
 
-The other rows are single measurements from 2026-12-20 on v0.5.2 with
-`node tools/readme-numbers.mjs`. Each run starts with an empty host layer
-cache. Pulls use Docker Hub, so they depend on the network.
+| | NBD disk (default) | virtio-blk disk |
+|---|---|---|
+| boot to Docker API ready, Docker data in RAM | 17.3 s | |
+| boot to Docker API ready, new `--disk` (formatted) | 18.4 s | 17.6 s |
+| boot to Docker API ready, existing `--disk` (checked) | 19.8 s | 17.6 s |
+| boot to a shell, `--no-docker` | 3.5 s | |
+| `docker pull alpine:3.23` | 6.3 s | 5.8 s |
+| `docker pull nginx:alpine`, empty host cache | 20 s | 27 s |
+| `docker pull nginx:alpine`, warm host cache (the guest's `docker load`) | 19 s | 18 s |
+| `docker pull nginx:alpine`, in-VM (`--no-fast-pull`, Docker data in RAM) | 37 s | |
+| re-pull of a present image | 1.2 s | 1.0 s |
+| `docker run -d -p` nginx, to the command returning / first HTTP response | 8.4 s / 9.4 s | 5.1 s / 6.0 s |
+| data disk (ext4) write / read | 19 MB/s / 34 MB/s | 50 MB/s / 168 MB/s |
+| host share (`/mnt/host`) write / read | 24 MB/s / 17 MB/s | 23 MB/s / 16 MB/s |
+| guest network through the relay | 2.5 MiB/s down, 9.8 MiB/s up | 2.6 MiB/s down, 9.3 MiB/s up |
+| guest CPU: BusyBox sha256sum / gzip | 2.5 MB/s / 0.8 MB/s | 2.6 MB/s / 0.8 MB/s |
 
-| | |
-|---|---|
-| boot to Docker API ready, Docker data in RAM | 17.2 s |
-| boot to Docker API ready, new `--disk` (formatted) | 19.7 s |
-| boot to Docker API ready, existing `--disk` (checked) | 21.0 s |
-| boot to a shell, `--no-docker` | 3.4 s |
-| `docker pull alpine:3.23` | 6.0 s |
-| `docker pull nginx:alpine`, empty host cache | 32 s |
-| `docker pull nginx:alpine`, warm host cache | 30 s (nearly all of it is the guest's `docker load`) |
-| `docker pull nginx:alpine`, in-VM (`--no-fast-pull`) | 55 s |
-| re-pull of a present image | 1.0 s |
-| `docker run -d -p` nginx, to the command returning / first HTTP response | 7.5 s / 8.2 s |
-| data disk (ext4 on `/dev/nbd0`) write / read | 20 MB/s / 35 MB/s |
-| host share (`/mnt/host`) write / read | 26 MB/s / 17 MB/s |
-| guest network through the relay | 2.6 MiB/s down, 10 MiB/s up |
-| guest CPU: sha256 / gzip | 2.6 MB/s / 0.8 MB/s |
+On v0.5.2 the warm nginx pull took 30 s and the in-VM pull 55 s. Most of
+the difference is SHA-256 hashing in `dockerd`, which now uses the emulated
+SHA instructions. Go hashing in the guest runs 6.3x faster
+(`tools/sha-correctness.mjs`).
+
+On the PostgreSQL fixture tools with a virtio-blk disk, random 4 KiB writes
+with `fdatasync` reach about 2,300-2,900 per second, against 250-280 on NBD.
+Random 4 KiB reads reach about 4,800-5,400 per second, against 370-400.
+PostgreSQL commits take about 3 ms each, against 6.4-7.0 ms
+(`tools/disk-profile.mjs --random`, `tools/disk-postgres.mjs`).
 
 Relay tuning (see `lib/relay.mjs`). The rate cap is lifted, the window is 65535,
 and pacing is fixed at 16 segments every 5 ms. Jumbo frames stall the emulated
@@ -196,9 +202,12 @@ NIC, so MTU stays 1500.
 
 ## Limits
 
-- The emulated CPU is a Haswell Core i7-4770. It covers x86-64-v3 (SSE4.2,
-  CMPXCHG16B, AVX2, BMI2, FMA, MOVBE) but has no AVX-512, so programs built for
-  x86-64-v4 fail; glibc reports "CPU ISA level is lower than required".
+- The emulated CPU is a Haswell Core i7-4770 that also reports the SHA
+  extensions. It covers x86-64-v3 (SSE4.2, CMPXCHG16B, AVX2, BMI2, FMA, MOVBE)
+  but has no AVX-512, so programs built for x86-64-v4 fail; glibc reports "CPU
+  ISA level is lower than required". Software that uses the SHA instructions
+  (Go, OpenSSL) hashes about 6x faster than with AVX2, which speeds up Docker
+  image imports. BusyBox `sha256sum` does not use them.
 - Guest RAM is at most about 1.75 GiB, the emulator's wasm heap limit.
 - It's an emulator: CPU-heavy work runs hundreds of times slower than native
   (sha256 at about 2.6 MB/s, gzip at about 0.8 MB/s).
@@ -232,14 +241,14 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 ## Experimental VM snapshots
 
 Run `tinydock` once to cache the VM image and emulator, then exit the guest.
-Tinydock uses [tinydock-bochs v0.5.3](https://github.com/obegron/tinydock-bochs/releases/tag/v0.5.3)
+Tinydock uses [tinydock-bochs v0.5.4](https://github.com/obegron/tinydock-bochs/releases/tag/v0.5.4)
 with trace linking and a 256K trace index. Each
 snapshot pins its exact emulator build and guest image. For example, to
-restore a v0.5.2 snapshot with its original cached emulator and matching
+restore a v0.5.3 snapshot with its original cached emulator and matching
 guest image, run
 
 ```sh
-TINYDOCK_BOCHS_DIR="$HOME/.cache/tinydock/bochs/0.5.2" \
+TINYDOCK_BOCHS_DIR="$HOME/.cache/tinydock/bochs/0.5.3" \
   tinydock snapshot restore ./old-snapshot --dist /path/to/original/dist --exec 'uname -a'
 ```
 
