@@ -12,7 +12,7 @@ import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { checkEmulator, distOptions, resolveBochs, resolveDist } from "../lib/dist.mjs";
 import { describeError, useEnvProxy } from "../lib/proxy-env.mjs";
-import { chooseNameserver, chooseSearch } from "../lib/host-dns.mjs";
+import { chooseNameserver, chooseSearch, readResolvConf } from "../lib/host-dns.mjs";
 
 if (process.argv[2] === "snapshot") {
   process.argv.splice(2, 1);
@@ -43,6 +43,7 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
   --no-console          do not attach the VM console (log it to ~/.tinydock/console.log)
   --dns ADDR            IPv4 DNS server for the VM (default: the host's resolver)
   --dns-search LIST     comma-separated DNS search domains (default: the host's; "" for none)
+  --resolv-conf FILE    take the VM's DNS server and search domains from this file
   --relay-env K=V       extra rootlessRelay setting (repeatable)
   --dist DIR            VM image directory (default: ./dist of a local build, else the
                         release image, downloaded once to ~/.cache/tinydock/dist)
@@ -71,6 +72,7 @@ const { values: opt } = parseArgs({
     "relay-env": { type: "string", multiple: true, default: [] },
     dns: { type: "string" },
     "dns-search": { type: "string" },
+    "resolv-conf": { type: "string" },
     dist: { type: "string" },
     verbose: { type: "boolean", short: "v", default: false },
     help: { type: "boolean", short: "h", default: false },
@@ -155,8 +157,9 @@ if (opt.disk) {
 const relayEnv = Object.fromEntries(opt["relay-env"].map((kv) => kv.split(/=(.*)/s).slice(0, 2)));
 let nameserver, search;
 try {
-  nameserver = chooseNameserver({ flag: opt.dns, relayEnv });
-  search = chooseSearch({ flag: opt["dns-search"] });
+  const conf = opt["resolv-conf"] ? readResolvConf(path.resolve(opt["resolv-conf"])) : undefined;
+  nameserver = chooseNameserver({ flag: opt.dns, conf, relayEnv });
+  search = chooseSearch({ flag: opt["dns-search"], conf });
 } catch (e) {
   say(e.message);
   process.exit(2);

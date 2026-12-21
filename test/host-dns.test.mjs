@@ -43,3 +43,21 @@ test("the host search list comes from the last search or domain line", async () 
   assert.deepEqual(chooseSearch({ flag: "", detect: () => assert.fail() }).list, []);
   assert.throws(() => chooseSearch({ flag: "a.example,$(reboot)" }), /not a domain/);
 });
+
+test("--resolv-conf supplies server and search, and the flags still win", async () => {
+  const { readResolvConf, chooseNameserver, chooseSearch } = await import("../lib/host-dns.mjs");
+  const files = {
+    "/vpn.conf": "# vpn\nnameserver 127.0.0.1\nnameserver ::1\nnameserver 10.8.0.1\nsearch corp.example\n",
+    "/stub.conf": "nameserver 127.0.0.53\nsearch x.example\n",
+  };
+  const read = f => { if (f in files) return files[f]; throw new Error("ENOENT"); };
+  const conf = readResolvConf("/vpn.conf", read);
+  assert.deepEqual(conf, { file: "/vpn.conf", ip: "10.8.0.1", search: ["corp.example"] });
+  const detect = () => assert.fail("host not consulted");
+  assert.deepEqual(chooseNameserver({ conf, relayEnv: { DNS_SERVER_IP: "1.1.1.1" }, env: {}, detect }), { ip: "10.8.0.1", source: "/vpn.conf" });
+  assert.equal(chooseNameserver({ flag: "9.9.9.9", conf, detect }).ip, "9.9.9.9");
+  assert.deepEqual(chooseSearch({ conf, detect }), { list: ["corp.example"], source: "/vpn.conf" });
+  assert.deepEqual(chooseSearch({ flag: "", conf, detect }).list, []);
+  assert.throws(() => readResolvConf("/stub.conf", read), /no IPv4 nameserver.*127\.0\.0\.53/);
+  assert.throws(() => readResolvConf("/missing.conf", read), /cannot read/);
+});
