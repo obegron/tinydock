@@ -12,6 +12,7 @@ import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { checkEmulator, distOptions, resolveBochs, resolveDist } from "../lib/dist.mjs";
 import { describeError, useEnvProxy } from "../lib/proxy-env.mjs";
+import { chooseNameserver, chooseSearch } from "../lib/host-dns.mjs";
 
 if (process.argv[2] === "snapshot") {
   process.argv.splice(2, 1);
@@ -40,6 +41,8 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
   --app                 launch the web console in a standalone browser window
   --web                 access the VM console and Docker dashboard via a local browser URL
   --no-console          do not attach the VM console (log it to ~/.tinydock/console.log)
+  --dns ADDR            IPv4 DNS server for the VM (default: the host's resolver)
+  --dns-search LIST     comma-separated DNS search domains (default: the host's; "" for none)
   --relay-env K=V       extra rootlessRelay setting (repeatable)
   --dist DIR            VM image directory (default: ./dist of a local build, else the
                         release image, downloaded once to ~/.cache/tinydock/dist)
@@ -66,6 +69,8 @@ const { values: opt } = parseArgs({
     web: { type: "boolean" },
     "no-console": { type: "boolean", default: false },
     "relay-env": { type: "string", multiple: true, default: [] },
+    dns: { type: "string" },
+    "dns-search": { type: "string" },
     dist: { type: "string" },
     verbose: { type: "boolean", short: "v", default: false },
     help: { type: "boolean", short: "h", default: false },
@@ -148,6 +153,21 @@ if (opt.disk) {
 }
 
 const relayEnv = Object.fromEntries(opt["relay-env"].map((kv) => kv.split(/=(.*)/s).slice(0, 2)));
+let nameserver, search;
+try {
+  nameserver = chooseNameserver({ flag: opt.dns, relayEnv });
+  search = chooseSearch({ flag: opt["dns-search"] });
+} catch (e) {
+  say(e.message);
+  process.exit(2);
+}
+relayEnv.DNS_SERVER_IP = nameserver.ip;
+if (nameserver.source === "fallback") {
+  say(`no usable host DNS server (${nameserver.found.join(", ") || "none listed"}); the VM uses ${nameserver.ip}. Set one with --dns.`);
+} else {
+  log(`DNS for the VM: ${nameserver.ip} (${nameserver.source})`);
+}
+if (search.list.length) log(`DNS search for the VM: ${search.list.join(" ")} (${search.source})`);
 const relay = await new Relay({ env: relayEnv, logFile: path.join(stateDir, "relay.log") }).start();
 
 const portRange = opt["port-range"].replace(/[^0-9-]/g, "");
@@ -155,6 +175,7 @@ const cmdline = [
   "TD_AGENT=1",
   opt.web ? "TD_WEB=1 COLORTERM=truecolor" : "",
   `TD_PORTRANGE=${portRange}`,
+  search.list.length ? `TD_DNS_SEARCH=${search.list.join(",")}` : "",
   disk ? `TD_DISK_SIZE=${disk.size}` : "",
   disk?.fresh ? "TD_DISK_NEW=1" : "",
   shareDir ? "TD_SHARE=1" : "",

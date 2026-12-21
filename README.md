@@ -84,9 +84,18 @@ node bin/tinydock.mjs [options]
   --app                 launch the console in its own window without a browser toolbar
   --web                 print a local browser URL for the VM shell and Docker dashboard
   --no-console          don't attach the VM console (logged to ~/.tinydock/console.log)
+  --dns ADDR            IPv4 DNS server for the VM (default: the host's)
+  --dns-search LIST     comma-separated search domains (default: the host's; "" for none)
   --relay-env K=V       extra rootlessRelay setting (repeatable)
-  -v, --verbose         log API requests, pulls and forwards
+  -v, --verbose         log API requests, pulls, forwards, proxy and DNS choices
 ```
+
+The VM and its containers use the host's DNS server and search domains. The
+guest can't reach a loopback resolver such as systemd-resolved's 127.0.0.53,
+so then the launcher uses the upstream servers in
+`/run/systemd/resolve/resolv.conf`. Without a usable IPv4 server it falls back
+to 8.8.8.8 and says so. On Windows, the search list comes only from
+`--dns-search`. Snapshot restores still use 8.8.8.8.
 
 The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
 the data disk cleanly, and exits.
