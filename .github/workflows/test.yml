@@ -11,12 +11,17 @@ permissions:
 
 jobs:
   unit:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     # The suite takes about 20 s; a hang should fail fast, not run for hours.
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-24.04]
         node: ["22.15.0", "24"]
+        include:
+          - { os: windows-latest, node: "24" }
+          - { os: macos-latest, node: "24" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

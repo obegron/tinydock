@@ -1,0 +1,5 @@
+# Keep LF everywhere: shell scripts go into the guest image and tests
+# compare text byte for byte, also on Windows checkouts.
+* text=auto eol=lf
+*.woff2 binary
+*.img binary

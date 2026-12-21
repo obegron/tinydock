@@ -17,6 +17,9 @@ export DOCKER_HOST=tcp://127.0.0.1:2375
 docker run -d -p 8080:80 nginx:alpine && curl 127.0.0.1:8080
 ```
 
+On Windows, use `set DOCKER_HOST=tcp://127.0.0.1:2375` in `cmd.exe` or
+`$env:DOCKER_HOST="tcp://127.0.0.1:2375"` in PowerShell.
+
 On first run, tinydock downloads the prebuilt VM image for its version
 (about 60 MB, from this repository's GitHub releases, verified by sha256) into
 `~/.cache/tinydock/dist`. A local build in `dist/` or `--dist DIR` takes precedence

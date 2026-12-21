@@ -88,6 +88,12 @@ if (opt["disk-driver"] !== undefined && (!opt.disk || !["nbd", "virtio"].include
   process.exit(1);
 }
 
+// cmd.exe and PowerShell pass "~" through unexpanded; POSIX shells already
+// expanded it, so this only changes arguments that still start with "~".
+for (const key of ["disk", "share", "dist", "resolv-conf"]) {
+  if (/^~(?=$|[\\/])/.test(opt[key] ?? "")) opt[key] = path.join(os.homedir(), opt[key].slice(1));
+}
+
 const stateDir = path.join(os.homedir(), ".tinydock");
 const cacheDir = path.join(os.homedir(), ".cache", "tinydock", "layers");
 fs.mkdirSync(stateDir, { recursive: true });
@@ -294,6 +300,10 @@ async function onReady(info) {
     }
     web?.setDockerPort(upstreamPort, autoforward, proxy);
     say(`ready in ${elapsed()}s: Docker ${info.docker}, data on ${info.data}, VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
-    say(`export DOCKER_HOST=tcp://${opt["docker-host"]}:${dockerPort}`);
+    const dockerHost = `tcp://${opt["docker-host"]}:${dockerPort}`;
+    // Windows has no single shell syntax: show cmd.exe and PowerShell.
+    say(process.platform === "win32"
+      ? `set DOCKER_HOST=${dockerHost}   (PowerShell: $env:DOCKER_HOST="${dockerHost}")`
+      : `export DOCKER_HOST=${dockerHost}`);
   }
 }
