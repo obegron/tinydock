@@ -56,9 +56,8 @@ test("the Bochs emulator comes from TINYDOCK_BOCHS_DIR or the pinned, verified r
   const pkg = path.join(root, "src", "tinydock-bochs");
   fs.mkdirSync(pkg, { recursive: true });
   for (const f of files) fs.writeFileSync(path.join(pkg, f), f);
-  const tar = spawnSync("tar", ["--format=ustar", "-cf", "-", "-C", path.join(root, "src"), "tinydock-bochs"]);
-  assert.equal(tar.status, 0);
-  const archive = zlib.zstdCompressSync(tar.stdout);
+  // Build the ustar archive here: Wine and minimal hosts have no tar.
+  const archive = zlib.zstdCompressSync(ustar(files.map(f => ["tinydock-bochs/" + f, fs.readFileSync(path.join(pkg, f))])));
   const sha256 = crypto.createHash("sha256").update(archive).digest("hex");
   let requests = 0;
   const server = http.createServer((req, res) => {
@@ -124,3 +123,20 @@ test("virtio rejects incompatible builds before creating the image", t => {
     fs.writeFileSync(path.join(dir, "tinydock.cfg"), "{ virtio_blk: 1, }");
   }
 });
+
+// A minimal ustar writer for regular files.
+function ustar(entries) {
+  const blocks = [];
+  for (const [name, data] of entries) {
+    const h = Buffer.alloc(512);
+    h.write(name, 0, 100);
+    h.write("0000644\0", 100); h.write("0000000\0", 108); h.write("0000000\0", 116);
+    h.write(data.length.toString(8).padStart(11, "0") + "\0", 124);
+    h.write("00000000000\0", 136);
+    h.write("        ", 148); h.write("0", 156); h.write("ustar\0" + "00", 257);
+    let sum = 0; for (const byte of h) sum += byte;
+    h.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+    blocks.push(h, data, Buffer.alloc((512 - data.length % 512) % 512));
+  }
+  return Buffer.concat([...blocks, Buffer.alloc(1024)]);
+}

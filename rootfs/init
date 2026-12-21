@@ -139,13 +139,21 @@ ttyname=${ttyname##* }
 [ -c "/dev/$ttyname" ] || ttyname=console
 
 cat /etc/motd
+if [ "$NODOCKER" = "1" ]; then
+    echo "  plain machine: Docker is off (--no-docker)"
+    echo "  logs: /var/log/td-agent.log /var/log/tdio.log"
+else
+    echo "  dockerd: unix socket here, and on the host via the launcher's DOCKER_HOST"
+    echo "  logs: /var/log/docker.log /var/log/td-agent.log /var/log/tdio.log"
+fi
+echo
 if [ "$TD_WEB" = "1" ]; then
     echo "  exit starts a new shell. Use Shut down in the page to stop the VM."
 else
     echo "  exit (or Ctrl-]) shuts the VM down cleanly"
 fi
 ip -4 -o addr show dev eth0 2>/dev/null | awk '{print "  eth0: " $4}'
-echo "  docker data: $DATA"
+[ "$NODOCKER" = "1" ] || echo "  docker data: $DATA"
 [ -n "$SHARE" ] && echo "  host share:  $SHARE"
 echo
 

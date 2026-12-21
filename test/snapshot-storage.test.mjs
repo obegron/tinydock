@@ -371,7 +371,7 @@ test("cache CLI measures multiple revisions offline and removes only the request
   const { dir, m } = fixture(t);
   const root = path.join(dir, ".cache/tinydock/snapshots");
   const cli = (...args) => execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", "cache", ...args], {
-    encoding: "utf8", env: { ...process.env, HOME: dir, TD_DIST: "/missing" }, stdio: "pipe",
+    encoding: "utf8", env: { ...process.env, HOME: dir, USERPROFILE: dir, TD_DIST: "/missing" }, stdio: "pipe",
   });
   assert.equal(JSON.parse(cli("ls")).count, 0);
   assert.equal(fs.existsSync(root), false);
@@ -784,7 +784,7 @@ test("packed aliases keep their digest through inspection and full verification"
   t.mock.method(os, "homedir", () => dir);
   const cli = (...args) => JSON.parse(execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
     { encoding: "utf8", stdio: "pipe", env: { ...process.env, HOME: dir, USERPROFILE: dir, TD_DIST: "/missing" } }));
-  const dest = dir + "/packed";
+  const dest = path.join(dir, "packed");
   const { revision } = await pack(dir, dest);
   await assert.rejects(alias("missing", dest, { packDigest: sha("wrong") }), /ENOENT/);
   assert.deepEqual(await aliases(), []);
