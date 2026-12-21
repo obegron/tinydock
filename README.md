@@ -26,10 +26,14 @@ Bochs release in `~/.cache/tinydock/bochs/<version>`.
 Behind an HTTP proxy, set `HTTPS_PROXY` (and `NO_PROXY` if needed) as usual.
 The launcher sends its own downloads through it: the VM image, the emulator,
 fast pull and snapshot registries. Connections to 127.0.0.1 always bypass the
-proxy. Network traffic from containers still connects directly, so a
-container that needs the proxy must get it in its own environment. This needs
-a Node release with `http.setGlobalProxyFromEnv` (Node 26 has it). Older
-releases print a note and connect directly.
+proxy. With a proxy set, the launcher also trusts the operating system's CA
+certificates, so a proxy that inspects TLS with a company certificate works
+when the system trusts it. Otherwise, point `NODE_EXTRA_CA_CERTS` at the
+certificate. `-v` shows the proxy, the bypass list and each download.
+Network traffic from containers still connects directly, so a container that
+needs the proxy must get it in its own environment. This needs a Node release
+with `http.setGlobalProxyFromEnv` (Node 26 has it). Older releases print a
+note and connect directly.
 
 ## How it works
 
@@ -80,9 +84,21 @@ node bin/tinydock.mjs [options]
   --app                 launch the console in its own window without a browser toolbar
   --web                 print a local browser URL for the VM shell and Docker dashboard
   --no-console          don't attach the VM console (logged to ~/.tinydock/console.log)
+  --dns ADDR            IPv4 DNS server for the VM (default: the host's)
+  --dns-search LIST     comma-separated search domains (default: the host's; "" for none)
+  --resolv-conf FILE    take the DNS server and search domains from this file
   --relay-env K=V       extra rootlessRelay setting (repeatable)
-  -v, --verbose         log API requests, pulls and forwards
+  -v, --verbose         log API requests, pulls, forwards, proxy and DNS choices
 ```
+
+The VM and its containers use the host's DNS server and search domains. The
+guest can't reach a loopback resolver such as systemd-resolved's 127.0.0.53,
+so then the launcher uses the upstream servers in
+`/run/systemd/resolve/resolv.conf`. Without a usable IPv4 server it falls back
+to 8.8.8.8 and says so. `--resolv-conf FILE` uses the first IPv4 nameserver
+and the search line of another file; `--dns` and `--dns-search` still win.
+On Windows, the search list comes only from
+`--dns-search`. Snapshot restores still use 8.8.8.8.
 
 The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
 the data disk cleanly, and exits.
@@ -105,8 +121,10 @@ desktop. Use `--web` to print the link without launching a window.
 
 **Terminal** connects to the Alpine shell. It supports ANSI 24-bit color,
 Unicode emoji, window resizing, and Ctrl+Shift+C / Ctrl+Shift+V for copy
-and paste. The page serves xterm.js locally. Emoji use the system's emoji
-font; without one they show as boxes.
+and paste. The page serves xterm.js and the terminal font, JetBrains Mono Nerd
+Font, locally, so prompts with Powerline symbols and icons render without
+installing anything. Emoji use the system's emoji font; without one they show
+as boxes.
 To try the colors, run this in the browser terminal.
 
 ```sh
@@ -568,4 +586,6 @@ The code in this repository uses the MIT license (see `LICENSE`). The
 separately downloaded Bochs release includes its LGPL and TinyEMU MIT
 notices.
 The kernel and root filesystem contain GPL software (Linux, BusyBox, e2fsprogs) and Apache-2.0 software
-(Docker, containerd, runc) under their own licenses.
+(Docker, containerd, runc) under their own licenses. The browser console's
+terminal font is JetBrains Mono Nerd Font under the SIL Open Font License 1.1
+(`lib/web/fonts`).

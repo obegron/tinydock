@@ -6,6 +6,7 @@
 #                           /var/lib/docker and /var/lib/containerd (else tmpfs)
 #   TD_DISK_NEW=1          allow formatting only for a newly created disk
 #   TD_PORTRANGE=a-b       ephemeral port range (Docker picks published ports from it)
+#   TD_DNS_SEARCH=a,b      DNS search domains for /etc/resolv.conf (the relay's DHCP has none)
 #   TD_AGENT=1             run the launcher's job agent (fast pull, shutdown)
 #   TD_SHARE=1             mount the launcher's --share directory at /mnt/host (FUSE)
 #   DOCKER_ARGS="..."       extra dockerd flags; NODOCKER=1 skips containerd/dockerd
@@ -105,6 +106,12 @@ fi
 # Network: DHCP from the relay (gateway 10.0.2.2 by default).
 if [ -d /sys/class/net/eth0 ]; then
     ip link set eth0 up
+    # Alpine's udhcpc script sources this file on every lease and writes
+    # "search $search" before the nameserver line.
+    if [ -n "$TD_DNS_SEARCH" ]; then
+        mkdir -p /etc/udhcpc
+        printf 'search="%s"\n' "$(echo "$TD_DNS_SEARCH" | tr , ' ')" > /etc/udhcpc/udhcpc.conf
+    fi
     # Foreground until we have a lease (or give up), then keep renewing in the background.
     udhcpc -i eth0 -t 20 -T 2 -A 3 -b -S -s /usr/share/udhcpc/default.script \
         -x hostname:"$(hostname)" >/var/log/udhcpc.log 2>&1
