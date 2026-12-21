@@ -289,6 +289,31 @@ before saving a snapshot. A corrupt or incomplete stream can produce partial
 output before the command fails, so check the pipeline status and use a
 temporary file for backups.
 
+### Compose and buildx
+
+`docker compose` and `docker buildx` work with `DOCKER_HOST` pointing at
+tinydock. Checked with Compose 5.8.1 and buildx 0.39.1:
+
+- `docker compose up --build --wait` with a multi-stage build and build
+  arguments, `apk add` during the build, a PostgreSQL healthcheck with
+  `depends_on: condition: service_healthy`, inline `configs`, a named volume,
+  service-name DNS and a published port. `exec`, `logs`, `restart`,
+  `--scale`, `down` and `down -v` behave as usual, and named volumes keep
+  their data across `down` and `up`.
+- `docker build` and `docker buildx build --load` with the default `docker`
+  driver, and with a `docker-container` builder created on a context that
+  points at tinydock.
+
+Two things differ from Docker on the host:
+
+- **Bind mounts of host paths are empty.** `-v ./data:/data` or a Compose
+  bind mount refers to a path inside the VM, so Docker creates an empty
+  directory there. Use `--share DIR` and mount from `/mnt/host` instead, for
+  example `-v /mnt/host/data:/data`, or use named volumes.
+- **Only x86_64 images run.** `--platform linux/arm64` builds fail at the
+  first `RUN` step with `exec format error`; the VM has no emulators for
+  other architectures.
+
 ### Testcontainers
 
 Set `DOCKER_HOST=tcp://127.0.0.1:2375`; nothing else is needed. Published ports
