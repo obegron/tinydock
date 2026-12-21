@@ -101,7 +101,8 @@ so then the launcher uses the upstream servers in
 to 8.8.8.8 and says so. `--resolv-conf FILE` uses the first IPv4 nameserver
 and the search line of another file; `--dns` and `--dns-search` still win.
 On Windows, the search list comes only from
-`--dns-search`. Snapshot restores still use 8.8.8.8.
+`--dns-search`. Snapshots follow the same rules: a restored VM takes the DNS
+server and search list of the host that restores it, not of the one that saved it.
 
 The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
 the data disk cleanly, and exits.
