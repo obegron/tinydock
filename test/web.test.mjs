@@ -27,7 +27,8 @@ test("browser console uses a private loopback session and forwards VM bytes and 
     const bad = new WebSocket(endpoint, protocol, { origin });
     await once(bad, "error");
   }
-  for (const file of ["", "app.js", "style.css", "xterm.js", "xterm.css", "fit.js", "unicode.js"]) {
+  for (const file of ["", "app.js", "style.css", "xterm.js", "xterm.css", "fit.js", "unicode.js",
+    "fonts/regular.woff2", "fonts/bold.woff2"]) {
     const res = await fetch(new URL(file, url));
     assert.equal(res.status, 200, file);
     await res.arrayBuffer();
