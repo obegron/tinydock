@@ -69,7 +69,6 @@ node bin/tinydock.mjs [options]
   --port-range A-B      ports Docker picks for -P / random publishes (default 20000-29999)
   --no-fast-pull        pull inside the VM instead of on the host
   --no-autoforward      don't forward published ports to the host
-  --web                 print a local browser URL for the VM shell and Docker dashboard
   --no-console          don't attach the VM console (logged to ~/.tinydock/console.log)
   --relay-env K=V       extra rootlessRelay setting (repeatable)
   -v, --verbose         log API requests, pulls and forwards
@@ -77,42 +76,6 @@ node bin/tinydock.mjs [options]
 
 The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
 the data disk cleanly, and exits.
-
-### Browser console
-
-For a VDI session or a basic Windows command prompt, run these commands from
-the checkout and open the full URL printed by the launcher in a browser on
-the same desktop.
-
-```sh
-npm install --include=optional
-node bin/tinydock.mjs --web
-```
-
-**Terminal** connects to the Alpine shell. It supports ANSI 24-bit color,
-Unicode emoji, window resizing, and Ctrl+Shift+C / Ctrl+Shift+V for copy
-and paste. The page serves xterm.js and a fallback emoji font locally.
-To try the colors, run this in the browser terminal.
-
-```sh
-printf '\033[38;2;255;99;71mHello 🐳\033[0m\n'
-```
-
-**Docker** shows the engine version, VM uptime, configured RAM, guest IP,
-storage, and running and stopped containers with published ports. The list
-refreshes every three seconds while visible. Use the shell to run commands.
-The terminal also works with `--no-docker`.
-
-Keep the URL private. It grants access to the guest root shell, including
-any directory mounted with `--share`. The browser listener uses a random port
-on 127.0.0.1 and a new token per launch. The Docker API still has its own
-`--docker-host` and `--docker-port` settings.
-
-One tab controls the console at a time. Closing it leaves the VM running.
-Reopen the link to reconnect and replay recent output. Use `exit` in the
-guest or Ctrl+C in the launcher to stop. Use `--disk` to persist Docker data.
-The default CLI works with `npm install --omit=optional`. Choose either
-`--web` or `--no-console`.
 
 ### Persistent storage
 
