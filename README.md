@@ -183,7 +183,9 @@ keeps the current container tab open. Click **×** on that tab to disconnect
 without stopping the container. Opening another container or switching
 between Logs and Shell replaces the current container session. If that
 session is an open shell, the page asks first.
-The VM terminal also works with `--no-docker`.
+With `--no-docker`, the page shows only the Terminal tab: `--web
+--no-docker` (or `--app --no-docker`) gives a browser shell on a plain Alpine
+VM that boots in about 3.5 seconds, and `--share DIR` works there too.
 
 Keep the URL private. It grants access to the guest root shell, including
 any directory mounted with `--share`. The browser listener uses a random port
@@ -238,7 +240,8 @@ and snapshots don't attach a block device.
 ### Plain machine and host share
 
 `tinydock --no-docker --share ~/stuff` boots Alpine x86_64 to a shell in about
-3.5 seconds, with `~/stuff` mounted at `/mnt/host`. The mount is live and
+3.5 seconds, with `~/stuff` mounted at `/mnt/host`. Add `--app` or `--web`
+to get that shell in a browser window instead of the terminal. The mount is live and
 read-write in both directions: no network, scp or netcat involved. In Docker
 mode, containers can bind-mount it (`docker run -v /mnt/host:/data …`).
 
