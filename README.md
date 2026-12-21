@@ -26,10 +26,14 @@ Bochs release in `~/.cache/tinydock/bochs/<version>`.
 Behind an HTTP proxy, set `HTTPS_PROXY` (and `NO_PROXY` if needed) as usual.
 The launcher sends its own downloads through it: the VM image, the emulator,
 fast pull and snapshot registries. Connections to 127.0.0.1 always bypass the
-proxy. Network traffic from containers still connects directly, so a
-container that needs the proxy must get it in its own environment. This needs
-a Node release with `http.setGlobalProxyFromEnv` (Node 26 has it). Older
-releases print a note and connect directly.
+proxy. With a proxy set, the launcher also trusts the operating system's CA
+certificates, so a proxy that inspects TLS with a company certificate works
+when the system trusts it. Otherwise, point `NODE_EXTRA_CA_CERTS` at the
+certificate. `-v` shows the proxy, the bypass list and each download.
+Network traffic from containers still connects directly, so a container that
+needs the proxy must get it in its own environment. This needs a Node release
+with `http.setGlobalProxyFromEnv` (Node 26 has it). Older releases print a
+note and connect directly.
 
 ## How it works
 

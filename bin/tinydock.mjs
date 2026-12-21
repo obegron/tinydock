@@ -11,12 +11,11 @@ import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { checkEmulator, distOptions, resolveBochs, resolveDist } from "../lib/dist.mjs";
-import { useEnvProxy } from "../lib/proxy-env.mjs";
-
-useEnvProxy();
+import { describeError, useEnvProxy } from "../lib/proxy-env.mjs";
 
 if (process.argv[2] === "snapshot") {
   process.argv.splice(2, 1);
+  useEnvProxy();
   await import("../lib/snapshot/cli.mjs");
   // Drain piped JSON and guest output before stopping the launcher.
   await Promise.all([process.stdout, process.stderr].map(stream =>
@@ -105,19 +104,20 @@ const tty = attach && process.stdin.isTTY;
 // Status lines go to stderr; with a raw console they need \r\n.
 const say = (msg) => process.stderr.write(opt.web ? `[tinydock] ${msg}\n` : `\r\x1b[2m[tinydock]\x1b[0m ${msg}\r\n`);
 const log = opt.verbose ? say : () => {};
+useEnvProxy(process.env, { say, log });
 
 let distDir, bochsDir;
 try {
-  distDir = await resolveDist({ ...distOptions(), explicit: opt.dist, say });
+  distDir = await resolveDist({ ...distOptions(), explicit: opt.dist, say, log });
 } catch (e) {
-  say(`cannot get the VM image: ${e.message}`);
+  say(`cannot get the VM image: ${describeError(e)}`);
   process.exit(1);
 }
 try {
   checkEmulator();
-  bochsDir = await resolveBochs({ say });
+  bochsDir = await resolveBochs({ say, log });
 } catch (e) {
-  say(`cannot get the emulator: ${e.message}`);
+  say(`cannot get the emulator: ${describeError(e)}`);
   process.exit(1);
 }
 
