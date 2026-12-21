@@ -80,7 +80,12 @@ No new kernel or emulator support is needed.
   database and Docker overhead. Its first three comment lines give the
   setup commands.
 
-Profile the uncompressed pipeline before adding another transport.
+The [Docker exec measurements](docs/snapshot-benchmarks.md#docker-exec-and-postgresql-dump-time-2026-12-21)
+put most of the dump cost in database work. Profile guest CPU during
+PostgreSQL catalog queries before changing the guest transfer path.
+For host-side bulk output, compare the forwarded Docker API with a
+plain TCP stream in the same direction before attributing cost to the relay.
+
 A global `LD_PRELOAD` shim misses static binaries and Go's internal
 compression routines. Only consider a library adapter for a measured
 dynamic zlib consumer. Keep the 9p control channel outside containers.

@@ -1903,3 +1903,88 @@ With long deadlines it took 94.5 s on the musl v0.5.4 fixture, and the
 same with `init_on_free` disabled at capture. It took 106.7 s on a musl
 v0.5.3 fixture built the same way. Earlier 256/256 results all used
 jemalloc fixtures.
+
+## Docker exec and PostgreSQL dump time (2026-12-21)
+
+The [streaming compression trial](../ROADMAP.md#streaming-postgresql-trial-2026-12-21)
+took about ten seconds to send a 3.36 MB dump through the uncompressed
+pipeline. To separate startup, transfer and SQL work, capture the same
+25,000-row sample once and restore a fresh copy for each round. The guest
+binds a private tmpfs directory into the container at `/io`. No launcher
+host share is involved. Run from the repository with the local guest
+image, the Docker CLI and the local PostgreSQL 14 Alpine image available.
+
+```sh
+docker save -o pg.tar postgres:14-alpine
+bash tools/effect-pg/seed.sh seed.tar
+node tools/compression-postgres.mjs dist pg.tar seed.tar --capture ./io-ready
+node tools/exec-transfer.mjs dist ./io-ready 3
+node tools/exec-transfer.mjs dist ./io-ready 4 --paired
+node tools/exec-transfer.mjs dist ./io-ready 1 --statements
+```
+
+Measured on Node 26.15.1, Bochs v0.5.4 and crun. The earlier compression
+trial ran after a fresh boot. These runs restored a snapshot and warmed
+both Docker clients before starting each round. All times include the
+command launch. Guest commands include an agent round trip. Host commands
+use the host Docker CLI with the restored VM's forwarded API port.
+
+### Where dump time went
+
+Three rounds rotated the command order. Each full dump had 3,364,909
+bytes. Redirecting inside the container avoided sending the dump through
+Docker stdout while keeping the same underlying guest tmpfs.
+
+| Command or operation | Median, ms | Range, ms |
+| --- | ---: | ---: |
+| Agent runs `true` | 29 | 21–49 |
+| Guest `docker --version` | 470 | 455–959 |
+| Guest `docker exec pg true` | 950 | 931–1,713 |
+| Host `docker exec pg true` | 665 | 437–702 |
+| Guest copies saved dump without Docker | 67 | 63–126 |
+| Guest `docker exec pg cat /io/data.sql` | 1,170 | 1,092–1,185 |
+| Guest `docker exec`, schema-only dump | 8,322 | 7,624–14,942 |
+| Full dump redirected inside container | 8,939 | 8,936–9,586 |
+| Full dump redirected by guest shell | 10,208 | 10,136–10,294 |
+| `psql` with `COPY sample TO STDOUT` redirected inside container | 2,349 | 2,315–4,220 |
+
+A separate dump with statement logging enabled just for its PostgreSQL
+session took 9.71 s. The 58 logged statements summed to 7.96 s of guest
+time, including 1.98 s for `COPY`. Queries for relation and type metadata
+took 1.90 and 1.16 s respectively. Repeating on a newly prepared fixture
+gave 9.03 s of statement time in 10.93 s, including 2.98 s for `COPY`.
+The remaining statements took 5.98 and 6.05 s across the two runs.
+The server times can include waits on
+the client. Logging adds overhead and the guest clock has coarse resolution.
+In the same diagnostic run, `pg_dump -a` took 9.19 s and `pg_dump -s` took
+7.83 s to produce only 887 bytes. A raw table copy can be useful for
+loading a fixture into a known schema. It omits the schema and other
+backup metadata.
+
+### Replaying fixed bytes
+
+Four more restores alternated empty and full files, keeping each command
+and its redirections the same. The benchmark checked SHA-256 outside
+the timed region. The extra time is the median of within-round differences.
+
+| Path | Empty median, ms | Full median, ms | Extra median, ms | Extra range, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Guest Docker CLI, stdout to guest file | 1,005 | 1,133 | 107 | 92–151 |
+| Guest Docker CLI, stdin to container file | 1,137 | 1,234 | 91 | −333–334 |
+| Host Docker CLI, stdout over relay | 374 | 1,607 | 1,202 | 746–1,282 |
+
+Guest stdin timing varied more than the estimated transfer cost. One
+empty run was slower than its full counterpart. Moving a prepared file
+through `cat` also has a different write pattern from a live `pg_dump`.
+Use the direct dump comparison above for that workload. The host path
+includes the CLI, Docker API, guest networking, relay and host buffering.
+These numbers do not isolate the relay's share.
+
+A follow-up on the second fixture compared two host CLI commands for
+an existing file. Four fresh restores alternated command order. Both
+paths were checked by SHA-256. Median elapsed time for
+`docker cp pg:/io/data.sql FILE` to a new host temporary file was
+2.38 s (2.36–2.53 s), compared with 1.11 s (0.99–1.28 s) for
+`docker exec pg cat /io/data.sql` captured in a host buffer.
+The commands use different sinks and Docker archive handling. Switching
+to `docker cp` did not improve this single-file workload.
