@@ -223,7 +223,7 @@ up almost immediately. Large-file throughput is a few MB/s, limited by the guest
 
 ### Guest gzip and gunzip (experimental)
 
-With a guest image built from this branch, run `tdio gzip` and `tdio gunzip`
+With guest image v0.3.2 or later, run `tdio gzip` and `tdio gunzip`
 in the VM shell. They read stdin and write stdout. For example, with a
 PostgreSQL container named `pg` and a host share mounted at `/mnt/host`:
 
@@ -253,7 +253,7 @@ producer sends an empty request every 30 s, so slow pipelines such as
 `docker logs -f` keep working. Finish all streams
 before saving a snapshot. A corrupt or incomplete stream can produce partial
 output before the command fails, so check the pipeline status and use a
-temporary file for backups. The v0.3.1 guest image predates these commands.
+temporary file for backups.
 
 ### Testcontainers
 
