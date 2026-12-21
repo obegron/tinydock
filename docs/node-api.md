@@ -45,7 +45,9 @@ test("guest changes are disposable", async t => {
 
 - `save(dir, options)` returns `{ path, id, output }` with an absolute path,
   logical snapshot ID and setup command output. Use `path` for restoring.
-  The logical ID is different from a cached revision digest.
+  The logical ID is different from a cached revision digest. `mem` sets the
+  guest RAM in MiB, up to 3072 (default 1536 with `docker: true`, else 256).
+  A restore keeps the saved size.
 - `restore(ref, options)` accepts a directory, `@name`, or a full cached
   revision digest. For a pack directory, also pass `{ packDigest: revision }`.
 - `vm.exec(script)` returns untrimmed text. A nonzero exit rejects with

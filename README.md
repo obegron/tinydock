@@ -78,7 +78,7 @@ node bin/tinydock.mjs [options]
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
   --no-docker           plain Alpine machine: no dockerd, ready in about 3.5 s
-  --mem MIB             guest RAM (default 1536, max 1792: wasm32 memory cap)
+  --mem MIB             guest RAM (default 1536, max 3072)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
   --port-range A-B      ports Docker picks for -P / random publishes (default 20000-29999)
@@ -418,7 +418,10 @@ the Docker API. Larger bursts or no pacing slowed traffic out of the guest.
   ISA level is lower than required". Software that uses the SHA instructions
   (Go, OpenSSL) hashes about 6x faster than with AVX2, which speeds up Docker
   image imports. BusyBox `sha256sum` does not use them.
-- Guest RAM is at most about 1.75 GiB, the emulator's wasm heap limit.
+- Guest RAM is at most 3 GiB. The emulator's wasm32 heap holds 4 GiB, but
+  the emulated PC reserves the space between 3 and 4 GiB for devices.
+  Host memory use grows with what the guest touches: about 600 MiB idle,
+  and close to the full size when the guest RAM is in use.
 - It's an emulator: CPU-heavy work runs hundreds of times slower than native
   (sha256 at about 2.6 MB/s, gzip at about 0.8 MB/s).
 
