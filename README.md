@@ -327,7 +327,7 @@ Docker endpoints, cancellation
 and [naming native, cached and packed snapshots](docs/node-api.md#local-aliases)
 so you can use `restore("@demo")` from any directory.
 
-See the [roadmap](ROADMAP.md) for ideas under consideration after v0.2.0.
+See the [roadmap](ROADMAP.md) for ideas under consideration after v0.3.0.
 
 ## Tests
 
