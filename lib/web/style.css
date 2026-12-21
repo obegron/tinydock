@@ -1,0 +1,120 @@
+:root {
+  color-scheme: dark;
+  font: 14px "Segoe UI", system-ui, sans-serif;
+  background: #101114;
+  color: #ebedf1;
+  --accent: #77c9ff;
+  --muted: #a4acba;
+  --line: #31343b;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto }
+header, nav, #actions, button, footer, .heading { display: flex; align-items: center }
+header { background: #24262b; padding: 0 8px; height: 46px; gap: 4px }
+nav { align-self: end; gap: 2px; margin-right: auto }
+button {
+  background: transparent; border: 0; color: inherit; border-radius: 5px;
+  padding: 8px; cursor: pointer; font: inherit; gap: 10px;
+}
+button:hover { background: #ffffff10 }
+button:focus-visible { outline: 2px solid var(--accent) }
+button:disabled { opacity: .5 }
+nav button { width: clamp(95px, 23vw, 190px); padding: 0 14px; height: 39px; color: #bac0cb; border-radius: 8px 8px 0 0 }
+nav [aria-pressed=true] { background: #101114; color: white }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
+nav svg { color: var(--accent); width: 21px; height: 21px }
+#terminal { margin: 12px 6px 6px 14px; min-width: 0; overflow: hidden }
+footer { background: #1c1e23; gap: 18px; padding: 6px 14px; color: var(--muted); font-size: 12px }
+strong { color: var(--accent); letter-spacing: .4px }
+#size, #refresh { margin-left: auto }
+#state:before, #containerRows td:nth-child(3):before {
+  content: ""; display: inline-block; width: 7px; height: 7px;
+  background: var(--dot, #8992a3); border-radius: 50%; margin-right: 7px; vertical-align: 1px;
+}
+.running { --dot: #64dfa5 }
+#dashboard { overflow: auto; min-width: 0 }
+section { max-width: 1150px; margin: auto; padding: clamp(18px, 5vw, 64px) 4% }
+h1, h2 { font-weight: 600; margin: 0 }
+h1 { font-size: 26px }
+h2 { font-size: 19px }
+.heading { gap: 14px; margin-bottom: 16px }
+.heading span, dt, th, p { color: var(--muted) }
+#version { color: var(--accent) }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; margin-bottom: 40px }
+dl div, .table, #refresh { background: #1b1d22; border: 1px solid var(--line); border-radius: 8px }
+dl div { padding: 18px }
+dd { font-size: 18px; margin: 8px 0 0; font-variant-numeric: tabular-nums }
+#refresh { padding: 7px 14px }
+#refresh:hover { background: var(--line) }
+.table { overflow: auto }
+table { border-collapse: collapse; width: 100%; text-align: left }
+th, td { padding: 15px 18px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 500; background: #21242a }
+td:nth-child(2), td:last-child { font: 13px Consolas, monospace }
+p { text-align: center; padding: 30px 12px }
+@media (max-width: 420px) {
+  nav button { padding: 6px; gap: 4px }
+  #full, #size { display: none }
+  header { padding: 0 3px }
+}
+nav { min-width: 0; overflow-x: auto; scrollbar-width: thin }
+#sessionTab { position: relative; flex: none }
+#session { padding-right: 36px }
+#closeTab {
+  position: absolute; top: 7px; right: 6px; justify-content: center;
+  width: 25px; height: 25px; padding: 0; border-radius: 4px; font-size: 17px;
+}
+#closeTab:hover { background: #ffffff20; color: white }
+#sessionName, #containerName { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#detail { display: flex; flex-direction: column; min-width: 0 }
+#output { flex: 1; min-height: 0; margin: 10px 6px 6px 14px; overflow: hidden }
+.detailbar, .controls { display: flex; align-items: center; gap: 6px }
+.detailbar { border-bottom: 1px solid var(--line); padding: 6px 10px }
+.detailbar button { flex-shrink: 0 }
+#containerName { margin: 0 auto 0 8px }
+#close { font-size: 20px; padding: 2px 9px }
+.detailbar [aria-pressed=true], .controls button { background: #28313c; color: var(--accent) }
+.controls button:hover, .detailbar button:hover { background: #364453 }
+td:first-child button, td a { color: var(--accent); padding: 0 }
+td:first-child button:hover, td a:hover { background: transparent; text-decoration: underline }
+td:nth-child(4) { font: 13px Consolas, monospace }
+#containerRows td:nth-child(4) > * { display: block; padding: 3px 0 }
+td a { text-decoration: none }
+td a::after { content: " ↗" }
+td:last-child { font: inherit }
+tbody tr:hover { background: #ffffff04 }
+dl { grid-template-columns: repeat(4, minmax(0,1fr)); margin: 0 0 12px }
+dl div { padding: 14px; overflow-wrap: anywhere }
+.usage { margin-bottom: 28px }
+.usage dd { font-size: 16px }
+small { display: block; color: var(--muted); margin-top: 6px }
+meter { display: block; width: 100%; margin-top: 8px; height: 10px; accent-color: var(--accent) }
+@media (max-width: 820px) {
+  dl { grid-template-columns: repeat(2, minmax(0,1fr)) }
+}
+#resources { flex-wrap: wrap; gap: 8px; margin-top: 20px }
+#resources [aria-pressed] { color: var(--muted); font-weight: 600; font-size: 16px; padding: 8px 12px }
+#resources [aria-pressed=true] { color: var(--accent); background: #203140 }
+#count { font-size: 13px; margin-left: 6px }
+#pullImage, #submitImage { background: var(--accent); color: #0c202e; font-weight: 600; padding: 8px 14px }
+#feedback { margin-bottom: 12px; color: var(--accent); overflow-wrap: anywhere }
+#feedback.error, .controls .remove { color: #ff9a9a }
+#submitImage.remove { background: #ff9a9a; color: #321412 }
+#imageRows td { padding: 12px 14px }
+#imageRows td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 150px }
+#imageRows td:nth-child(3) { font-variant-numeric: tabular-nums }
+dialog {
+  width: min(440px, 94vw); border-radius: 12px; background: #1b1d22; color: inherit;
+  border: 1px solid #444953; padding: 24px; box-shadow: 0 18px 60px #0008;
+}
+dialog::backdrop { background: #0009 }
+dialog label, #removeNote { display: block; margin-top: 18px }
+dialog small, #removeNote { line-height: 1.5; color: var(--muted) }
+#selectedImage { color: var(--accent); margin-top: 8px; overflow-wrap: anywhere }
+dialog input {
+  display: block; width: 100%; margin-top: 6px; background: #101114; color: inherit;
+  font: inherit; border: 1px solid #444953; border-radius: 5px; padding: 10px;
+}
+dialog input:focus { outline: 1px solid var(--accent) }
+.dialogActions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px }

@@ -69,6 +69,8 @@ node bin/tinydock.mjs [options]
   --port-range A-B      ports Docker picks for -P / random publishes (default 20000-29999)
   --no-fast-pull        pull inside the VM instead of on the host
   --no-autoforward      don't forward published ports to the host
+  --app                 launch the console in its own window without a browser toolbar
+  --web                 print a local browser URL for the VM shell and Docker dashboard
   --no-console          don't attach the VM console (logged to ~/.tinydock/console.log)
   --relay-env K=V       extra rootlessRelay setting (repeatable)
   -v, --verbose         log API requests, pulls and forwards
@@ -76,6 +78,76 @@ node bin/tinydock.mjs [options]
 
 The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
 the data disk cleanly, and exits.
+
+### Browser console
+
+For a VDI session or a basic Windows command prompt, run these commands from
+the checkout to open a standalone window without an address bar or browser tabs.
+
+```sh
+npm install --include=optional
+node bin/tinydock.mjs --app
+```
+
+On Windows, Tinydock looks for Microsoft Edge first and then Google Chrome.
+On Linux and macOS it looks for installed Chromium-based browsers. Set
+`TINYDOCK_BROWSER` to a browser executable path to choose one explicitly.
+If app mode is unavailable, open the printed URL in a browser on the same
+desktop. Use `--web` to print the link without launching a window.
+
+**Terminal** connects to the Alpine shell. It supports ANSI 24-bit color,
+Unicode emoji, window resizing, and Ctrl+Shift+C / Ctrl+Shift+V for copy
+and paste. The page serves xterm.js and a fallback emoji font locally.
+To try the colors, run this in the browser terminal.
+
+```sh
+printf '\033[38;2;255;99;71mHello 🐳\033[0m\n'
+```
+
+**Docker** refreshes every three seconds while visible. Guest CPU and RAM
+cover the entire VM. Network totals and rates use the guest's eth0 interface.
+Storage shows the persistent filesystem's usage and capacity with `--disk`,
+or combined Docker and containerd RAM filesystem usage otherwise.
+
+- Click a forwarded TCP port such as `8888 → 80/tcp` to open the service in
+  a new browser tab. Links assume HTTP, or HTTPS for container ports 443
+  and 8443. UDP and ports without active forwarding stay plain text.
+- Click a container name or **Logs** for the last 500 lines of stdout and
+  stderr. New output streams while the container runs.
+- **Shell** opens an interactive `/bin/sh` inside a running container.
+  The image must include that shell. Use `exit` to finish the session.
+
+Under **Docker → Images**, each row represents a local image tag or an
+untagged image. **Pull image** accepts a repository with an optional tag
+(default `latest`). **Pull again** fills in the selected tag so you can
+refresh it or change it to `:latest`. Pulls use the launcher's Docker proxy
+and don't replace existing containers. The dashboard doesn't send registry
+credentials.
+
+**Run** starts a new container in the background. For example, choose
+`nginx:latest`, enter `8888:80` for published ports, and leave the command
+blank for the image default. You can enter several mappings separated by
+commas, such as `8888:80, 5353:53/udp`. The optional command splits on
+whitespace without shell expansion. Check **Containers** for logs or
+published links. **Remove** asks for confirmation, then removes only the
+selected tag or untagged image without forcing deletion.
+
+The Terminal tab keeps the VM shell separate. Switching to it or Docker
+keeps the current container tab open. Click **×** on that tab to disconnect
+without stopping the container. Opening another container or switching
+between Logs and Shell replaces the current container session.
+The VM terminal also works with `--no-docker`.
+
+Keep the URL private. It grants access to the guest root shell, including
+any directory mounted with `--share`. The browser listener uses a random port
+on 127.0.0.1 and a new token per launch. The Docker API still has its own
+`--docker-host` and `--docker-port` settings.
+
+One window or tab controls the console at a time. Closing it leaves the VM running.
+Reopen the link to reconnect and replay recent output. Use `exit` in the
+guest or Ctrl+C in the launcher to stop. Use `--disk` to persist Docker data.
+The default CLI works with `npm install --omit=optional`. Both
+`--app` and `--web` are incompatible with `--no-console`.
 
 ### Persistent storage
 

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tinydock</title>
+  <link rel="stylesheet" href="/xterm.css">
+  <link rel="stylesheet" href="/emoji.css">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/xterm.js"></script>
+  <script defer src="/fit.js"></script>
+  <script defer src="/unicode.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <nav aria-label="Views">
+      <button id="shell" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>Terminal</button>
+      <button id="docker" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12h16q1-3 4-2l-3 4q-3 7-11 5-5-1-6-7Z M5 12V8h12v4M9 12V4h4v8"/></svg>Docker</button>
+      <div id="sessionTab" hidden>
+        <button id="session" aria-pressed="false"><span id="sessionName"></span></button>
+        <button id="closeTab" aria-label="Close container tab" title="Close container tab">×</button>
+      </div>
+    </nav>
+    <div id="actions">
+      <button id="copy" title="Copy selection (Ctrl+Shift+C)" aria-label="Copy selection"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></svg></button>
+      <button id="paste" title="Paste (Ctrl+Shift+V)" aria-label="Paste"><svg viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M9 11h6m-6 4h4"/><rect x="8" y="3" width="8" height="4" rx="1"/></svg></button>
+      <button id="clear" title="Clear scrollback" aria-label="Clear scrollback"><svg viewBox="0 0 24 24"><path d="m14 3 7 7-10 10H8l-6-6ZM7 9l7 7m-4 4h11"/></svg></button>
+    </div>
+    <button id="full" title="Toggle full screen" aria-label="Toggle full screen"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button>
+  </header>
+  <main id="terminal"></main>
+  <main id="detail" hidden>
+    <div class="detailbar">
+      <button id="back">← Containers</button>
+      <strong id="containerName"></strong>
+      <button id="logs">Logs</button>
+      <button id="exec">Shell</button>
+      <button id="close" title="Close session" aria-label="Close session">×</button>
+    </div>
+    <div id="output"></div>
+  </main>
+  <main id="dashboard" hidden>
+    <section>
+      <div class="heading"><h1>Docker Engine</h1><span id="version"></span></div>
+      <dl>
+        <div><dt>VM uptime</dt><dd id="uptime">—</dd></div>
+        <div><dt>Configured RAM</dt><dd id="memory">—</dd></div>
+        <div><dt>Guest IP</dt><dd id="ip">—</dd></div>
+        <div><dt>Docker data</dt><dd id="storage">—</dd></div>
+      </dl>
+      <small id="notice" role="status" hidden></small>
+      <dl class="usage" hidden>
+        <div><dt>Guest CPU</dt><dd id="cpu">—</dd><meter id="load" min="0" max="100"></meter></div>
+        <div><dt>Guest RAM used</dt><dd id="ram">—</dd><meter id="ramLoad" min="0" max="100"></meter></div>
+        <div><dt>Network · eth0</dt><dd id="network">—</dd><small id="totals"></small></div>
+        <div><dt>Docker storage used</dt><dd id="used">—</dd><small id="capacity"></small></div>
+      </dl>
+      <div class="heading" id="resources">
+        <button id="showContainers" aria-pressed="true">Containers</button>
+        <button id="showImages" aria-pressed="false" hidden>Images</button>
+        <span id="count"></span>
+        <button id="refresh">Refresh</button>
+        <button id="pullImage" hidden>Pull image</button>
+      </div>
+      <div id="feedback" role="status" hidden></div>
+      <div class="table" id="containers">
+        <table>
+          <thead><tr><th>Name</th><th>Image</th><th>Status</th><th>Published ports</th><th>Console</th></tr></thead>
+          <tbody id="containerRows"></tbody>
+        </table>
+        <p id="empty">Connecting…</p>
+      </div>
+      <div class="table" id="images" hidden>
+        <table>
+          <thead><tr><th>Repository and tag</th><th>Image ID</th><th>Size</th><th>Created</th><th>Actions</th></tr></thead>
+          <tbody id="imageRows"></tbody>
+        </table>
+        <p id="noImages">Loading images…</p>
+      </div>
+    </section>
+  </main>
+  <dialog id="imageDialog" aria-labelledby="dialogTitle">
+    <form id="imageForm">
+      <h2 id="dialogTitle"></h2>
+      <div id="selectedImage"></div>
+      <label id="pullOptions">Image name
+        <input id="reference" placeholder="nginx:latest" autocomplete="off">
+        <small>Omit the tag to pull latest. Existing containers keep their current image.</small>
+      </label>
+      <div id="runOptions">
+        <label>Container name<input id="runName" placeholder="Automatic"></label>
+        <label>Published ports<input id="runPorts" placeholder="8888:80, 8443:443">
+          <small>Enter host:container pairs separated by commas.</small>
+        </label>
+        <label>Command<input id="runCommand" placeholder="Use image default">
+          <small>Optional command and space-separated arguments. Runs in the background.</small>
+        </label>
+      </div>
+      <div id="removeNote">Remove this local tag or untagged image? Docker may refuse if a container still uses it.</div>
+      <div class="dialogActions">
+        <button type="button" id="cancelImage">Cancel</button>
+        <button type="submit" id="submitImage"></button>
+      </div>
+    </form>
+  </dialog>
+  <footer><strong>tinydock</strong><span id="state" role="status">Connecting…</span><span id="size"></span></footer>
+</body>
+</html>
