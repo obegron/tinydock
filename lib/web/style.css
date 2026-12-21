@@ -110,6 +110,9 @@ meter { display: block; width: 100%; margin-top: 8px; height: 10px; accent-color
 #submitImage.danger, button.danger { background: #ff9a9a; color: #321412; font-weight: 600; padding: 8px 14px }
 #imageRows td { padding: 12px 14px }
 #imageRows td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 150px }
+/* Long container names and image references wrap instead of widening the table. */
+#containerRows td:nth-child(-n+2) { white-space: normal; overflow-wrap: anywhere; min-width: 110px; max-width: 30ch }
+#containerRows td:first-child button { text-align: left }
 #imageRows td:nth-child(3) { font-variant-numeric: tabular-nums }
 dialog {
   width: min(440px, 94vw); border-radius: 12px; background: #1b1d22; color: inherit;
