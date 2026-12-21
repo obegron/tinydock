@@ -101,8 +101,13 @@ test("browser console uses a private loopback session and forwards VM bytes and 
   assert.deepEqual(await once(shell, "message"), [sample, true]);
   shell.close();
   await once(shell, "close");
-  const stopped = once(vm, "shutdown");
+  // Ctrl+] is ordinary input in the browser. Only an explicit request
+  // from the page's Shut down button stops the VM.
+  const typed = once(vm, "input");
   ws.send(Buffer.from([29]));
+  assert.deepEqual(await typed, [Buffer.from([29])]);
+  const stopped = once(vm, "shutdown");
+  ws.send(JSON.stringify({ type: "shutdown" }));
   await stopped;
 });
 
@@ -227,7 +232,7 @@ test("dashboard container actions stop, start and remove only listed containers"
     while (replies.length === n) await new Promise(r => setTimeout(r, 5));
     return replies.at(-1);
   }
-  assert.deepEqual(await action("stop"), { type: "container", text: "Stopped web.", done: true, error: false });
+  assert.deepEqual(await action("stop"), { type: "container", id, action: "stop", text: "Stopped web.", done: true, error: false });
   assert.equal((await action("stop")).text, "web was already stopped.");
   assert.equal((await action("remove")).text, "Removed web.");
   assert.deepEqual(calls.at(-1), ["DELETE", `/containers/${id}?v=false`]);
@@ -238,8 +243,8 @@ test("dashboard container actions stop, start and remove only listed containers"
   assert.match((await action("stop", "5".repeat(64))).text, /no longer exists/);
   assert.match((await action("kill")).text, /Unknown container action/);
   assert.match((await action("stop", "../images")).text, /Invalid container ID/);
-  // A second action while one runs is refused, not queued.
+  // A second container action while one runs is refused, not queued.
   ws.send(JSON.stringify({ type: "container", action: "stop", id }));
   const busy = await action("start");
-  assert.deepEqual([busy.error, busy.text], [true, "Another action is already running."]);
+  assert.deepEqual([busy.error, busy.text], [true, "Another container action is already running."]);
 });

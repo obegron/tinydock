@@ -3,4 +3,3 @@ Welcome to tinydock (Alpine x86_64 + Docker in WebAssembly)
   dockerd: unix socket here, and on the host via the launcher's DOCKER_HOST
   logs: /var/log/docker.log /var/log/td-agent.log /var/log/tdio.log
 
-  exit (or Ctrl-]) shuts the VM down cleanly

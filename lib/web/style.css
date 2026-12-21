@@ -21,7 +21,7 @@ button:hover { background: #ffffff10 }
 button:focus-visible { outline: 2px solid var(--accent) }
 button:disabled { opacity: .5 }
 nav button { width: clamp(95px, 23vw, 190px); padding: 0 14px; height: 39px; color: #bac0cb; border-radius: 8px 8px 0 0 }
-nav [aria-pressed=true] { background: #101114; color: white }
+nav [aria-selected=true] { background: #101114; color: white }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
 nav svg { color: var(--accent); width: 21px; height: 21px }
 #terminal { margin: 12px 6px 6px 14px; min-width: 0; overflow: hidden }
@@ -94,15 +94,16 @@ meter { display: block; width: 100%; margin-top: 8px; height: 10px; accent-color
   dl { grid-template-columns: repeat(2, minmax(0,1fr)) }
 }
 #resources { flex-wrap: wrap; gap: 8px; margin-top: 20px }
-#resources [aria-pressed] { color: var(--muted); font-weight: 600; font-size: 16px; padding: 8px 12px }
-#resources [aria-pressed=true] { color: var(--accent); background: #203140 }
+#resources [role=tab] { color: var(--muted); font-weight: 600; font-size: 16px; padding: 8px 12px }
+#resources [aria-selected=true] { color: var(--accent); background: #203140 }
+#resources [role=tablist] { display: flex; gap: 4px }
 #count { font-size: 13px; margin-left: 6px }
-#pullImage, #submitImage { background: var(--accent); color: #0c202e; font-weight: 600; padding: 8px 14px }
+#pullImage, #submitImage, .primary { background: var(--accent); color: #0c202e; font-weight: 600; padding: 8px 14px }
 #feedback { margin-bottom: 12px; color: var(--accent); overflow-wrap: anywhere }
 #pullBar { display: block; width: 100%; height: 8px; margin-top: 8px; accent-color: var(--accent) }
 #feedback.error, .controls .remove { color: #ff9a9a }
 .controls .stop { color: #ffd27a }
-#submitImage.remove { background: #ff9a9a; color: #321412 }
+#submitImage.danger, button.danger { background: #ff9a9a; color: #321412; font-weight: 600; padding: 8px 14px }
 #imageRows td { padding: 12px 14px }
 #imageRows td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 150px }
 #imageRows td:nth-child(3) { font-variant-numeric: tabular-nums }
@@ -114,9 +115,86 @@ dialog::backdrop { background: #0009 }
 dialog label, #removeNote { display: block; margin-top: 18px }
 dialog small, #removeNote { line-height: 1.5; color: var(--muted) }
 #selectedImage { color: var(--accent); margin-top: 8px; overflow-wrap: anywhere }
-dialog input {
+dialog input, dialog textarea {
   display: block; width: 100%; margin-top: 6px; background: #101114; color: inherit;
   font: inherit; border: 1px solid #444953; border-radius: 5px; padding: 10px;
 }
-dialog input:focus { outline: 1px solid var(--accent) }
+dialog input:focus, dialog textarea:focus { outline: 1px solid var(--accent) }
+dialog textarea { resize: vertical; font: 13px Consolas, monospace }
+dialog input:invalid:not(:placeholder-shown) { border-color: #ff9a9a }
 .dialogActions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px }
+
+/* Header power button, banner and disconnected state */
+#power { color: #ff9a9a }
+/* An overlay under the header, so the page keeps its three grid rows. */
+#banner {
+  position: fixed; top: 46px; left: 0; right: 0; z-index: 5;
+  display: flex; align-items: center; gap: 14px; padding: 10px 16px;
+  background: #3a2a14; color: #ffd9a0; border-bottom: 1px solid #6b4a1c;
+}
+#bannerAction { margin-left: auto; background: #ffd9a0; color: #2a1d0a; font-weight: 600; padding: 6px 14px }
+body.offline main { opacity: .45; pointer-events: none }
+
+/* One meta line instead of four static cards */
+#meta { text-align: left; padding: 0; margin: 6px 0 18px; color: var(--muted); font-variant-numeric: tabular-nums }
+#version { color: var(--accent) }
+.heading { margin-bottom: 4px }
+
+/* Feedback: progress, success, dismissable errors */
+#feedback .line { display: flex; align-items: center; gap: 4px }
+#feedback.ok { color: #64dfa5 }
+#elapsed { color: var(--muted); font-variant-numeric: tabular-nums }
+#dismiss { margin-left: auto; padding: 0 8px; font-size: 18px }
+#hint { margin-top: 6px }
+
+/* Container states */
+.failed { --dot: #ff6b6b }
+#containerRows em { color: #ffd27a; font-style: normal }
+tr.fresh { animation: fresh 5s ease-out }
+@keyframes fresh { from { background: #77c9ff30 } to { background: transparent } }
+#containerRows td:nth-child(3):before { content: ""; display: inline-block; width: 7px; height: 7px;
+  background: var(--dot, #8992a3); border-radius: 50%; margin-right: 7px; vertical-align: 1px }
+
+/* Container session bar */
+.spacer { flex: 1 }
+#detail [aria-pressed=true] { background: #28313c; color: var(--accent) }
+
+/* Image details */
+.disclosure { color: var(--accent); padding: 0; font-weight: 500 }
+.disclosure:hover { background: transparent; text-decoration: underline }
+td.imageDetail { white-space: normal; background: #16181c; padding: 16px 18px 20px }
+.facts { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 14px }
+.facts div { padding: 10px 12px }
+.facts dd { font: 13px Consolas, monospace; margin-top: 4px; white-space: pre-wrap }
+.columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px }
+td.imageDetail h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 6px 0 }
+td.imageDetail pre { font: 12px Consolas, monospace; background: #101114; border: 1px solid var(--line);
+  border-radius: 6px; padding: 10px; margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere }
+td.imageDetail ul, td.imageDetail ol { margin: 0; padding-left: 18px }
+td.imageDetail li { margin: 4px 0 }
+td.imageDetail p { text-align: left; padding: 0 }
+td.imageDetail details { margin-top: 12px }
+td.imageDetail summary { cursor: pointer; color: var(--muted) }
+td.imageDetail ol { font: 12px Consolas, monospace; max-height: 220px; overflow: auto; margin-top: 8px }
+td.imageDetail .size { color: var(--accent); display: inline-block; min-width: 72px }
+td.imageDetail li button { color: var(--accent); padding: 0 }
+#dialogError { margin-top: 16px; color: #ff9a9a; overflow-wrap: anywhere }
+dialog p { text-align: left; padding: 0; margin: 12px 0 0; line-height: 1.5 }
+#activity { color: var(--accent); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0 }
+
+/* Phone width: rows become labelled cards, secondary columns go */
+@media (max-width: 640px) {
+  section { padding: 14px 12px }
+  .usage { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px }
+  .usage div { padding: 10px }
+  .facts, .columns { grid-template-columns: minmax(0, 1fr) }
+  .table { background: transparent; border: 0 }
+  .table table, .table tbody, .table tr, .table td { display: block; width: 100% }
+  .table thead { display: none }
+  .table tbody tr:not(.detailRow) { background: #1b1d22; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; padding: 8px 4px }
+  .table td { border: 0; padding: 6px 12px; white-space: normal }
+  .table td[data-label]:before { content: attr(data-label); display: block; font: 12px "Segoe UI", system-ui, sans-serif; color: var(--muted); margin-bottom: 2px }
+  .table td[data-label="ID"], .table td[data-label="Created"] { display: none }
+  #containerRows td:nth-child(3):before { content: attr(data-label); display: block; width: auto; height: auto; background: none; border-radius: 0; margin: 0 0 2px }
+  #activity { display: none }
+}

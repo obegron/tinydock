@@ -132,6 +132,11 @@ ttyname=${ttyname##* }
 [ -c "/dev/$ttyname" ] || ttyname=console
 
 cat /etc/motd
+if [ "$TD_WEB" = "1" ]; then
+    echo "  exit starts a new shell. Use Shut down in the page to stop the VM."
+else
+    echo "  exit (or Ctrl-]) shuts the VM down cleanly"
+fi
 ip -4 -o addr show dev eth0 2>/dev/null | awk '{print "  eth0: " $4}'
 echo "  docker data: $DATA"
 [ -n "$SHARE" ] && echo "  host share:  $SHARE"
@@ -140,7 +145,13 @@ echo
 cd "$HOME"
 while true; do
     setsid sh -c "exec sh -l </dev/$ttyname >/dev/$ttyname 2>&1"
-    # Under the launcher, leaving the console shell (exit / Ctrl-D) stops the VM.
+    # Under the launcher, leaving the console shell (exit / Ctrl-D) stops the
+    # VM. In the browser people type exit to close a tab, so start a new
+    # shell there instead. The page has its own Shut down button.
+    if [ "$TD_WEB" = "1" ]; then
+        echo "tinydock: new shell (use Shut down in the page to stop the VM)" >/dev/$ttyname
+        continue
+    fi
     if [ "$TD_AGENT" = "1" ] && tdio post agent/halt </dev/null >/dev/null 2>&1; then
         echo "tinydock: shutting down..." >/dev/$ttyname
         while true; do sleep 3600; done

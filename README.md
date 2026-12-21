@@ -113,19 +113,26 @@ or combined Docker and containerd RAM filesystem usage otherwise.
   a new browser tab. Links assume HTTP, or HTTPS for container ports 443
   and 8443. UDP and ports without active forwarding stay plain text.
 - Click a container name or **Logs** for the last 500 lines of stdout and
-  stderr. New output streams while the container runs.
+  stderr. New output streams while the container runs. **Pause** holds the
+  view while new lines are kept, and **Timestamps** adds Docker's receive
+  time to each line.
 - **Shell** opens an interactive `/bin/sh` inside a running container.
   The image must include that shell. Use `exit` to finish the session.
 - **Stop** and **Restart** act on a running container. Docker waits up to
   10 s for it to exit before killing it. A stopped container offers
   **Start** and **Remove**. Remove asks for confirmation, keeps named
-  volumes, and never forces a running container. One container or image
-  action runs at a time.
+  volumes, and never forces a running container. The row shows Stopping…
+  while Docker works. One container action and one image action can run at
+  the same time, so a long pull doesn't block stopping a container. A red
+  status dot marks a container that exited with a nonzero code.
 
 Under **Docker → Images**, each row represents a local image tag or an
-untagged image. **Pull image** accepts a repository with an optional tag
-(default `latest`). **Pull again** fills in the selected tag so you can
-refresh it or change it to `:latest`. Pulls use the launcher's Docker proxy
+untagged image. Click the name for details: ID, digest, platform,
+entrypoint and command, exposed ports, environment (values of names such as
+`*PASSWORD*`, `*TOKEN*` or `*KEY*` are hidden), volumes, labels, layers with
+sizes, and the containers that use it. **Pull image** accepts a repository
+with an optional tag (default `latest`). **Update** pulls the selected tag
+again. Pulls use the launcher's Docker proxy
 and don't replace existing containers. The dashboard doesn't send registry
 credentials. A progress bar follows the download by bytes and layers. With
 fast pull, the import into the VM (`docker load`) reports no progress of its
@@ -135,15 +142,20 @@ step took about 15 s of a 17 s pull.
 **Run** starts a new container in the background. For example, choose
 `nginx:latest`, enter `8888:80` for published ports, and leave the command
 blank for the image default. You can enter several mappings separated by
-commas, such as `8888:80, 5353:53/udp`. The optional command splits on
-whitespace without shell expansion. Check **Containers** for logs or
-published links. **Remove** asks for confirmation, then removes only the
+commas, such as `8888:80, 5353:53/udp`. The dialog suggests ports from the
+image's exposed ports. Enter environment variables one `NAME=value` per line.
+PostgreSQL, for example, needs `POSTGRES_PASSWORD` (or
+`POSTGRES_HOST_AUTH_METHOD=trust` for a throwaway database). The optional
+command splits on whitespace without shell expansion. If Docker rejects the
+settings, the dialog stays open with the error. On success the page switches
+to **Containers** and highlights the new container. **Remove** asks for confirmation, then removes only the
 selected tag or untagged image without forcing deletion.
 
 The Terminal tab keeps the VM shell separate. Switching to it or Docker
 keeps the current container tab open. Click **×** on that tab to disconnect
 without stopping the container. Opening another container or switching
-between Logs and Shell replaces the current container session.
+between Logs and Shell replaces the current container session. If that
+session is an open shell, the page asks first.
 The VM terminal also works with `--no-docker`.
 
 Keep the URL private. It grants access to the guest root shell, including
@@ -151,9 +163,12 @@ any directory mounted with `--share`. The browser listener uses a random port
 on 127.0.0.1 and a new token per launch. The Docker API still has its own
 `--docker-host` and `--docker-port` settings.
 
-One window or tab controls the console at a time. Closing it leaves the VM running.
-Reopen the link to reconnect and replay recent output. Use `exit` in the
-guest or Ctrl+C in the launcher to stop. Use `--disk` to persist Docker data.
+One window or tab controls the console at a time. If another tab takes over,
+the page offers **Use this tab**. After a lost connection it offers
+**Reconnect**, which replays recent output. Closing the page leaves the VM
+running. In the browser, `exit` starts a new shell and Ctrl+] is ordinary
+input. Use the power button (it asks first) or Ctrl+C in the launcher to stop
+the VM. Use `--disk` to persist Docker data.
 The default CLI works with `npm install --omit=optional`. Both
 `--app` and `--web` are incompatible with `--no-console`.
 
