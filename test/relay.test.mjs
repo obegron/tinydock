@@ -4,7 +4,7 @@ import net from "node:net";
 import test from "node:test";
 import { Relay } from "../lib/relay.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
-import { reconnect } from "../lib/snapshot/network.mjs";
+import { reconnect, resolvConf } from "../lib/snapshot/network.mjs";
 
 const ip = "10.0.2.15";
 
@@ -13,9 +13,23 @@ test("only the default guest network tries ARP before DHCP renewal", () => {
   const fallback = reconnect("10.0.2.16", {});
   assert.doesNotMatch(fallback, /arping/);
   assert.match(fallback, /kill -USR1/);
-  for (const key of ["GATEWAY_IP", "DHCP_START", "DHCP_END", "DNS_SERVER_IP"]) {
+  for (const key of ["GATEWAY_IP", "DHCP_START", "DHCP_END"]) {
     assert.equal(reconnect(ip, { [key]: "custom" }), fallback);
   }
+  // A different DNS server no longer rules out the ARP path.
+  assert.match(reconnect(ip, { DNS_SERVER_IP: "192.168.0.1" }), /arping/);
+});
+
+test("restores write the restoring host's DNS before reconnecting", () => {
+  const conf = resolvConf("192.168.0.27", ["corp.example", "lab.example"]);
+  assert.equal(conf, "nameserver 192.168.0.27\nsearch corp.example lab.example\n");
+  const script = reconnect(ip, {}, conf);
+  assert.ok(script.indexOf("/etc/resolv.conf") < script.indexOf("arping"));
+  assert.match(script, /search="%s".*'corp\.example lab\.example' > \/etc\/udhcpc\/udhcpc\.conf/);
+  assert.match(reconnect(ip, {}, resolvConf("10.0.0.1")), /rm -f \/etc\/udhcpc\/udhcpc\.conf/);
+  assert.doesNotMatch(reconnect(ip, {}), /resolv\.conf/);
+  assert.throws(() => resolvConf("dns.example"), /Invalid DNS server/);
+  assert.throws(() => resolvConf("10.0.0.1", ["a'b"]), /search/);
 });
 
 test("local relay returns the bound Docker API port", async t => {

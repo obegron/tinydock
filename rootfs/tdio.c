@@ -357,10 +357,52 @@ static int cmd_reseed(void)
     return rc;
 }
 
+/* Replace a file atomically: restored VMs may be read by other processes
+ * at any moment. */
+static int replace_file(const char *path, const char *text)
+{
+    char tmp[128];
+    snprintf(tmp, sizeof(tmp), "%s.td", path);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return 1;
+    int rc = write_full(fd, text, strlen(text)) || fsync(fd);
+    close(fd);
+    if (rc || rename(tmp, path)) {
+        unlink(tmp);
+        return 1;
+    }
+    return 0;
+}
+
+/* The restoring host's DNS: "nameserver A.B.C.D\n" and an optional
+ * "search ...\n" line, as the launcher validated them. Check the shape again
+ * and keep the search list in udhcpc.conf, which Alpine's lease script reads
+ * on every renewal. */
+static int install_dns(const char *conf)
+{
+    if (strncmp(conf, "nameserver ", 11) || strspn(conf, "abcdefghijklmnopqrstuvwxyz"
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._-\n") != strlen(conf))
+        return 1;
+    const char *search = strstr(conf, "\nsearch ");
+    char udhcpc[600];
+    if (search) {
+        search += 8;
+        size_t len = strcspn(search, "\n");
+        if (len > 512) return 1;
+        snprintf(udhcpc, sizeof(udhcpc), "search=\"%.*s\"\n", (int)len, search);
+    }
+    if (replace_file("/etc/resolv.conf", conf)) return 1;
+    if (!search) return unlink("/etc/udhcpc/udhcpc.conf") && errno != ENOENT;
+    mkdir("/etc/udhcpc", 0755);
+    return replace_file("/etc/udhcpc/udhcpc.conf", udhcpc);
+}
+
 /* Only restore uses these synchronous jobs. Keep the same network checks
  * as lib/snapshot/network.mjs and let the launcher fall back to the full
- * shell script on any mismatch, failed clock step or missing ARP reply. */
-static int resume_guest(int network)
+ * shell script on any mismatch, failed clock step or missing ARP reply.
+ * With dns, the guest takes the restoring host's DNS; without it (older
+ * launchers), it must still have the capture-time 8.8.8.8. */
+static int resume_guest(int network, const char *dns)
 {
     if (cmd_reseed() || cmd_clock(0))
         return 1;
@@ -368,11 +410,17 @@ static int resume_guest(int network)
         return 0;
 
     char line[256];
-    FILE *f = fopen("/etc/resolv.conf", "r");
-    if (!f) return 1;
-    int ok = fgets(line, sizeof(line), f) && !strcmp(line, "nameserver 8.8.8.8\n");
-    fclose(f);
-    if (!ok) return 1;
+    FILE *f;
+    int ok;
+    if (*dns) {
+        if (install_dns(dns)) return 1;
+    } else {
+        f = fopen("/etc/resolv.conf", "r");
+        if (!f) return 1;
+        ok = fgets(line, sizeof(line), f) && !strcmp(line, "nameserver 8.8.8.8\n");
+        fclose(f);
+        if (!ok) return 1;
+    }
     f = fopen("/sys/class/net/eth0/mtu", "r");
     if (!f) return 1;
     ok = fgets(line, sizeof(line), f) && !strcmp(line, "1500\n");
@@ -420,9 +468,13 @@ static int cmd_agent(const char *poll)
         // A UUID followed by C (clock) or N (clock and network) is
         // distinct from shell jobs, which always use a newline.
         if (valid && (op == 'C' || op == 'N')) {
+            // An N job may carry the restoring host's resolv.conf after the op.
+            char dns[1024];
+            ssize_t got = op == 'N' ? read(fd, dns, sizeof(dns) - 1) : 0;
+            dns[got > 0 && got < (ssize_t)sizeof(dns) - 1 ? got : 0] = 0;
             close(fd);
             unlink(abs);
-            int rc = resume_guest(op == 'N');
+            int rc = resume_guest(op == 'N', dns);
             agent_done(id, rc, NULL);
             continue;
         }

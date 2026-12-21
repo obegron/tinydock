@@ -10,7 +10,7 @@ import { chooseDiskDriver, prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
-import { checkEmulator, distOptions, resolveBochs, resolveDist } from "../lib/dist.mjs";
+import { checkEmulator, distOptions, MAX_GUEST_MEM, resolveBochs, resolveDist } from "../lib/dist.mjs";
 import { describeError, useEnvProxy } from "../lib/proxy-env.mjs";
 import { chooseNameserver, chooseSearch, readResolvConf } from "../lib/host-dns.mjs";
 
@@ -31,7 +31,7 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
   --disk-driver NAME    virtio (default) or nbd. The same disk image works with both.
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory to show in the guest at /mnt/host
-  --mem MIB             guest RAM in MiB (default 1536, max 1792)
+  --mem MIB             guest RAM in MiB (default 1536, max 3072)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    host address for the Docker API and forwarded ports (default 127.0.0.1)
   --port-range A-B      guest ephemeral range Docker picks published ports from (default 20000-29999)
@@ -134,7 +134,11 @@ try {
   process.exit(1);
 }
 
-const mem = Math.min(Number(opt.mem) || 1536, 1792);
+const mem = Number(opt.mem);
+if (!Number.isInteger(mem) || mem < 64 || mem > MAX_GUEST_MEM) {
+  say(`--mem must be a whole number of MiB from 64 to ${MAX_GUEST_MEM}`);
+  process.exit(2);
+}
 let shareDir = null;
 if (opt.share) {
   shareDir = path.resolve(opt.share);

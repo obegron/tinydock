@@ -287,7 +287,8 @@ test("encrypted transport refuses unknown formats, unsafe roles and oversized de
   blobs[2].role = "../memory";
   assert.throws(parse, /descriptor/);
   blobs[2].role = "memory";
-  blobs[2].size = 2 ** 32;
+  const { sealedLimits } = await import("../lib/snapshot/encryption.mjs");
+  blobs[2].size = sealedLimits.memory + 1;
   assert.throws(parse, /descriptor/);
 });
 
