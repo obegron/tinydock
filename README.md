@@ -23,6 +23,14 @@ On first run, tinydock downloads the prebuilt VM image for its version
 over the downloaded image. Tinydock separately verifies and caches the pinned
 Bochs release in `~/.cache/tinydock/bochs/<version>`.
 
+Behind an HTTP proxy, set `HTTPS_PROXY` (and `NO_PROXY` if needed) as usual.
+The launcher sends its own downloads through it: the VM image, the emulator,
+fast pull and snapshot registries. Connections to 127.0.0.1 always bypass the
+proxy. Network traffic from containers still connects directly, so a
+container that needs the proxy must get it in its own environment. This needs
+a Node release with `http.setGlobalProxyFromEnv` (Node 26 has it). Older
+releases print a note and connect directly.
+
 ## How it works
 
 ```

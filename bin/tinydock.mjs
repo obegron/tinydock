@@ -11,6 +11,9 @@ import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { checkEmulator, distOptions, resolveBochs, resolveDist } from "../lib/dist.mjs";
+import { useEnvProxy } from "../lib/proxy-env.mjs";
+
+useEnvProxy();
 
 if (process.argv[2] === "snapshot") {
   process.argv.splice(2, 1);
