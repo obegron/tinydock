@@ -69,6 +69,8 @@ node bin/tinydock.mjs [options]
   --port-range A-B      ports Docker picks for -P / random publishes (default 20000-29999)
   --no-fast-pull        pull inside the VM instead of on the host
   --no-autoforward      don't forward published ports to the host
+  --app                 launch the console in its own window without a browser toolbar
+  --web                 print a local browser URL for the VM shell and Docker dashboard
   --no-console          don't attach the VM console (logged to ~/.tinydock/console.log)
   --relay-env K=V       extra rootlessRelay setting (repeatable)
   -v, --verbose         log API requests, pulls and forwards
@@ -76,6 +78,99 @@ node bin/tinydock.mjs [options]
 
 The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
 the data disk cleanly, and exits.
+
+### Browser console
+
+For a VDI session or a basic Windows command prompt, run these commands from
+the checkout to open a standalone window without an address bar or browser tabs.
+
+```sh
+npm install --include=optional
+node bin/tinydock.mjs --app
+```
+
+On Windows, Tinydock looks for Microsoft Edge first and then Google Chrome.
+On Linux and macOS it looks for installed Chromium-based browsers. Set
+`TINYDOCK_BROWSER` to a browser executable path to choose one explicitly.
+If app mode is unavailable, open the printed URL in a browser on the same
+desktop. Use `--web` to print the link without launching a window.
+
+**Terminal** connects to the Alpine shell. It supports ANSI 24-bit color,
+Unicode emoji, window resizing, and Ctrl+Shift+C / Ctrl+Shift+V for copy
+and paste. The page serves xterm.js and a fallback emoji font locally.
+To try the colors, run this in the browser terminal.
+
+```sh
+printf '\033[38;2;255;99;71mHello 🐳\033[0m\n'
+```
+
+**Docker** refreshes every three seconds while visible. Guest CPU and RAM
+cover the entire VM. Network totals and rates use the guest's eth0 interface.
+Storage shows the persistent filesystem's usage and capacity with `--disk`,
+or combined Docker and containerd RAM filesystem usage otherwise.
+
+- Click a forwarded TCP port such as `8888 → 80/tcp` to open the service in
+  a new browser tab. Links assume HTTP, or HTTPS for container ports 443
+  and 8443. UDP and ports without active forwarding stay plain text.
+- Click a container name or **Logs** for the last 500 lines of stdout and
+  stderr. New output streams while the container runs. **Pause** holds the
+  view while new lines are kept, and **Timestamps** adds Docker's receive
+  time to each line.
+- **Shell** opens an interactive `/bin/sh` inside a running container.
+  The image must include that shell. Use `exit` to finish the session.
+- **Stop** and **Restart** act on a running container. Docker waits up to
+  10 s for it to exit before killing it. A stopped container offers
+  **Start** and **Remove**. Remove asks for confirmation, keeps named
+  volumes, and never forces a running container. The row shows Stopping…
+  while Docker works. One container action and one image action can run at
+  the same time, so a long pull doesn't block stopping a container. A red
+  status dot marks a container that exited with a nonzero code.
+
+Under **Docker → Images**, each row represents a local image tag or an
+untagged image. Click the name for details: ID, digest, platform,
+entrypoint and command, exposed ports, environment (values of names such as
+`*PASSWORD*`, `*TOKEN*` or `*KEY*` are hidden), volumes, labels, layers with
+sizes, and the containers that use it. **Pull image** accepts a repository
+with an optional tag (default `latest`). **Update** pulls the selected tag
+again. Pulls use the launcher's Docker proxy
+and don't replace existing containers. The dashboard doesn't send registry
+credentials. A progress bar follows the download by bytes and layers. With
+fast pull, the import into the VM (`docker load`) reports no progress of its
+own, so the bar moves with an elapsed time instead. For `nginx:alpine` this
+step took about 15 s of a 17 s pull.
+
+**Run** starts a new container in the background. For example, choose
+`nginx:latest`, enter `8888:80` for published ports, and leave the command
+blank for the image default. You can enter several mappings separated by
+commas, such as `8888:80, 5353:53/udp`. The dialog suggests ports from the
+image's exposed ports. Enter environment variables one `NAME=value` per line.
+PostgreSQL, for example, needs `POSTGRES_PASSWORD` (or
+`POSTGRES_HOST_AUTH_METHOD=trust` for a throwaway database). The optional
+command splits on whitespace without shell expansion. If Docker rejects the
+settings, the dialog stays open with the error. On success the page switches
+to **Containers** and highlights the new container. **Remove** asks for confirmation, then removes only the
+selected tag or untagged image without forcing deletion.
+
+The Terminal tab keeps the VM shell separate. Switching to it or Docker
+keeps the current container tab open. Click **×** on that tab to disconnect
+without stopping the container. Opening another container or switching
+between Logs and Shell replaces the current container session. If that
+session is an open shell, the page asks first.
+The VM terminal also works with `--no-docker`.
+
+Keep the URL private. It grants access to the guest root shell, including
+any directory mounted with `--share`. The browser listener uses a random port
+on 127.0.0.1 and a new token per launch. The Docker API still has its own
+`--docker-host` and `--docker-port` settings.
+
+One window or tab controls the console at a time. If another tab takes over,
+the page offers **Use this tab**. After a lost connection it offers
+**Reconnect**, which replays recent output. Closing the page leaves the VM
+running. In the browser, `exit` starts a new shell and Ctrl+] is ordinary
+input. Use the power button (it asks first) or Ctrl+C in the launcher to stop
+the VM. Use `--disk` to persist Docker data.
+The default CLI works with `npm install --omit=optional`. Both
+`--app` and `--web` are incompatible with `--no-console`.
 
 ### Persistent storage
 
@@ -125,6 +220,40 @@ request over the `.fscmd` channel, and the launcher performs it inside the share
 directory; paths can't escape it. Files created from the guest belong to the
 user running tinydock. Attribute caching is 1 second, so host-side changes show
 up almost immediately. Large-file throughput is a few MB/s, limited by the guest CPU.
+
+### Guest gzip and gunzip (experimental)
+
+With guest image v0.3.2 or later, run `tdio gzip` and `tdio gunzip`
+in the VM shell. They read stdin and write stdout. For example, with a
+PostgreSQL container named `pg` and a host share mounted at `/mnt/host`:
+
+```sh
+set -eo pipefail
+docker exec pg pg_dump -U test test | tdio gzip > /mnt/host/test.sql.gz.tmp
+mv /mnt/host/test.sql.gz.tmp /mnt/host/test.sql.gz
+```
+
+To import into an existing empty database named `restored`:
+
+```sh
+set -eo pipefail
+tdio gunzip < /mnt/host/test.sql.gz |
+  docker exec -i pg psql -X -v ON_ERROR_STOP=1 -U test restored
+```
+
+The filter uses Node's native zlib over the existing 9p channel. It also
+works without a host share. The launcher receives bytes only. No library
+injection, guest kernel changes or elevated host privileges are required.
+Programs inside containers keep their normal compression behavior.
+
+Each VM supports eight concurrent filters. They send up to 512 KiB per
+request, and send what they have after a 1 s pause in the input. A stream
+expires after two minutes without a request. A filter waiting on a silent
+producer sends an empty request every 30 s, so slow pipelines such as
+`docker logs -f` keep working. Finish all streams
+before saving a snapshot. A corrupt or incomplete stream can produce partial
+output before the command fails, so check the pipeline status and use a
+temporary file for backups.
 
 ### Testcontainers
 
@@ -207,8 +336,20 @@ PostgreSQL commits take about 3 ms each, against 6.4-7.0 ms
 (`tools/disk-profile.mjs --random`, `tools/disk-postgres.mjs`).
 
 Relay tuning (see `lib/relay.mjs`). The rate cap is lifted, the window is 65535,
-and pacing is fixed at 16 segments every 5 ms. Jumbo frames stall the emulated
-NIC, so MTU stays 1500.
+and pacing is fixed at 32 segments every 5 ms. Jumbo frames stall the emulated
+NIC, so MTU stays 1500. `node tools/api-throughput.mjs` measures each layer
+between the host and a container, in both directions:
+
+| 32 MiB of random data | Guest to host | Host to guest |
+|---|---|---|
+| `docker exec` inside the guest, no network | 15.0 MiB/s | 14.4 MiB/s |
+| plain TCP over a relay port forward | 9.8 MiB/s | 6.4 MiB/s |
+| Docker API from the host (`exec` / `exec -i`) | 6.9 MiB/s | 3.2 MiB/s |
+
+The launcher's Docker proxy adds no measurable cost. Traffic out of the
+guest is limited by the guest CPU. With the earlier 16-segment pacing,
+traffic into the guest reached 4.0 MiB/s over TCP and 2.3 MiB/s through
+the Docker API. Larger bursts or no pacing slowed traffic out of the guest.
 
 ## Limits
 

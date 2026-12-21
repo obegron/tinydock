@@ -35,6 +35,8 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
   --no-docker           plain Alpine machine: no dockerd, faster boot
   --no-fast-pull        pull images inside the VM instead of on the host
   --no-autoforward      do not forward published container ports to the host
+  --app                 launch the web console in a standalone browser window
+  --web                 access the VM console and Docker dashboard via a local browser URL
   --no-console          do not attach the VM console (log it to ~/.tinydock/console.log)
   --relay-env K=V       extra rootlessRelay setting (repeatable)
   --dist DIR            VM image directory (default: ./dist of a local build, else the
@@ -58,6 +60,8 @@ const { values: opt } = parseArgs({
     "no-docker": { type: "boolean", default: false },
     "no-fast-pull": { type: "boolean", default: false },
     "no-autoforward": { type: "boolean", default: false },
+    app: { type: "boolean" },
+    web: { type: "boolean" },
     "no-console": { type: "boolean", default: false },
     "relay-env": { type: "string", multiple: true, default: [] },
     dist: { type: "string" },
@@ -79,10 +83,24 @@ const stateDir = path.join(os.homedir(), ".tinydock");
 const cacheDir = path.join(os.homedir(), ".cache", "tinydock", "layers");
 fs.mkdirSync(stateDir, { recursive: true });
 
-const attach = !opt["no-console"];
+if (opt.app) opt.web = true;
+if (opt.web && opt["no-console"]) {
+  console.error("--web or --app cannot be combined with --no-console");
+  process.exit(1);
+}
+let startWeb;
+if (opt.web) {
+  try {
+    ({ startWeb } = await import("../lib/web/server.mjs"));
+  } catch (error) {
+    console.error(`Cannot load --web. Install with npm install --include=optional. ${error.message}`);
+    process.exit(1);
+  }
+}
+const attach = !opt.web && !opt["no-console"];
 const tty = attach && process.stdin.isTTY;
 // Status lines go to stderr; with a raw console they need \r\n.
-const say = (msg) => process.stderr.write(`\r\x1b[2m[tinydock]\x1b[0m ${msg}\r\n`);
+const say = (msg) => process.stderr.write(opt.web ? `[tinydock] ${msg}\n` : `\r\x1b[2m[tinydock]\x1b[0m ${msg}\r\n`);
 const log = opt.verbose ? say : () => {};
 
 let distDir, bochsDir;
@@ -132,6 +150,7 @@ const relay = await new Relay({ env: relayEnv, logFile: path.join(stateDir, "rel
 const portRange = opt["port-range"].replace(/[^0-9-]/g, "");
 const cmdline = [
   "TD_AGENT=1",
+  opt.web ? "TD_WEB=1 COLORTERM=truecolor" : "",
   `TD_PORTRANGE=${portRange}`,
   disk ? `TD_DISK_SIZE=${disk.size}` : "",
   disk?.fresh ? "TD_DISK_NEW=1" : "",
@@ -140,18 +159,21 @@ const cmdline = [
 ].filter(Boolean).join(" ");
 
 const vm = new VM({ distDir, mem, cmdline, netUrl: relay.wsUrl, disk, shareDir, bochsDir }).start();
-const consoleLog = attach ? null : fs.createWriteStream(path.join(stateDir, "console.log"));
-vm.on("console", (d) => (attach ? process.stdout.write(d) : consoleLog.write(d)));
+if (!opt.web) {
+  const output = attach ? process.stdout : fs.createWriteStream(path.join(stateDir, "console.log"));
+  vm.on("console", (d) => output.write(d));
+}
 vm.on("log", (m) => log(m));
 vm.on("halt", () => shutdown(0)); // console shell exited
 vm.on("error", (e) => { say(`emulator error: ${e.stack || e}`); shutdown(1); });
 
 let shuttingDown = false;
-let proxy, autoforward;
+let proxy, autoforward, web;
 async function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   if (tty) process.stdin.setRawMode(false);
+  web?.close();
   say("shutting down...");
   await autoforward?.stop().catch(() => {});
   proxy?.close();
@@ -200,6 +222,14 @@ process.on("SIGTERM", () => shutdown(0));
 say(`booting (mem ${mem} MiB, ${opt["no-docker"] ? "no Docker" : disk ? `disk ${disk.path}` : "Docker data in RAM"})${attach ? "; exit or Ctrl-] to stop" : ""}`);
 const t0 = Date.now();
 try {
+  if (startWeb) {
+    web = await startWeb({ vm, mem, docker: !opt["no-docker"], shutdown });
+    say(`Browser console (keep this URL private): ${web.url}`);
+    if (opt.app) {
+      const { openWindow } = await import("../lib/web/window.mjs");
+      openWindow(web.url, say).catch(error => say(`Cannot open window: ${error.message}. Open the URL manually.`));
+    }
+  }
   const info = await vm.ready;
   if (!shuttingDown) await onReady(info);
 } catch (e) {
@@ -235,6 +265,7 @@ async function onReady(info) {
       autoforward = new AutoForward({ relay, vmIp: info.ip, upstreamPort, bind: opt["docker-host"], log });
       await autoforward.start();
     }
+    web?.setDockerPort(upstreamPort, autoforward, proxy);
     say(`ready in ${elapsed()}s: Docker ${info.docker}, data on ${info.data}, VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
     say(`export DOCKER_HOST=tcp://${opt["docker-host"]}:${dockerPort}`);
   }
