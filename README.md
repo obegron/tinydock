@@ -126,6 +126,37 @@ directory; paths can't escape it. Files created from the guest belong to the
 user running tinydock. Attribute caching is 1 second, so host-side changes show
 up almost immediately. Large-file throughput is a few MB/s, limited by the guest CPU.
 
+### Guest gzip and gunzip (experimental)
+
+With a guest image built from this branch, run `tdio gzip` and `tdio gunzip`
+in the VM shell. They read stdin and write stdout. For example, with a
+PostgreSQL container named `pg` and a host share mounted at `/mnt/host`:
+
+```sh
+set -eo pipefail
+docker exec pg pg_dump -U test test | tdio gzip > /mnt/host/test.sql.gz.tmp
+mv /mnt/host/test.sql.gz.tmp /mnt/host/test.sql.gz
+```
+
+To import into an existing empty database named `restored`:
+
+```sh
+set -eo pipefail
+tdio gunzip < /mnt/host/test.sql.gz |
+  docker exec -i pg psql -X -v ON_ERROR_STOP=1 -U test restored
+```
+
+The filter uses Node's native zlib over the existing 9p channel. It also
+works without a host share. The launcher receives bytes only. No library
+injection, guest kernel changes or elevated host privileges are required.
+Programs inside containers keep their normal compression behavior.
+
+Each VM supports eight concurrent filters. They buffer up to 512 KiB per
+request and expire after two minutes without a request. Finish all streams
+before saving a snapshot. A corrupt or incomplete stream can produce partial
+output before the command fails, so check the pipeline status and use a
+temporary file for backups. The v0.3.1 guest image predates these commands.
+
 ### Testcontainers
 
 Set `DOCKER_HOST=tcp://127.0.0.1:2375`; nothing else is needed. Published ports
