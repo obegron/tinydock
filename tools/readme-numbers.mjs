@@ -251,5 +251,5 @@ const median = values => {
 };
 const summary = Object.fromEntries(Object.entries(results).map(([key, values]) =>
   [key, { median: +median(values).toFixed(2), min: +Math.min(...values).toFixed(2), max: +Math.max(...values).toFixed(2), n: values.length }]));
-console.log(JSON.stringify({ date: new Date().toISOString(), node: process.version, driver: driver ?? "nbd", host: `${os.cpus()[0].model}, ${os.cpus().length} threads`, summary }, null, 2));
+console.log(JSON.stringify({ date: new Date().toISOString(), node: process.version, driver: driver ?? "default", host: `${os.cpus()[0].model}, ${os.cpus().length} threads`, summary }, null, 2));
 process.exit(0);

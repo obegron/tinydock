@@ -49,26 +49,61 @@ passed 256/256 at concurrency three and 252/256 at five.
 
 ## Node-backed devices
 
-The [virtio-blk prototype](README.md#experimental-virtio-blk) uses the
-kernel's existing driver, one synchronous queue and the worker's locked
-file descriptor. NBD remains the default. The [disk profile](docs/snapshot-benchmarks.md#data-disk-baseline-2026-12-21)
-measures the current path. A cross-driver smoke test covers formatting,
-mounting, Docker API readiness, clean shutdown and reopening in both
-directions. A simulated host write failure during formatting stopped the
-guest from starting Docker.
+[virtio-blk](README.md#disk-drivers) now uses the kernel driver,
+one synchronous queue and the worker's locked file descriptor. NBD remains
+selectable and is the fallback on older builds. See the [disk measurements](docs/snapshot-benchmarks.md#data-disk-baseline-2026-12-21)
+and `tools/disk-switch.mjs` for Docker data and volume checks across drivers.
 
-Before changing the default, follow up on these checks.
+- Exercise interrupted writes and recovery on disposable images. Inject
+  flush failures and verify guest-visible errors and write ordering.
+- Stress the queue with fragmented memory, repeated descriptor reuse
+  and long transfers. Measure network latency during disk-heavy workloads.
 
-1. Compare small random I/O, Docker image import, PostgreSQL commits and
-   shutdown on both drivers. Include CPU cost and tail latency.
-2. Exercise interrupted writes and recovery on disposable images. Inject
-   flush failures and verify guest-visible errors and write ordering.
-3. Stress the queue with fragmented memory, repeated descriptor reuse
-   and long transfers. Measure the effect of synchronous file calls on
-   network latency during disk-heavy workloads.
-4. Publish matching Bochs and guest builds once the checks pass. Keep
-   NBD selectable and verify packaged startup with both drivers.
+Bochs v0.5.4 advertises SHA instructions that existing guest programs can
+use. Keep checking both accelerated and fallback paths with
+`tools/sha-correctness.mjs` when changing the emulator.
 
-Consider crypto once a measured workload can use the offload. The current
-kernel disables `CONFIG_CRYPTO_DEV_VIRTIO`, and applications doing crypto
-entirely in userspace would need a way to submit that work to the device.
+### Guest compression
+
+Fast pulls already decompress gzip and zstd layers in Node before sending
+an uncompressed archive to Docker. Snapshot packs also use host zstd.
+Focus on guest jobs such as exporting a compressed backup.
+
+1. Measure the complete path with `node tools/compression-bench.mjs dist`.
+   Compare guest gzip with a round trip over a private host share and Node
+   zlib, including both copies. Verify the resulting bytes in the guest.
+2. If a real workload benefits, prototype an explicit stdin/stdout filter
+   through the existing 9p channel. Use bounded chunks, backpressure and
+   per-stream limits. Include cancellation, corrupt input and truncated
+   streams in the tests. Release host state on exit and refuse capture
+   while streams are active. Never accept host paths from the guest.
+3. Compare a real backup and restore with the guest tools at similar
+   compressed sizes. Measure throughput, CPU, peak memory and small inputs.
+   Keep the guest fallback for small jobs. Consider a virtio queue only
+   if measurements show the 9p transport limits throughput.
+
+Keep this opt-in. A global `LD_PRELOAD` shim misses static binaries and
+Go's internal compression routines. Only consider a library adapter for
+a measured dynamic zlib consumer. Containers need an explicit way to
+access the filter without exposing the VM's control channel.
+
+#### Compression trial, 2026-12-21
+
+On Bochs v0.5.4 and Node 26.15.1, the median of three runs on the first
+64 KiB and 4 MiB of the guest Docker CLI gave these wall times.
+
+| Input size before compression | Operation | Guest BusyBox | Node via share |
+| --- | --- | ---: | ---: |
+| 64 KiB | gzip | 106 ms | 81 ms |
+| 64 KiB | gunzip | 51 ms | 76 ms |
+| 4 MiB | gzip | 6,511 ms | 721 ms |
+| 4 MiB | gunzip | 1,514 ms | 525 ms |
+
+Both paths request level 6. The 4 MiB gzip outputs were 1,771,724 bytes
+in the guest and 1,767,375 bytes on the host. Both decompression paths
+read the same BusyBox stream. Every output passed byte comparison outside
+the timed region. The host route includes two guest commands, a temporary
+RAM-backed share and whole-buffer zlib. Some trials overlapped a separate
+Effect test rerun. These results justify testing a streaming filter on a
+real backup. They do not predict Docker pull times or the cost of a new
+device.

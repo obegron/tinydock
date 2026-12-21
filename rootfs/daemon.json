@@ -4,5 +4,7 @@
   "log-driver": "json-file",
   "log-opts": { "max-size": "1m", "max-file": "1" },
   "max-concurrent-downloads": 2,
-  "features": { "containerd-snapshotter": false }
+  "features": { "containerd-snapshotter": false },
+  "runtimes": { "crun": { "path": "/usr/bin/crun" } },
+  "default-runtime": "crun"
 }

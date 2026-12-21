@@ -1,6 +1,7 @@
 // Initialize PostgreSQL 14 Alpine inside the VM or supply a stopped data
 // archive privately over 9p. No host paths survive capture.
 import { execFile } from "node:child_process";
+import http from "node:http";
 import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ import { SnapshotVM } from "../../lib/snapshot/runtime.mjs";
 import { compatibility } from "../../lib/snapshot/format.mjs";
 import { Relay } from "../../lib/relay.mjs";
 import { dockerClient } from "../../lib/docker-proxy.mjs";
+import { closeRelayConnections } from "../../lib/snapshot/network.mjs";
 import { fastPull } from "../../lib/fast-pull.mjs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -34,7 +36,9 @@ try {
   const { ip } = await vm.start().ready;
   log("Docker ready");
   const { id: rule, host_port: port } = await relay.forwardLocal(ip, 2375);
-  const docker = dockerClient(port);
+  // One agent for every Docker API call, destroyed before capture.
+  const agent = new http.Agent({ keepAlive: true });
+  const docker = dockerClient(port, agent);
   let last;
   await fastPull({ fromImage: "postgres:14-alpine", vm, docker, signal,
     cacheDir: path.join(os.homedir(), ".cache", "tinydock", "layers"),
@@ -83,10 +87,9 @@ try {
       signal, log, timeoutMs: cold ? 300000 : 60000,
       query: signal => execute("psql", [...args, "-c", "SELECT version()"], { ...options, signal }),
       async inspect(signal) {
-        const response = await fetch("http://127.0.0.1:" + port + "/containers/pg/json",
-          { signal, redirect: "error", headers: { Connection: "close" } });
-        if (!response.ok) throw new Error("Container inspection failed with " + response.status);
-        return (await response.json()).State;
+        const response = await docker("GET", "/containers/pg/json", undefined, signal);
+        if (response.status !== 200) throw new Error("Container inspection failed with " + response.status);
+        return response.json.State;
       },
     });
     log(version.stdout.trim());
@@ -97,16 +100,15 @@ try {
     if ((maps.stdout.trim() === "t") !== jemalloc) throw new Error("Unexpected PostgreSQL allocator");
     log(jemalloc ? "PostgreSQL backend uses jemalloc" : "PostgreSQL backend uses musl malloc");
   } finally { await relay.unforward(pg.id); }
-  const list = await fetch("http://127.0.0.1:" + port + "/containers/json", {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]), redirect: "error",
-    headers: { Connection: "close" },
-  });
-  if (!list.ok || !(await list.json()).some(c => c.Names.includes("/pg") &&
+  const list = await docker("GET", "/containers/json", undefined, AbortSignal.any([signal, AbortSignal.timeout(10000)]));
+  if (list.status !== 200 || !list.json.some(c => c.Names.includes("/pg") &&
       c.Ports.some(p => p.PublicPort === 25432 && p.Type === "tcp"))) {
     throw new Error("PostgreSQL port missing from the Docker container list");
   }
   log("Verified Docker port mapping");
+  agent.destroy();
   await relay.unforward(rule);
+  await closeRelayConnections(vm);
   // Give the guest time to finish background work after CHECKPOINT and
   // client shutdown. Capturing immediately can delay the first restored query.
   await sleep(2000);

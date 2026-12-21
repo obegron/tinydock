@@ -11,6 +11,7 @@ RUN apk add --no-cache \
         docker-cli \
         containerd \
         runc \
+        crun \
         iptables \
         ip6tables \
         nftables \

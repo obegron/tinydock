@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { Relay } from "../lib/relay.mjs";
-import { prepareDisk, lockDisk } from "../lib/disk.mjs";
+import { chooseDiskDriver, prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward } from "../lib/autoforward.mjs";
@@ -25,7 +25,7 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
 
   --disk FILE           persistent data disk image (Docker images, containers, volumes);
                         created sparse if missing. Without it, Docker data lives in RAM.
-  --disk-driver NAME    nbd (default) or experimental virtio
+  --disk-driver NAME    virtio (default) or nbd. The same disk image works with both.
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory to show in the guest at /mnt/host
   --mem MIB             guest RAM in MiB (default 1536, max 1792)
@@ -113,14 +113,9 @@ if (opt.share) {
 let disk = null, diskLock;
 if (opt.disk) {
   try {
-    const virtio = opt["disk-driver"] === "virtio";
-    if (virtio) {
-      // Check before creating an image. An unformatted file cannot be reopened.
-      if (!/\bvirtio_blk:\s*1,/.test(fs.readFileSync(path.join(distDir, "tinydock.cfg"), "utf8")))
-        throw new Error("virtio requires a guest image built with virtio-blk support");
-      if (!fs.readFileSync(path.join(bochsDir, "bochs.js"), "utf8").includes("_td_block_abi"))
-        throw new Error("virtio requires a tinydock-bochs build with virtio-blk support");
-    }
+    // Check before creating an image. An unformatted file cannot be reopened.
+    const { virtio, note } = chooseDiskDriver(opt["disk-driver"], distDir, bochsDir);
+    if (note) say(note);
     disk = prepareDisk(opt.disk, opt["disk-size"]);
     disk.virtio = virtio;
     diskLock = await lockDisk(disk);
