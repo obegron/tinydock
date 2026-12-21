@@ -69,6 +69,7 @@ node bin/tinydock.mjs [options]
   --port-range A-B      ports Docker picks for -P / random publishes (default 20000-29999)
   --no-fast-pull        pull inside the VM instead of on the host
   --no-autoforward      don't forward published ports to the host
+  --web                 print a local browser URL for the VM shell and Docker dashboard
   --no-console          don't attach the VM console (logged to ~/.tinydock/console.log)
   --relay-env K=V       extra rootlessRelay setting (repeatable)
   -v, --verbose         log API requests, pulls and forwards
@@ -76,6 +77,42 @@ node bin/tinydock.mjs [options]
 
 The console is the VM's shell. `exit` (or Ctrl-D, Ctrl-], SIGINT/SIGTERM) stops Docker, unmounts
 the data disk cleanly, and exits.
+
+### Browser console
+
+For a VDI session or a basic Windows command prompt, run these commands from
+the checkout and open the full URL printed by the launcher in a browser on
+the same desktop.
+
+```sh
+npm install --include=optional
+node bin/tinydock.mjs --web
+```
+
+**Terminal** connects to the Alpine shell. It supports ANSI 24-bit color,
+Unicode emoji, window resizing, and Ctrl+Shift+C / Ctrl+Shift+V for copy
+and paste. The page serves xterm.js and a fallback emoji font locally.
+To try the colors, run this in the browser terminal.
+
+```sh
+printf '\033[38;2;255;99;71mHello 🐳\033[0m\n'
+```
+
+**Docker** shows the engine version, VM uptime, configured RAM, guest IP,
+storage, and running and stopped containers with published ports. The list
+refreshes every three seconds while visible. Use the shell to run commands.
+The terminal also works with `--no-docker`.
+
+Keep the URL private. It grants access to the guest root shell, including
+any directory mounted with `--share`. The browser listener uses a random port
+on 127.0.0.1 and a new token per launch. The Docker API still has its own
+`--docker-host` and `--docker-port` settings.
+
+One tab controls the console at a time. Closing it leaves the VM running.
+Reopen the link to reconnect and replay recent output. Use `exit` in the
+guest or Ctrl+C in the launcher to stop. Use `--disk` to persist Docker data.
+The default CLI works with `npm install --omit=optional`. Choose either
+`--web` or `--no-console`.
 
 ### Persistent storage
 
@@ -151,8 +188,11 @@ works without a host share. The launcher receives bytes only. No library
 injection, guest kernel changes or elevated host privileges are required.
 Programs inside containers keep their normal compression behavior.
 
-Each VM supports eight concurrent filters. They buffer up to 512 KiB per
-request and expire after two minutes without a request. Finish all streams
+Each VM supports eight concurrent filters. They send up to 512 KiB per
+request, and send what they have after a 1 s pause in the input. A stream
+expires after two minutes without a request. A filter waiting on a silent
+producer sends an empty request every 30 s, so slow pipelines such as
+`docker logs -f` keep working. Finish all streams
 before saving a snapshot. A corrupt or incomplete stream can produce partial
 output before the command fails, so check the pipeline status and use a
 temporary file for backups. The v0.3.1 guest image predates these commands.
@@ -238,8 +278,20 @@ PostgreSQL commits take about 3 ms each, against 6.4-7.0 ms
 (`tools/disk-profile.mjs --random`, `tools/disk-postgres.mjs`).
 
 Relay tuning (see `lib/relay.mjs`). The rate cap is lifted, the window is 65535,
-and pacing is fixed at 16 segments every 5 ms. Jumbo frames stall the emulated
-NIC, so MTU stays 1500.
+and pacing is fixed at 32 segments every 5 ms. Jumbo frames stall the emulated
+NIC, so MTU stays 1500. `node tools/api-throughput.mjs` measures each layer
+between the host and a container, in both directions:
+
+| 32 MiB of random data | Guest to host | Host to guest |
+|---|---|---|
+| `docker exec` inside the guest, no network | 15.0 MiB/s | 14.4 MiB/s |
+| plain TCP over a relay port forward | 9.8 MiB/s | 6.4 MiB/s |
+| Docker API from the host (`exec` / `exec -i`) | 6.9 MiB/s | 3.2 MiB/s |
+
+The launcher's Docker proxy adds no measurable cost. Traffic out of the
+guest is limited by the guest CPU. With the earlier 16-segment pacing,
+traffic into the guest reached 4.0 MiB/s over TCP and 2.3 MiB/s through
+the Docker API. Larger bursts or no pacing slowed traffic out of the guest.
 
 ## Limits
 

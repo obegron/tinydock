@@ -502,6 +502,17 @@ static int cmd_filter(const char *mode)
         if (!draining) {
             error = "stdin read failed";
             while (used < FILTER_CHUNK) {
+                // Don't hold data back from a slow producer. Send what
+                // arrived after a 1 s pause, and keep the host stream
+                // alive with an empty write every 30 s of silence.
+                struct pollfd in = { .fd = 0, .events = POLLIN };
+                int ready = poll(&in, 1, used ? 1000 : 30000);
+                if (ready < 0 && errno == EINTR)
+                    continue;
+                if (ready < 0)
+                    goto cancel;
+                if (!ready)
+                    break;
                 ssize_t n = read(0, buf + used, FILTER_CHUNK - used);
                 if (n < 0 && errno == EINTR)
                     continue;

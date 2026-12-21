@@ -93,3 +93,22 @@ test("concurrent writes are rejected and in-flight work can be cancelled", async
   await Promise.all([assert.rejects(duplicate, /busy/), assert.rejects(pending)]);
   host.assertIdle();
 });
+
+test("an empty write keeps a slow stream alive without changing its output", async () => {
+  const host = new Compression();
+  const id = await open(host, "gzip");
+  for (let i = 0; i < 3; i++) assert.equal(String(await request(host, "write", id)), "I");
+  const data = randomBytes(1000);
+  const parts = [];
+  for (const piece of [data.subarray(0, 10), data.subarray(10, 600)]) {
+    const reply = await request(host, "write", id, Buffer.from(piece));
+    assert.equal(String.fromCharCode(reply[0]), "I");
+    parts.push(reply.subarray(1));
+    assert.equal(String(await request(host, "write", id)), "I");
+  }
+  let reply = await request(host, "end", id, Buffer.from(data.subarray(600)));
+  while (String.fromCharCode(reply[0]) === "M") { parts.push(reply.subarray(1)); reply = await request(host, "drain", id); }
+  assert.equal(String.fromCharCode(reply[0]), "D");
+  parts.push(reply.subarray(1));
+  assert.deepEqual(gunzipSync(Buffer.concat(parts)), data);
+});
