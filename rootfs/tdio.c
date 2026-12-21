@@ -10,6 +10,7 @@
  * launcher answers http://tinydock.local/ requests itself, so this is a private,
  * ~30 MB/s pipe to the host.
  *
+ *   tdio gzip | gunzip               stream stdin through host zlib to stdout
  *   tdio nbd /dev/nbd0 <size-bytes>   serve a block device backed by the host disk image
  *   tdio cat <path> [chunk-bytes]     stream host file http://tinydock.local/<path> to stdout
  *   tdio agent <poll-path>           receive and supervise guest shell jobs
@@ -157,8 +158,17 @@ static ssize_t slurp(const char *abs, void *buf, size_t max)
     ssize_t total = 0, n;
     if (fd < 0)
         return -1;
-    while ((size_t)total < max && (n = read(fd, (char *)buf + total, max - total)) > 0)
+    while ((size_t)total < max) {
+        n = read(fd, (char *)buf + total, max - total);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            if (n < 0)
+                total = -1;
+            break;
+        }
         total += n;
+    }
     close(fd);
     return total;
 }
@@ -465,6 +475,85 @@ static int cmd_post(const char *path)
     if (n > 0)
         write_full(1, buf, n);
     return rc == 0 ? 0 : 1;
+}
+
+/* One request at a time. The reply starts with I (send more input),
+ * M (drain more output) or D (finished). Only the 9p scratch files cross
+ * the guest boundary. No filenames from the command line go to the host. */
+#define FILTER_CHUNK (512u << 10)
+
+static int cmd_filter(const char *mode)
+{
+    char q[256], qa[256], r[256], ra[256], url[128], id[37] = {0};
+    unsigned char *buf = malloc(FILTER_CHUNK + 2);
+    int status = 1, eof = 0, draining = 0;
+    const char *error = "cannot start host stream";
+    if (!buf)
+        die("out of memory");
+    setup_workdir("filter-in", q, qa, sizeof(q));
+    setup_workdir("filter-out", r, ra, sizeof(r));
+    snprintf(url, sizeof(url), "filter?op=%s", mode);
+    if (fscmd_xhr(url, NULL, r) || slurp(ra, buf, 37) != 36)
+        goto done;
+    memcpy(id, buf, 36);
+    signal(SIGPIPE, SIG_IGN);
+    for (;;) {
+        size_t used = 0;
+        if (!draining) {
+            error = "stdin read failed";
+            while (used < FILTER_CHUNK) {
+                ssize_t n = read(0, buf + used, FILTER_CHUNK - used);
+                if (n < 0 && errno == EINTR)
+                    continue;
+                if (n < 0)
+                    goto cancel;
+                if (!n) {
+                    eof = 1;
+                    break;
+                }
+                used += n;
+            }
+        }
+        if (used) {
+            error = "cannot stage input";
+            int fd = open(qa, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+            if (fd < 0)
+                goto cancel;
+            int rc = write_full(fd, buf, used);
+            if (close(fd) || rc)
+                goto cancel;
+        }
+        snprintf(url, sizeof(url), "filter?id=%s&op=%s", id,
+                 draining ? "drain" : eof ? "end" : "write");
+        error = "host stream failed (invalid input or expired stream)";
+        int rc = fscmd_xhr(url, used ? q : NULL, r);
+        if (used)
+            unlink(qa);
+        if (rc)
+            goto cancel;
+        ssize_t n = slurp(ra, buf, FILTER_CHUNK + 2);
+        if (n < 1 || n > FILTER_CHUNK + 1 ||
+            (buf[0] != 'M' && buf[0] != (eof ? 'D' : 'I')))
+            goto cancel;
+        error = "stdout write failed";
+        if (write_full(1, buf + 1, n - 1))
+            goto cancel;
+        if (buf[0] == 'D') {
+            status = 0;
+            goto done;
+        }
+        draining = buf[0] == 'M';
+    }
+cancel:
+    snprintf(url, sizeof(url), "filter?id=%s&op=cancel", id);
+    fscmd_xhr(url, NULL, r);
+done:
+    unlink(qa);
+    unlink(ra);
+    free(buf);
+    if (status)
+        fprintf(stderr, "tdio %s: %s\n", mode, error);
+    return status;
 }
 
 /* ---- tdio nbd ------------------------------------------------------------ */
@@ -926,6 +1015,8 @@ static int cmd_share(const char *mnt)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && (!strcmp(argv[1], "gzip") || !strcmp(argv[1], "gunzip")))
+        return cmd_filter(argv[1]);
     if (argc >= 4 && !strcmp(argv[1], "nbd")) {
         return cmd_nbd(argv[2], strtoull(argv[3], NULL, 0));
     }
@@ -944,6 +1035,6 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "reseed"))
         return cmd_reseed();
     fprintf(stderr,
-            "usage: tdio nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | agent <poll-path> | clock [min-step-ms] | reseed\n");
+            "usage: tdio gzip | gunzip | nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | agent <poll-path> | clock [min-step-ms] | reseed\n");
     return 2;
 }
