@@ -69,12 +69,16 @@ test("guest changes are disposable", async t => {
 
 ## A server for each test
 
-Save a server once, already running and with its tables in place:
+Describe a server once. The first test run starts it in a VM and saves it
+while it runs. Every test then gets its own copy:
 
 ```js
-import { save } from "tinydock";
+import test from "node:test";
+import assert from "node:assert/strict";
+import pg from "pg";
+import { fixture } from "tinydock";
 
-await save("./pg-ready", {
+const postgres = fixture("./.tinydock/postgres", {
   docker: true,
   pull: "postgres:17-alpine",
   exec: `set -e
@@ -82,19 +86,9 @@ await save("./pg-ready", {
     until docker exec db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
     docker exec db psql -U postgres -c 'create table users(name text)'`,
 });
-```
-
-Then give every test its own copy. Nothing needs to be cleaned up in the
-database, and tests can run at the same time:
-
-```js
-import test from "node:test";
-import assert from "node:assert/strict";
-import pg from "pg";
-import { restore } from "tinydock";
 
 async function database(t) {
-  const vm = await restore("./pg-ready", { autoForward: false });
+  const vm = await postgres.restore();
   const db = new pg.Client({ ...await vm.endpoint("db", 5432), user: "postgres", password: "secret" });
   t.after(async () => { await db.end(); await vm.close(); });
   await db.connect();
@@ -108,10 +102,26 @@ test("starts empty", async t => {
 });
 ```
 
+Nothing needs to be cleaned up in the database, and tests can run at the same
+time.
+
+- `fixture(dir, options)` takes the options of `save`. It builds again when they
+  change, or the Node version, the VM image or the emulator, and then removes
+  the old build. Values that a `prepare` function uses from outside are not
+  seen: list them in `key`. A newer image behind the same tag is not seen
+  either: delete the directory to build again.
+- The first build can take minutes, longer than many test timeouts. Call
+  `await postgres.ready()` in a global setup to build it before the tests.
+  When several test processes need a fixture, one builds it and the others wait.
+- Progress goes to stderr. Pass `log` to change that, and `onSetupOutput` to
+  see what `exec` prints.
+- The directory holds guest memory with its secrets. It gets a `.gitignore`.
+- `fixture.restore(options)` takes the options of `restore`, with `autoForward`
+  off unless you pass `publish`.
 - `vm.endpoint(container, port)` returns `{ host, port }` on this computer for
   a TCP port inside a running container. The container must publish the port.
   Each VM gets a free port, so tests do not have to agree on one.
-- Without `autoForward: false`, a restore also opens the saved containers'
+- Unless `autoForward` is `false`, a plain `restore` also opens the saved containers'
   ports under their own numbers. It fails if one is in use, for example by
   another VM from the same snapshot.
 - Close clients before the VM. `node:test` runs `t.after` hooks in the order
