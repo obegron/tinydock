@@ -48,6 +48,10 @@ test("guest changes are disposable", async t => {
   The logical ID is different from a cached revision digest. `mem` sets the
   guest RAM in MiB, up to 3072 (default 1536 with `docker: true`, else 256).
   A restore keeps the saved size.
+- `save` with `docker: true` and `disk: FILE` keeps Docker's data on a disk
+  image instead of in RAM, for data that does not fit there. The file is
+  created if new (`diskSize`, default `"20G"`), or continues from an earlier
+  `--disk` run. See [Snapshots with a disk](#snapshots-with-a-disk).
 - `restore(ref, options)` accepts a directory, `@name`, or a full cached
   revision digest. For a pack directory, also pass `{ packDigest: revision }`.
 - `vm.exec(script)` returns untrimmed text. A nonzero exit rejects with
@@ -60,6 +64,32 @@ test("guest changes are disposable", async t => {
   pending commands. Use `await vm.closed` to wait for automatic cleanup
   and read the shutdown reason. A command timeout also ends the VM.
   Diagnostic callback failures are ignored.
+
+## Snapshots with a disk
+
+```sh
+tinydock snapshot save ./db --docker --mem 3072 --disk ./data.img \
+  --setup-timeout-ms 1800000 --exec 'docker start db && ./wait-until-ready'
+tinydock snapshot restore ./db
+```
+
+The setup writes to the disk image as a normal `--disk` run does. The save
+then copies the image into the snapshot, without its empty parts and with a
+SHA-256 for every 256 KiB. Btrfs, XFS and APFS can share the data instead of
+storing it twice.
+
+- A restore never writes to the snapshot or the original image. Its disk
+  changes stay in this computer's RAM, outside the guest's, and are gone when
+  it closes. Several restores can use one snapshot at the same time.
+- Each block is checked when the guest first reads it, so a restore does not
+  wait for the whole disk. A damaged block gives the guest a read error and a
+  log line. `snapshot verify` checks everything.
+- `pack`, `push`, `encrypt` and `copy` refuse these snapshots. Copy the
+  directory with a tool that keeps sparse files, such as `cp --sparse=always`.
+
+A Db2 11.5 container with a 12 GB disk took 19 minutes to set up. Copying its
+disk took 20 s, and its restores answer the Docker API in 1.1–1.3 s. The first
+database connection then took 13–33 s, later queries 1–2 s.
 
 ## Snapshot timings and setup progress
 
