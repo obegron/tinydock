@@ -297,3 +297,55 @@ test("duplicating starts a new container and cleans up after a failed start", {
   assert.ok(!calls.some(c => c[0] !== "GET" && c[1].includes(id)), "the original is never changed");
   assert.match((await ask({ type: "settings", id: "../x" })).error, /Invalid container ID/);
 });
+
+test("a cluster has one dashboard with each VM's console and load", {
+  skip: !startWeb && "web dependencies omitted", timeout: 10000,
+}, async t => {
+  const vms = [1, 2].map(n => Object.assign(new EventEmitter(), {
+    info: { docker: "29", ip: `10.0.2.${14 + n}`, data: "tmpfs" }, input: [], sizes: [],
+    write(data) { this.input.push(String(data)); },
+    resize(...size) { this.sizes.push(size); },
+    // CPU ticks, RAM in KiB, bytes received and sent, then two file systems.
+    run: async () => ({ rc: 0, output: `${50 * n} 0 0 ${100 - 50 * n} 0 0 0 0\n1000 600\n${n} 10\n5000 100\n5000 20` }),
+  }));
+  const id = "a".repeat(64);
+  const engine = http.createServer((req, res) => res.end(JSON.stringify([
+    { Id: id, Names: ["/db"], State: "running", Image: "postgres", Status: "Up", VM: 2 }])));
+  engine.listen(0, "127.0.0.1");
+  await once(engine, "listening");
+  t.after(() => engine.close());
+  const web = await startWeb({ vms, docker: true, mem: 1536 });
+  t.after(() => web.close());
+  web.setDockerPort(engine.address().port, null, null);
+  vms[0].emit("console", Buffer.from("first"));
+  vms[1].emit("console", Buffer.from("second"));
+
+  const url = new URL(web.url);
+  const ws = new WebSocket(`ws://${url.host}/console`, url.hash.slice(1), { origin: url.origin });
+  t.after(() => ws.terminate());
+  const received = [];
+  ws.on("message", data => { received.push(String(data)); });
+  const next = async () => {
+    while (!received.length) await once(ws, "message");
+    return received.shift();
+  };
+  assert.equal(await next(), "first");
+  ws.send(JSON.stringify({ type: "resize", cols: 90, rows: 30 }));
+  ws.send(JSON.stringify({ type: "console", vm: 1 }));
+  assert.deepEqual(JSON.parse(await next()), { type: "console", vm: 1 });
+  assert.equal(await next(), "second");
+  vms[0].emit("console", Buffer.from("hidden"));
+  vms[1].emit("console", Buffer.from("shown"));
+  assert.equal(await next(), "shown");
+  ws.send(Buffer.from("ls"));
+  ws.send(JSON.stringify({ type: "console", vm: 7 }));
+
+  ws.send(JSON.stringify({ type: "status", list: true, protocol: 7 }));
+  const state = JSON.parse(await next());
+  assert.deepEqual([vms[0].input, vms[1].input], [[], ["ls"]]);
+  assert.deepEqual([vms[0].sizes, vms[1].sizes], [[[90, 30]], [[90, 30]]]);
+  assert.equal(state.nodes, 2);
+  assert.equal(state.containers[0].vm, 2);
+  assert.deepEqual(state.vms.map(({ cpu }) => cpu), [50, 100]);
+  assert.deepEqual([state.usage.cpu, state.usage.memory, state.usage.storage], [75, 800 * 1024, 240 * 1024]);
+});

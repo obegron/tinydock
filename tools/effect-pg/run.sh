@@ -25,6 +25,9 @@ case ${1:-} in
     shift 2 ;;
   *) echo "Usage: $0 docker | snapshot SNAPSHOT_DIR [TestName ...]" >&2; exit 2 ;;
 esac
+# One test file at a time keeps timings comparable. TD_PG_FILES runs several.
+parallel=(--maxWorkers=1 --no-file-parallelism)
+if [[ -v TD_PG_FILES ]]; then parallel=(--maxWorkers="$TD_PG_FILES"); fi
 if [[ ${TD_PG_TIMINGS:-0} == 1 ]]; then
   args+=(--reporter=default --reporter="$here/reporter.mjs")
 fi
@@ -40,5 +43,5 @@ for name in "$@"; do
   files+=("packages/sql/pg/test/$name.integration.test.ts")
 done
 if (( ! ${#files[@]} )); then files=(packages/sql/pg/test/*.integration.test.ts); fi
-time node node_modules/vitest/vitest.mjs run --project @effect/sql-pg --maxWorkers=1 \
-  --no-file-parallelism --no-passWithNoTests "${args[@]}" "${files[@]}"
+time node node_modules/vitest/vitest.mjs run --project @effect/sql-pg \
+  "${parallel[@]}" --no-passWithNoTests "${args[@]}" "${files[@]}"

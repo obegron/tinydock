@@ -24,7 +24,14 @@ if (process.argv[2] === "snapshot") {
   process.exit(process.exitCode ?? 0);
 }
 
-const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
+if (process.argv[2] === "cluster") {
+  useEnvProxy();
+  const { main } = await import("../lib/cluster/cli.mjs");
+  await main(process.argv.slice(3));
+  process.exit(process.exitCode ?? 0);
+}
+
+const HELP = `usage: tinydock [options]\n       tinydock cluster --help\n       tinydock snapshot --help
 
   --disk FILE           persistent data disk image (Docker images, containers, volumes);
                         created sparse if missing. Without it, Docker data lives in RAM.

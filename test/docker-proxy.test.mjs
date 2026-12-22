@@ -65,7 +65,7 @@ test("starting a container fails when another program has its host port", { time
   forwards = new AutoForward({ relay: {}, upstreamPort });
   const refused = await fetch(`${url}/v1.54/containers/web/start`, { method: "POST" });
   assert.equal(refused.status, 500);
-  assert.match((await refused.json()).message, new RegExp(`Port ${busy} on this computer is in use by another program`));
+  assert.match((await refused.json()).message, new RegExp(`Port ${busy} on this computer is in use by another program or container`));
   assert.equal(starts.length, 0);
   // A restart can find the port still held by our own rule.
   forwards.held.add(`${busy}/tcp`);

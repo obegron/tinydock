@@ -446,6 +446,36 @@ New Docker captures use the regular launcher's 20000–29999 guest port range.
 Existing captures keep their original range. If Ryuk cannot connect, check
 whether the forwarded port is already in use on the host.
 
+### Run test files at the same time
+
+Give each test file a VM of its own, and run several at once:
+
+```sh
+tinydock snapshot test @tests --each 'test/**/*.test.mjs' -- node --test {}
+```
+
+The command runs once for every matching file. `{}` is the file. Without it,
+the file becomes the last argument. Quote the pattern so that tinydock expands
+it, and repeat `--each` for more patterns. From Node.js, pass a list:
+
+```js
+process.exitCode = await runTests("@tests", [process.execPath, "--test"], {
+  files: ["test/orders.test.mjs", "test/users.test.mjs"],
+});
+```
+
+- `--jobs N` (`jobs`) sets how many VMs run at once. The default is half the
+  CPU cores, or fewer if free memory would not hold that many VMs.
+- Each VM has its own loopback address, so files can publish the same ports.
+  Connect to the host in `DOCKER_HOST`, or `container.getHost()`, and not to
+  `localhost`. Where only `127.0.0.1` works, as on macOS, the files run one
+  after another. `--bind` and `-p` cannot be combined with `--each`.
+- A file's output is printed when it ends. The exit code is 1 if any file
+  failed. The other files still run.
+
+Six small files that each start a container took 54 s one at a time and 11 s
+together, on a computer with 16 cores.
+
 ### Start with the containers already running
 
 A server that takes minutes to start in the VM can be started once, by the

@@ -1,3 +1,4 @@
+import { freePort } from "../lib/relay.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -105,7 +106,7 @@ test("the default disk driver is virtio-blk and falls back to NBD on older build
   assert.match(chooseDiskDriver(undefined, dir, dir).note, /tinydock-bochs build with virtio-blk/);
 });
 
-test("virtio rejects incompatible builds before creating the image", t => {
+test("virtio rejects incompatible builds before creating the image", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-virtio-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, "rootfs"));
@@ -116,7 +117,7 @@ test("virtio rejects incompatible builds before creating the image", t => {
   const env = { ...process.env, HOME: dir, USERPROFILE: dir, TINYDOCK_BOCHS_DIR: dir, TINYDOCK_EMULATOR: "bochs" };
   for (const message of [/guest image built with virtio-blk/, /tinydock-bochs build with virtio-blk/]) {
     const result = spawnSync(process.execPath, ["bin/tinydock.mjs", "--dist", dir,
-      "--disk", disk, "--disk-driver", "virtio"], { env, encoding: "utf8", timeout: 5000 });
+      "--disk", disk, "--disk-driver", "virtio", "--docker-port", String(await freePort())], { env, encoding: "utf8", timeout: 5000 });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, message);
     assert.ok(!fs.existsSync(disk));
