@@ -350,7 +350,9 @@ Two things differ from Docker on the host:
 
 ### Testcontainers
 
-Set `DOCKER_HOST=tcp://127.0.0.1:2375`; nothing else is needed. Published ports
+Set `DOCKER_HOST=tcp://127.0.0.1:2375`. Testcontainers for Java may also need
+`TESTCONTAINERS_DOCKER_CLIENT_STRATEGY=org.testcontainers.dockerclient.EnvironmentAndSystemPropertyClientProviderStrategy`,
+because it prefers a strategy saved in `~/.testcontainers.properties`. Published ports
 (including Ryuk's) are forwarded on the same port number on 127.0.0.1 as soon as
 a container starts, and removed when it stops. Tested with the Node
 `testcontainers` package (Redis, `PING` → `PONG`).
@@ -369,6 +371,9 @@ tinydock snapshot save ./docker-ready --docker
 tinydock snapshot test ./docker-ready -- node --test
 ```
 
+Servers that are slow to start can be
+[saved while running](docs/node-api.md#start-with-the-containers-already-running)
+and are then ready in about a second.
 See [Testcontainers with snapshots](docs/node-api.md#testcontainers-with-snapshots)
 for image preparation, aliases and the Node.js runner.
 

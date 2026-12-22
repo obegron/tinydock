@@ -52,6 +52,8 @@ test("guest changes are disposable", async t => {
   image instead of in RAM, for data that does not fit there. The file is
   created if new (`diskSize`, default `"20G"`), or continues from an earlier
   `--disk` run. See [Snapshots with a disk](#snapshots-with-a-disk).
+- `save` with `prepare` runs a host function against the VM's Docker before the
+  capture. See [Start with the containers already running](#start-with-the-containers-already-running).
 - `restore(ref, options)` accepts a directory, `@name`, or a full cached
   revision digest. For a pack directory, also pass `{ packDigest: revision }`.
 - `vm.exec(script)` returns untrimmed text. A nonzero exit rejects with
@@ -353,7 +355,9 @@ process.exitCode = await runTests("@tests", [process.execPath, "--test"], {
 
 Each call restores a VM, waits for Docker, then starts a fresh process so
 Testcontainers can discover the new endpoint. The runner sets `DOCKER_HOST`,
-the localhost host override and the guest Docker socket for that process.
+the guest Docker socket and, for Testcontainers for Java, the strategy that
+uses `DOCKER_HOST` for that process. Java otherwise prefers the strategy saved
+in `~/.testcontainers.properties`, often the local Docker socket.
 It leaves the parent's environment unchanged. It rejects a conflicting
 `tc.host` in `~/.testcontainers.properties`. Avoid custom runtime discovery
 settings that could select another Docker daemon.
@@ -365,10 +369,44 @@ only remaps ports that were already published in the saved guest.
 
 A failed test returns a nonzero exit code. Startup errors, VM failure and
 cancellation reject the promise. In each case the runner closes the VM.
-Run suites sequentially when their guests can publish the same host ports.
+VMs restored from one snapshot publish the same host ports. To run suites in
+parallel on Linux, give each its own local address with `--bind 127.0.0.2`,
+`--bind 127.0.0.3` and so on (`bind` in the API). Elsewhere, run them one
+after another. A test that pulls from a registry inside the VM through
+`127.0.0.1` needs the default address.
 New Docker captures use the regular launcher's 20000–29999 guest port range.
 Existing captures keep their original range. If Ryuk cannot connect, check
 whether the forwarded port is already in use on the host.
+
+### Start with the containers already running
+
+A server that takes minutes to start in the VM can be started once, by the
+test itself, and saved while it runs. Mark the container for reuse and do not
+stop it at the end of the test:
+
+```java
+static final RabbitMQContainer rabbit =
+    new RabbitMQContainer("rabbitmq:3.13-alpine").withReuse(true);
+```
+
+```sh
+tinydock snapshot save ./rabbit --docker --setup-timeout-ms 900000 -- mvn test -Dtest=RabbitMqTest
+tinydock snapshot test ./rabbit -- mvn test -Dtest=RabbitMqTest
+```
+
+`save` runs the command after `--` on the host against the VM's Docker, then
+saves the VM. The save fails if the command does. `test` restores the VM, and
+Testcontainers finds the running container by its settings. A container with
+other settings is started as usual. Both commands set
+`TESTCONTAINERS_REUSE_ENABLE=true`, which only affects containers that ask for
+reuse. Each run starts from the saved data, so tests do not see each other's
+changes.
+
+With Testcontainers for Java 1.20.1, RabbitMQ took 233 s to start in the VM
+and 1.3 s from the snapshot, in each of three runs.
+
+From Node.js, pass `prepare: async ({ dockerHost, exec, signal }) => { ... }`
+to `save`. Close your connections to the containers before it returns.
 
 The runner leaves Ryuk enabled by default. Missing images, including Ryuk,
 are pulled inside the guest and need registry access. Host bind mounts refer
