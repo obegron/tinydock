@@ -284,6 +284,48 @@ static unsigned split_faults(void) {
     return STUBS;
 }
 
+// ---- single steps: one trap after each instruction, and none skipped
+static volatile unsigned steps;
+static uint64_t step_rip[64];
+static void on_step(int sig, siginfo_t *info, void *context) {
+    (void)sig; (void)info;
+    if (steps < 64) step_rip[steps] = (uint64_t)((ucontext_t *)context)->uc_mcontext.gregs[REG_RIP];
+    steps++;
+}
+static void single_steps(void) {
+    struct sigaction action = {.sa_sigaction = on_step, .sa_flags = SA_SIGINFO}, before;
+    sigaction(SIGTRAP, &action, &before);
+    uint64_t value = 5, *at = &value, first, last;
+    for (int round = 0; round < 5; round++) {
+        steps = 0;
+        __asm__ volatile(
+            "leaq 1f(%%rip), %0\n\tleaq 2f(%%rip), %1\n\t"
+            "pushfq\n\torq $0x100, (%%rsp)\n\tpopfq\n"
+            "\tnop\n1:\tmovq %%rax, %%rcx\n\taddq $1, %%rcx\n\tmovq (%2), %%rdx\n\tleaq 1(%%rdx,%%rcx), %%rdx\n\txorl %%eax, %%eax\n"
+            "\ttestq %%rdx, %%rdx\n\tjz 1b\n\tmovl (%2), %%eax\n\tmovq %%rax, (%2)\n\tpushfq\n\tandq $~0x100, (%%rsp)\n\tpopfq\n2:"
+            : "=&r"(first), "=&r"(last) : "r"(at) : "rax", "rcx", "rdx", "memory", "cc");
+        // NOP to the POPFQ that clears the flag, which still traps.
+        expect("single steps", round, steps, 13);
+        expect("first step", round, step_rip[0], first);
+        expect("last step", round, step_rip[12], last);
+        for (int i = 1; i < 13; i++) expect("step forward", i, step_rip[i] > step_rip[i - 1] && step_rip[i] - step_rip[i - 1] < 9, 1);
+    }
+    sigaction(SIGTRAP, &before, NULL);
+}
+
+// ---- code that rewrites the next instructions
+static void self_modifying(void) {
+    uint8_t *code = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (code == MAP_FAILED) { perror("mmap"); exit(2); }
+    // mov [rdi], esi; jmp +0; mov eax, imm32; ret
+    static const uint8_t body[] = {0x89, 0x37, 0xeb, 0x00, 0xb8, 0, 0, 0, 0, 0xc3};
+    memcpy(code, body, sizeof body);
+    for (uint32_t i = 1; i < 200; i++) {
+        expect("rewritten code", i, ((uint32_t (*)(void *, uint32_t))code)(code + 5, i * 0x01010101u), i * 0x01010101u);
+    }
+    munmap(code, 4096);
+}
+
 static void fetch_faults(void) {
     struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_NODEFER}, before;
     sigaction(SIGSEGV, &action, &before);
@@ -293,13 +335,28 @@ static void fetch_faults(void) {
     branch_faults((uint64_t)page); // present, not executable
     mprotect(page + 4096, 4096, PROT_NONE);
     branch_faults((uint64_t)page + 4096 + 100);
+    // A load or store that runs into a closed page, from both sides.
+#define ACCESS(name, code) do {                                                   \
+        faults = 0;                                                               \
+        __asm__ volatile("leaq 1f(%%rip), %%rax\n\tmovq %%rax, %0\n\tmovq %%rsp, %1\n\tmovq $5, %%rcx\n\txorl %%edx, %%edx\n\t" \
+            code "\n1:" : "=m"(resume_rip), "=m"(resume_rsp) : "r"(page + 4096 - 3) : "rax", "rcx", "rdx", "memory", "cc"); \
+        expect(name " faults", 0, faults, 1);                                     \
+        expect(name " address", 0, fault_address, (uint64_t)page + 4096);         \
+    } while (0)
+    for (int i = 0; i < 5; i++) {
+        ACCESS("load 8", "movq (%2), %%rcx"); ACCESS("load 4", "movl (%2), %%ecx"); ACCESS("load 1", "movzbl 3(%2), %%ecx");
+        ACCESS("load index", "movq (%2,%%rdx,8), %%rcx"); ACCESS("compare", "cmpq (%2), %%rcx");
+        page[4093] = 7;
+        ACCESS("store 8", "movq %%rcx, (%2)"); expect("store 8 partly done", 0, page[4093], 7);
+        ACCESS("store 4", "movl %%ecx, (%2)"); expect("store 4 partly done", 0, page[4093], 7);
+    }
     printf("%u page-crossing faults checked\n", split_faults());
     sigaction(SIGSEGV, &before, NULL);
 }
 
 // ---- a digest over many results, for comparison with a real CPU.
 // The operands mix random values with the edges of each width.
-static uint64_t state = 88172645463325252ull, digests[4];
+static uint64_t state = 88172645463325252ull, digests[5];
 static uint64_t rnd(void) {
     state ^= state << 13; state ^= state >> 7; state ^= state << 17;
     return state;
@@ -396,6 +453,37 @@ zero: mix(3, 2);
 end:;
 }
 
+// ---- loads and stores in every address form, within and across pages
+static void memory_round(uint8_t *area) {
+    uint64_t base = (uint64_t)area + 4096 - 24 + rnd() % 48, index = rnd() % 9, v = operand(), q, f;
+    uint32_t d;
+#define LOAD(insn, out, form) do {                                                \
+        __asm__(insn " " form ", %0" : "=r"(out) : "r"(base), "r"(index), "r"(base + 4096 * 3) : "memory"); \
+        mix(4, out);                                                              \
+    } while (0)
+#define FORMS(M) M("(%1)"); M("-7(%1)"); M("1000(%1)"); M("(%1,%2)"); M("8(%1,%2,8)"); M("-12288(%3,%2,2)"); M("-12280(%3)")
+#define LOADS(form) LOAD("movq", q, form); LOAD("movl", d, form); LOAD("movzbl", d, form); \
+    __asm__("leaq " form ", %0" : "=r"(q) : "r"(base), "r"(index), "r"(base + 4096 * 3)); mix(4, q - (uint64_t)area)
+    FORMS(LOADS);
+#define STORES(form)                                                              \
+    __asm__ volatile("movq %0, " form : : "r"(v), "r"(base), "r"(index), "r"(base + 4096 * 3) : "memory"); \
+    __asm__ volatile("movl %k0, 9" form : : "r"(v), "r"(base), "r"(index), "r"(base + 4096 * 3) : "memory")
+    STORES("(%1)"); STORES("(%1,%2)"); STORES("(%1,%2,4)");
+    __asm__("cmpq (%2,%3,2), %1\n\tpushfq\n\tpopq %0" : "=r"(f) : "r"(v), "r"(base), "r"(index) : "cc", "memory"); mix(4, f & 0x8d5);
+    __asm__("cmpq 3(%2), %1\n\tpushfq\n\tpopq %0" : "=r"(f) : "r"(v), "r"(base) : "cc", "memory"); mix(4, f & 0x8d5);
+    // Destination and address in the same register, a 32-bit address, and RIP.
+    q = base; __asm__("movq (%0), %0" : "+r"(q) : : "memory"); mix(4, q);
+    static uint64_t low[2] = {0x1122334455667788, 0x99aabbccddeeff00};
+    __asm__("movq %1, %0" : "=r"(q) : "m"(*(uint64_t *)((uint8_t *)low + 4))); mix(4, q);
+    if ((uint64_t)low < 1ull << 32) { __asm__("movq 1(%k1), %0" : "=r"(q) : "r"(low)); mix(4, q); }
+    // The FS segment has a base: both ways to read the same thread variable.
+    static __thread uint64_t local;
+    local = v;
+    __asm__("movq %%fs:0, %0" : "=r"(q)); expect("fs base", 0, q, (uint64_t)__builtin_thread_pointer());
+    __asm__("movq %%fs:(%1), %0" : "=r"(q) : "r"((uint8_t *)&local - (uint8_t *)q)); expect("fs offset", 0, q, v);
+    __asm__(".byte 0x64\n\tleaq 5(%1), %0" : "=r"(q) : "r"(base)); expect("lea ignores fs", 0, q, base + 5);
+}
+
 static void mix256(__m256i v) {
     uint64_t q[4];
     _mm256_storeu_si256((__m256i *)q, v);
@@ -453,12 +541,18 @@ int main(void) {
     movs_checks();
     page_split_check();
     fetch_faults();
+    single_steps();
+    self_modifying();
     for (int i = 0; i < 200000; i++) integer_round();
     for (int i = 0; i < 100000; i++) bit_round();
+    uint8_t *area = mmap(NULL, 6 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (area == MAP_FAILED) { perror("mmap"); exit(2); }
+    for (int i = 0; i < 6 * 4096; i++) area[i] = (uint8_t)rnd();
+    for (int i = 0; i < 50000; i++) memory_round(area);
     for (int i = 0; i < 20000; i++) vector_round();
     // tools/cpu-correctness.mjs compares this line with the host's.
-    printf("digest mul/div %016llx crc32 %016llx vector %016llx bits %016llx\n", (unsigned long long)digests[0],
-           (unsigned long long)digests[1], (unsigned long long)digests[2], (unsigned long long)digests[3]);
+    printf("digest mul/div %016llx crc32 %016llx vector %016llx bits %016llx memory %016llx\n", (unsigned long long)digests[0],
+           (unsigned long long)digests[1], (unsigned long long)digests[2], (unsigned long long)digests[3], (unsigned long long)digests[4]);
     printf("%u of %u checks failed\n", failures, checks);
     return failures != 0;
 }
