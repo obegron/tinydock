@@ -106,3 +106,38 @@ test("disk writes retry partial transfers and fail on zero progress", (t) => {
   mock.mock.mockImplementation(() => 0);
   assert.throws(() => diskIO(disk, "write", 0, data.length, data), /short disk write/);
 });
+
+test("read-only users share a disk and keep writers out", async (t) => {
+  const file = tempDisk(t);
+  assert.throws(() => prepareDisk(file, "8M", { readOnly: true }), /does not exist/);
+  assert.equal(fs.existsSync(file), false);
+  const data = Buffer.alloc(1 << 20, 7);
+  data.writeUInt16LE(0xef53, 1024 + 0x38);
+  data.writeUInt32LE(0x40, 1024 + 0x60);
+  fs.writeFileSync(file, data);
+  const open = (readOnly) => {
+    const disk = prepareDisk(file, "8M", { readOnly });
+    t.after(() => fs.closeSync(disk.fd));
+    return disk;
+  };
+  const [a, b, writer] = [open(true), open(true), open(false)];
+  diskIO(a, "write", 512, 4, Buffer.from("mine"));
+  diskIO(a, "flush");
+  assert.equal(diskIO(a, "read", 512, 4).toString(), "mine");
+  assert.ok(diskIO(b, "read", 0, data.length).equals(data));
+  assert.ok(fs.readFileSync(file).equals(data));
+
+  const locks = await Promise.all([a, b, open(true)].map((disk) => lockDisk(disk, { shared: true })));
+  await assert.rejects(lockDisk(writer), /already in use/);
+  // The remaining users keep the lock, whichever leaves first.
+  for (const lock of locks.slice(0, 2)) {
+    lock.close();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await assert.rejects(lockDisk(writer), /already in use/);
+  }
+  locks[2].close();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const exclusive = await lockDisk(writer);
+  await assert.rejects(lockDisk(a, { shared: true }), /already in use/);
+  exclusive.close();
+});

@@ -30,6 +30,8 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
                         created sparse if missing. Without it, Docker data lives in RAM.
   --disk-driver NAME    virtio (default) or nbd. The same disk image works with both.
   --disk-size SIZE      size for a new disk image (default 20G)
+  --disk-readonly       never write to the --disk image: changes stay in RAM and are lost
+                        at exit. Several VMs can use one image, e.g. with images pulled.
   --share DIR           host directory to show in the guest at /mnt/host
   --mem MIB             guest RAM in MiB (default 1536, max 8192)
   --docker-port PORT    host port for the Docker API (default 2375)
@@ -62,6 +64,7 @@ try {
   ({ values: opt } = parseArgs({ options: {
     disk: { type: "string" },
     "disk-driver": { type: "string" },
+    "disk-readonly": { type: "boolean", default: false },
     "disk-size": { type: "string", default: "20G" },
     share: { type: "string" },
     mem: { type: "string", default: "1536" },
@@ -99,6 +102,10 @@ if (opt["disk-driver"] !== undefined && (!opt.disk || !["nbd", "virtio"].include
 
 // cmd.exe and PowerShell pass "~" through unexpanded; POSIX shells already
 // expanded it, so this only changes arguments that still start with "~".
+if (opt["disk-readonly"] && !opt.disk) {
+  console.error("--disk-readonly requires --disk");
+  process.exit(2);
+}
 for (const key of ["disk", "share", "dist", "resolv-conf"]) {
   if (/^~(?=$|[\\/])/.test(opt[key] ?? "")) opt[key] = path.join(os.homedir(), opt[key].slice(1));
 }
@@ -185,9 +192,10 @@ if (opt.disk) {
     // Check before creating an image. An unformatted file cannot be reopened.
     const { virtio, note } = chooseDiskDriver(opt["disk-driver"], distDir, bochsDir);
     if (note) say(note);
-    disk = prepareDisk(opt.disk, opt["disk-size"]);
+    disk = prepareDisk(opt.disk, opt["disk-size"], { readOnly: opt["disk-readonly"] });
     disk.virtio = virtio;
-    diskLock = await lockDisk(disk);
+    diskLock = await lockDisk(disk, { shared: disk.overlay,
+      onLost: () => say(`${disk.path} was opened for writing by another instance: restart this VM`) });
     if (disk.fresh) say(`created ${disk.path} (${opt["disk-size"]}, sparse)`);
   } catch (e) {
     say(`--disk: ${e.message}`);
@@ -259,7 +267,7 @@ async function shutdown(code = 0) {
   // The launcher owns the fd and can flush it even after a worker crash.
   if (disk) {
     try {
-      fs.fsyncSync(disk.fd);
+      if (!disk.overlay) fs.fsyncSync(disk.fd);
     } catch (e) {
       say(`disk flush failed: ${e.message}`);
       code = 1;
@@ -287,7 +295,7 @@ if (attach) {
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
-say(`booting (mem ${mem} MiB, ${opt["no-docker"] ? "no Docker" : disk ? `disk ${disk.path}` : "Docker data in RAM"})${attach ? "; exit or Ctrl-] to stop" : ""}`);
+say(`booting (mem ${mem} MiB, ${opt["no-docker"] ? "no Docker" : disk ? `disk ${disk.path}${disk.overlay ? ", changes in RAM" : ""}` : "Docker data in RAM"})${attach ? "; exit or Ctrl-] to stop" : ""}`);
 const t0 = Date.now();
 try {
   if (startWeb) {
