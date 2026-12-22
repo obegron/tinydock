@@ -515,7 +515,7 @@ node bin/tinydock.mjs snapshot restore "$HOME/td-pg" -p 5432:25432
 ```
 
 Here, host port 5432 connects to port 25432 published by Docker inside the VM.
-Each restore starts from the saved data. Use only trusted, disposable RAM-only
+Each restore starts from the saved data. Use only trusted, disposable
 guests. Snapshots contain secrets. Each restore reseeds the guest kernel's
 random number generator from the host, so two VMs restored from one snapshot
 get different values from `/dev/urandom`. Processes that were already running
@@ -557,6 +557,9 @@ try {
   await vm.close();
 }
 ```
+
+For Docker data that does not fit in RAM, save
+[a snapshot with a disk](docs/node-api.md#snapshots-with-a-disk) (`--disk FILE`).
 
 Use `--timings` with snapshot save, restore or test to see phase durations
 on stderr. The [Node.js guide](docs/node-api.md) covers
