@@ -18,3 +18,5 @@ echo "Testcontainers restore, default settings"
 env -u TESTCONTAINERS_RYUK_DISABLED "${suite[@]}"
 echo "Testcontainers restore, with Ryuk"
 TESTCONTAINERS_RYUK_DISABLED=false EXPECT_RYUK=1 "${suite[@]}"
+echo "One VM per test"
+SNAPSHOT="$work/docker" node --test tools/native-probe.mjs

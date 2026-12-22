@@ -67,6 +67,60 @@ test("guest changes are disposable", async t => {
   and read the shutdown reason. A command timeout also ends the VM.
   Diagnostic callback failures are ignored.
 
+## A server for each test
+
+Save a server once, already running and with its tables in place:
+
+```js
+import { save } from "tinydock";
+
+await save("./pg-ready", {
+  docker: true,
+  pull: "postgres:17-alpine",
+  exec: `set -e
+    docker run -d --name db -e POSTGRES_PASSWORD=secret -p 5432:5432 postgres:17-alpine
+    until docker exec db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
+    docker exec db psql -U postgres -c 'create table users(name text)'`,
+});
+```
+
+Then give every test its own copy. Nothing needs to be cleaned up in the
+database, and tests can run at the same time:
+
+```js
+import test from "node:test";
+import assert from "node:assert/strict";
+import pg from "pg";
+import { restore } from "tinydock";
+
+async function database(t) {
+  const vm = await restore("./pg-ready", { autoForward: false });
+  const db = new pg.Client({ ...await vm.endpoint("db", 5432), user: "postgres", password: "secret" });
+  t.after(async () => { await db.end(); await vm.close(); });
+  await db.connect();
+  return db;
+}
+
+test("starts empty", async t => {
+  const db = await database(t);
+  await db.query("insert into users values ('ada')");
+  assert.equal((await db.query("select * from users")).rowCount, 1);
+});
+```
+
+- `vm.endpoint(container, port)` returns `{ host, port }` on this computer for
+  a TCP port inside a running container. The container must publish the port.
+  Each VM gets a free port, so tests do not have to agree on one.
+- Without `autoForward: false`, a restore also opens the saved containers'
+  ports under their own numbers. It fails if one is in use, for example by
+  another VM from the same snapshot.
+- Close clients before the VM. `node:test` runs `t.after` hooks in the order
+  they were added, so use one hook for both.
+
+With this PostgreSQL snapshot a connected client was ready 0.7 s after the
+test began, or 1.5 s when three VMs started at once. Each VM uses one CPU
+core, and memory for the guest RAM it touches.
+
 ## Snapshots with a disk
 
 ```sh

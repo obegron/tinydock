@@ -144,3 +144,23 @@ test("retry only the failed batch when a container publishes more than 256 ports
   await f.stop();
   assert.deepEqual(removed, ports);
 });
+
+test("remember host ports in use until they can be bound", async () => {
+  let taken = true;
+  const relay = {
+    api(method, path, batch) {
+      if (taken && batch.some(rule => rule.host_port === 5432)) throw new Error("listen EADDRINUSE 127.0.0.1:5432");
+      return batch.map(rule => ({ id: rule.port }));
+    },
+    unforward() {},
+  };
+  const f = new AutoForward({ relay });
+  f.get = async path => path === "/containers/json" ? [{ Id: "pg" }]
+    : { NetworkSettings: { Ports: { "5432/tcp": [{ HostPort: "5432" }], "80/tcp": [{ HostPort: "8080" }] } } };
+  await f.reconcile();
+  assert.deepEqual([...f.busy], [5432]);
+  taken = false;
+  await f.reconcile();
+  assert.deepEqual([...f.busy], []);
+  await f.stop();
+});
