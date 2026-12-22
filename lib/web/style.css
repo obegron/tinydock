@@ -205,3 +205,41 @@ dialog p { text-align: left; padding: 0; margin: 12px 0 0; line-height: 1.5 }
   #containerRows td:nth-child(3):before { content: attr(data-label); display: block; width: auto; height: auto; background: none; border-radius: 0; margin: 0 0 2px }
   #activity { display: none }
 }
+
+/* Run form: wider, scrolls inside, with the buttons always in view */
+#imageDialog { width: min(560px, 94vw); max-height: 92dvh; padding: 0 }
+#imageForm { padding: 24px 24px 0 }
+#imageForm .dialogActions { position: sticky; bottom: 0; margin: 24px -24px 0; padding: 14px 24px; background: #1b1d22; border-top: 1px solid var(--line) }
+#runOptions[inert] { opacity: .5 }
+#advanced { margin-top: 18px; border: 1px solid var(--line); border-radius: 8px; padding: 0 14px }
+#advanced[open] { padding-bottom: 14px }
+#advanced summary { cursor: pointer; padding: 11px 0 }
+#advanced summary:focus-visible { outline: 2px solid var(--accent) }
+#advancedSummary { color: #ffd27a; margin-left: 10px; font-size: 13px }
+dialog label.check { display: flex; align-items: center; gap: 9px; margin-top: 18px; cursor: pointer }
+dialog label.check input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent) }
+#capabilities { border: 0; margin: 0; padding: 0; min-width: 0 }
+#capabilities:disabled { opacity: .45 }
+#capChips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
+#capChips button { border: 1px solid #444953; padding: 4px 9px; font: 12px Consolas, monospace }
+#capChips [aria-pressed=true] { background: #203140; border-color: var(--accent); color: var(--accent) }
+#keptNote { color: var(--muted) }
+/* Errors sit above the buttons, visible at any scroll position */
+#imageForm .dialogActions { flex-wrap: wrap }
+#imageForm #dialogError { flex: 1 0 100%; margin: 0; max-height: 25dvh; overflow: auto }
+
+/* Pull steps and layers */
+#pullSteps { display: flex; flex-wrap: wrap; gap: 6px 22px; list-style: none; margin: 10px 0 0; padding: 0; color: var(--muted); font-size: 13px }
+#pullSteps li:before { content: "○"; margin-right: 6px }
+#pullSteps .done { color: #64dfa5 }
+#pullSteps .done:before { content: "✓" }
+#pullSteps [aria-current] { color: var(--accent); font-weight: 600 }
+#pullSteps [aria-current]:before { content: "●" }
+#pullLayers { margin-top: 10px; color: var(--muted); font-size: 13px }
+#pullLayers summary { cursor: pointer }
+#layerRows { list-style: none; margin: 8px 0 0; padding: 0; max-height: 240px; overflow: auto }
+#layerRows li { display: grid; grid-template-columns: 13ch 9ch minmax(40px, 1fr) 17ch; gap: 12px; align-items: center; padding: 3px 0; font-variant-numeric: tabular-nums }
+#layerRows progress { width: 100%; height: 6px; accent-color: var(--accent) }
+#layerRows .done { color: #64dfa5 }
+#layerRows .extracting, #layerRows .copying, #layerRows .downloading { color: var(--accent) }
+#layerRows .idle { visibility: hidden }

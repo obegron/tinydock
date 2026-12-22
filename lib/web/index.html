@@ -67,8 +67,10 @@
           <span id="feedbackText" role="status"></span><span id="elapsed" aria-hidden="true"></span>
           <button id="dismiss" aria-label="Dismiss message" title="Dismiss" hidden>×</button>
         </div>
+        <ol id="pullSteps" hidden><li>Download</li><li>Copy into VM</li><li>Extract</li></ol>
         <progress id="pullBar" max="1" aria-labelledby="feedbackText" hidden></progress>
         <small id="hint" hidden></small>
+        <details id="pullLayers" hidden><summary>Layers</summary><ul id="layerRows"></ul></details>
       </div>
       <div class="table" id="containers">
         <table>
@@ -96,21 +98,33 @@
       </label>
       <div id="runOptions">
         <label>Container name<input id="runName" placeholder="Automatic" autocomplete="off" spellcheck="false"
-          pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]*" title="Letters, digits, _ . and -, starting with a letter or digit"></label>
+          pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]+" title="At least two letters, digits, _ . or -, starting with a letter or digit"></label>
         <label>Published ports<input id="runPorts" placeholder="8888:80, 8443:443" autocomplete="off" spellcheck="false"
-          pattern="\s*\d{1,5}:\d{1,5}(/(tcp|udp))?\s*(,\s*\d{1,5}:\d{1,5}(/(tcp|udp))?\s*)*" title="host:container pairs separated by commas, such as 8888:80">
+          title="host:container pairs separated by commas, such as 8888:80">
           <small id="exposed">Enter host:container pairs separated by commas.</small>
         </label>
         <label>Environment<textarea id="runEnv" rows="3" placeholder="POSTGRES_PASSWORD=secret" spellcheck="false"></textarea>
           <small>One NAME=value per line. Many images need some, for example PostgreSQL needs POSTGRES_PASSWORD.</small>
         </label>
-        <label>Command<input id="runCommand" placeholder="Use image default" autocomplete="off" spellcheck="false">
-          <small>Optional. Arguments are split on spaces without shell quoting, so quoted arguments are not supported.</small>
+        <label>Command<textarea id="runCommand" rows="1" placeholder="Use image default" spellcheck="false"></textarea>
+          <small>Optional. Quote arguments with spaces: sh -c 'echo hello; sleep 60'</small>
         </label>
+        <label class="check"><input type="checkbox" id="privileged" aria-describedby="privilegedHelp">Privileged</label>
+        <small id="privilegedHelp">Full access to the VM, including its devices and any --share folder. Some images need it, for example Db2 and Docker-in-Docker.</small>
+        <details id="advanced">
+          <summary>Advanced: capabilities<span id="advancedSummary"></span></summary>
+          <fieldset id="capabilities">
+            <label>Add capabilities<input id="capAdd" placeholder="IPC_LOCK, SYS_NICE" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
+            <div id="capChips" role="group" aria-label="Common capabilities"></div>
+            <label>Drop capabilities<input id="capDrop" placeholder="None" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
+            <small id="capHelp">Finer control than Privileged. Names work with or without CAP_, and ALL means every capability.</small>
+          </fieldset>
+        </details>
+        <p id="keptNote" hidden></p>
       </div>
       <div id="removeNote">Remove this local tag or untagged image? Docker may refuse if a container still uses it.</div>
-      <div id="dialogError" role="alert" hidden></div>
       <div class="dialogActions">
+      <div id="dialogError" role="alert" hidden></div>
         <button type="button" id="cancelImage">Cancel</button>
         <button type="submit" id="submitImage"></button>
       </div>

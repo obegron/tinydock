@@ -165,10 +165,11 @@ sizes, and the containers that use it. **Pull image** accepts a repository
 with an optional tag (default `latest`). **Update** pulls the selected tag
 again. Pulls use the launcher's Docker proxy
 and don't replace existing containers. The dashboard doesn't send registry
-credentials. A progress bar follows the download by bytes and layers. With
-fast pull, the import into the VM (`docker load`) reports no progress of its
-own, so the bar moves with an elapsed time instead. For `nginx:alpine` this
-step took about 15 s of a 17 s pull.
+credentials. With fast pull, the page shows three steps: the download on the
+host, the copy into the VM and the extraction there. Each has a bar in bytes
+and an estimate of the time left. Open **Layers** to follow every layer.
+Extraction speed depends on the number of files, so the estimate can jump.
+`docker pull` in a terminal shows the same steps per layer.
 
 **Run** starts a new container in the background. For example, choose
 `nginx:latest`, enter `8888:80` for published ports, and leave the command
@@ -177,10 +178,23 @@ commas, such as `8888:80, 5353:53/udp`. The dialog suggests ports from the
 image's exposed ports. Enter environment variables one `NAME=value` per line.
 PostgreSQL, for example, needs `POSTGRES_PASSWORD` (or
 `POSTGRES_HOST_AUTH_METHOD=trust` for a throwaway database). The optional
-command splits on whitespace without shell expansion. If Docker rejects the
-settings, the dialog stays open with the error. On success the page switches
+command accepts quoted arguments, such as `sh -c 'echo hello; sleep 60'`, but
+expands no variables. **Privileged** gives the container full access to the
+VM, including any `--share` folder. Db2 and Docker-in-Docker need it. To grant
+less, add or drop single capabilities, such as `IPC_LOCK`, under **Advanced**.
+If the container cannot start, the dialog stays open with the error and the
+unused container is removed. On success the page switches
 to **Containers** and highlights the new container. **Remove** asks for confirmation, then removes only the
 selected tag or untagged image without forcing deletion.
+
+**Duplicate** on a container opens the same form filled with its ports,
+environment variables, command and capabilities, so you can change some and
+start a new container. The original is not changed. If it is still running,
+choose other host ports or stop it first. Networks, restart policy, limits and
+named volumes are copied too. Both containers then use the same named volumes,
+so stop the original before starting a second database on its data. Files
+written inside the original container are not copied. The form shows
+environment values, including passwords, in plain text.
 
 The Terminal tab keeps the VM shell separate. Switching to it or Docker
 keeps the current container tab open. Click **×** on that tab to disconnect

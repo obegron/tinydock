@@ -249,3 +249,49 @@ test("dashboard container actions stop, start and remove only listed containers"
   const busy = await action("start");
   assert.deepEqual([busy.error, busy.text], [true, "Another container action is already running."]);
 });
+
+test("duplicating starts a new container and cleans up after a failed start", {
+  skip: !startWeb && "web dependencies omitted", timeout: 10000,
+}, async t => {
+  const id = "6".repeat(64), created = "7".repeat(64), calls = [];
+  let conflict = true;
+  const engine = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    calls.push([req.method, req.url, body && JSON.parse(body)]);
+    if (req.url === `/containers/${id}/json`) return res.end(JSON.stringify({ Id: id, Name: "/web", Image: "sha256:1", State: { Running: true },
+      Config: { Image: "nginx", Env: ["A=1"], Cmd: null }, HostConfig: { PortBindings: { "80/tcp": [{ HostPort: "8080" }] } } }));
+    if (req.url === "/images/sha256%3A1/json") return res.end(JSON.stringify({ Config: {} }));
+    if (req.url.startsWith("/containers/create")) return res.writeHead(201).end(JSON.stringify({ Id: created }));
+    if (req.url === `/containers/${created}/start` && conflict) return res.writeHead(500).end(JSON.stringify({ message: "driver failed (abc): Bind for 0.0.0.0:8080 failed: port is already allocated" }));
+    res.writeHead(204).end();
+  });
+  engine.listen(0, "127.0.0.1");
+  await once(engine, "listening");
+  t.after(() => engine.close());
+  const web = await startWeb({ vm: new EventEmitter(), docker: true, mem: 512 });
+  t.after(() => web.close());
+  web.setDockerPort(engine.address().port, null, null);
+  const url = new URL(web.url);
+  const ws = new WebSocket(`ws://${url.host}/console`, url.hash.slice(1), { origin: url.origin });
+  t.after(() => ws.terminate());
+  await once(ws, "message");
+  async function ask(message) {
+    ws.send(JSON.stringify(message));
+    return JSON.parse((await once(ws, "message"))[0]);
+  }
+  const { settings } = await ask({ type: "settings", id });
+  assert.deepEqual([settings.name, settings.ports, settings.env], ["web", "8080:80", "A=1"]);
+  const form = { type: "container", action: "duplicate", id, ...settings, name: "web-2", privileged: true };
+  const failed = await ask(form);
+  assert.deepEqual([failed.error, failed.text], [true, "Host port 8080 is already in use. Choose another host port."]);
+  assert.deepEqual(calls.at(-1).slice(0, 2), ["DELETE", `/containers/${created}?v=true&force=true`]);
+  conflict = false;
+  const ok = await ask(form);
+  assert.deepEqual([ok.error, ok.container, ok.text], [false, created, "Started web-2 with the settings of web"]);
+  const create = calls.findLast(c => c[1].startsWith("/containers/create"));
+  assert.equal(create[1], "/containers/create?name=web-2");
+  assert.equal(create[2].HostConfig.Privileged, true);
+  assert.ok(!calls.some(c => c[0] !== "GET" && c[1].includes(id)), "the original is never changed");
+  assert.match((await ask({ type: "settings", id: "../x" })).error, /Invalid container ID/);
+});

@@ -3,7 +3,7 @@ import test from "node:test";
 
 let parseEnv;
 try {
-  ({ parseEnv } = await import("../lib/web/images.mjs"));
+  ({ parseEnv } = await import("../lib/web/settings.mjs"));
 } catch (error) {
   if (error.code !== "MODULE_NOT_FOUND" && error.code !== "ERR_MODULE_NOT_FOUND") throw error;
 }
