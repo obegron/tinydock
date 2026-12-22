@@ -49,9 +49,12 @@ test("a host command during a save uses the VM's Docker and must succeed", async
   const seen = JSON.parse(fs.readFileSync(out, "utf8"));
   assert.equal(seen.DOCKER_HOST, context.dockerHost);
   assert.equal(seen.TESTCONTAINERS_REUSE_ENABLE, "true");
+  assert.equal(seen.TESTCONTAINERS_RYUK_DISABLED, "true");
   assert.match(seen.TESTCONTAINERS_DOCKER_CLIENT_STRATEGY, /EnvironmentAndSystemProperty/);
   assert.equal(seen.DOCKER_CONTEXT, undefined);
   assert.equal(seen.TESTCONTAINERS_HOST_OVERRIDE, undefined);
+  await hostCommand([process.execPath, "-e", script], { env: { ...env, TESTCONTAINERS_RYUK_DISABLED: "false" } })(context);
+  assert.equal(JSON.parse(fs.readFileSync(out, "utf8")).TESTCONTAINERS_RYUK_DISABLED, "false");
   await assert.rejects(hostCommand([process.execPath, "-e", "process.exit(3)"], { env })(context), /exit code 3/);
   const reason = new Error("cancelled");
   await assert.rejects(hostCommand([process.execPath, "-e", "setTimeout(() => {}, 60000)"], { env })(

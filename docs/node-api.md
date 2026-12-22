@@ -402,13 +402,19 @@ other settings is started as usual. Both commands set
 reuse. Each run starts from the saved data, so tests do not see each other's
 changes.
 
+What the command did while saving is part of that data. If the test creates a
+topic or table with a fixed name, it already exists in later runs. Use a unique
+name, or save with a command that only starts the containers.
+
 With Testcontainers for Java 1.20.1, RabbitMQ took 233 s to start in the VM
 and 1.3 s from the snapshot, in each of three runs.
 
 From Node.js, pass `prepare: async ({ dockerHost, exec, signal }) => { ... }`
 to `save`. Close your connections to the containers before it returns.
 
-The runner leaves Ryuk enabled by default. Missing images, including Ryuk,
+The runner turns Ryuk off, because the VM is thrown away with everything a test
+leaves behind, and Ryuk takes about 8 s to start in it. Set
+`TESTCONTAINERS_RYUK_DISABLED=false` to keep it. Missing images
 are pulled inside the guest and need registry access. Host bind mounts refer
 to paths in the guest. The integration probe preloads Ryuk and builds a
 small TCP echo image from the guest's own BusyBox. From the repository,
