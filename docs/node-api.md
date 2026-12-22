@@ -178,6 +178,11 @@ ignored. A timeout identifies the phase, duration and last valid setup
 marker. **Keep secrets out of markers.** Timing records exclude command
 text and captured output. Ordinary command output and errors are separate.
 
+`onSetupOutput(text)` receives the setup's output about once a second while
+it runs. The resolved `output` still holds all of it. `snapshot save` prints
+it to stderr. After a timeout, the error's `output` and message hold the last
+part. The output can contain secrets that the setup prints.
+
 ## Docker guests
 
 New Docker snapshots boot Linux with `init_on_free=1`. The kernel clears
