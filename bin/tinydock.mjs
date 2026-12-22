@@ -31,7 +31,7 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
   --disk-driver NAME    virtio (default) or nbd. The same disk image works with both.
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory to show in the guest at /mnt/host
-  --mem MIB             guest RAM in MiB (default 1536, max 3072)
+  --mem MIB             guest RAM in MiB (default 1536, max 8192)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    host address for the Docker API and forwarded ports (default 127.0.0.1)
   --port-range A-B      guest ephemeral range Docker picks published ports from (default 20000-29999)
@@ -117,6 +117,19 @@ const tty = attach && process.stdin.isTTY;
 // Status lines go to stderr; with a raw console they need \r\n.
 const say = (msg) => process.stderr.write(opt.web ? `[tinydock] ${msg}\n` : `\r\x1b[2m[tinydock]\x1b[0m ${msg}\r\n`);
 const log = opt.verbose ? say : () => {};
+const mem = Number(opt.mem);
+if (!Number.isInteger(mem) || mem < 64 || mem > MAX_GUEST_MEM) {
+  say(`--mem must be a whole number of MiB from 64 to ${MAX_GUEST_MEM}`);
+  process.exit(2);
+}
+// The guest takes host memory as it uses its RAM, and Linux caches files in it.
+const hostMem = Math.floor(os.totalmem() / 2 ** 20), freeMem = Math.floor(os.freemem() / 2 ** 20);
+if (mem > hostMem) {
+  say(`--mem ${mem} is more than this computer's ${hostMem} MiB of RAM`);
+  process.exit(2);
+}
+if (mem > freeMem) say(`warning: --mem ${mem}, but only ${freeMem} MiB of RAM is available on this computer`);
+
 useEnvProxy(process.env, { say, log });
 
 let distDir, bochsDir;
@@ -134,11 +147,6 @@ try {
   process.exit(1);
 }
 
-const mem = Number(opt.mem);
-if (!Number.isInteger(mem) || mem < 64 || mem > MAX_GUEST_MEM) {
-  say(`--mem must be a whole number of MiB from 64 to ${MAX_GUEST_MEM}`);
-  process.exit(2);
-}
 let shareDir = null;
 if (opt.share) {
   shareDir = path.resolve(opt.share);
