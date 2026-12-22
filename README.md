@@ -169,7 +169,9 @@ credentials. With fast pull, the page shows three steps: the download on the
 host, the copy into the VM and the extraction there. Each has a bar in bytes
 and an estimate of the time left. Open **Layers** to follow every layer.
 Extraction speed depends on the number of files, so the estimate can jump.
-`docker pull` in a terminal shows the same steps per layer.
+`docker pull` in a terminal shows the same steps per layer. The page also
+follows pulls made by other clients, such as `docker run` or Testcontainers.
+Ctrl-C cancels a pull; an import that has begun in the VM still completes.
 
 **Run** starts a new container in the background. For example, choose
 `nginx:latest`, enter `8888:80` for published ports, and leave the command
@@ -189,12 +191,15 @@ selected tag or untagged image without forcing deletion.
 
 **Duplicate** on a container opens the same form filled with its ports,
 environment variables, command and capabilities, so you can change some and
-start a new container. The original is not changed. If it is still running,
-choose other host ports or stop it first. Networks, restart policy, limits and
+start a new container. The original is not changed. Host ports that are in
+use move to the next free port. Networks, restart policy, limits and
 named volumes are copied too. Both containers then use the same named volumes,
 so stop the original before starting a second database on its data. Files
 written inside the original container are not copied. The form shows
 environment values, including passwords, in plain text.
+
+If a container exits right after starting, the page says so and offers its
+logs. Press Ctrl+F6 to move the keyboard focus out of a terminal.
 
 The Terminal tab keeps the VM shell separate. Switching to it or Docker
 keeps the current container tab open. Click **×** on that tab to disconnect
@@ -334,6 +339,11 @@ Set `DOCKER_HOST=tcp://127.0.0.1:2375`; nothing else is needed. Published ports
 (including Ryuk's) are forwarded on the same port number on 127.0.0.1 as soon as
 a container starts, and removed when it stops. Tested with the Node
 `testcontainers` package (Redis, `PING` → `PONG`).
+
+A container does not start if one of its published ports is in use by another
+program on this computer, or needs administrator rights (below 1024 on Linux).
+The error names the port. `--no-autoforward` turns this check off along with
+the forwarding.
 
 On the development branch, you can run a test suite against a fresh copy
 of a saved Docker guest. The command after `--` runs on the host. The VM

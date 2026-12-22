@@ -65,6 +65,7 @@
       <div id="feedback" hidden>
         <div class="line">
           <span id="feedbackText" role="status"></span><span id="elapsed" aria-hidden="true"></span>
+          <button id="feedbackLogs" hidden>Show logs</button>
           <button id="dismiss" aria-label="Dismiss message" title="Dismiss" hidden>×</button>
         </div>
         <ol id="pullSteps" hidden><li>Download</li><li>Copy into VM</li><li>Extract</li></ol>
@@ -140,6 +141,6 @@
       </div>
     </form>
   </dialog>
-  <footer><strong>tinydock</strong><span id="state" role="status">Connecting…</span><span id="activity"></span><span id="size"></span></footer>
+  <footer><strong>tinydock</strong><span id="state" role="status">Connecting…</span><span id="activity"></span><span id="keys">Ctrl+F6 leaves the terminal</span><span id="size"></span></footer>
 </body>
 </html>

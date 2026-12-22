@@ -243,3 +243,7 @@ dialog label.check input { width: 17px; height: 17px; margin: 0; accent-color: v
 #layerRows .done { color: #64dfa5 }
 #layerRows .extracting, #layerRows .copying, #layerRows .downloading { color: var(--accent) }
 #layerRows .idle { visibility: hidden }
+
+.portError { color: #ff9a9a; font: 12px "Segoe UI", system-ui, sans-serif; white-space: normal; max-width: 28ch }
+#feedbackLogs { color: var(--accent); background: #28313c; padding: 4px 10px; margin-left: 10px; flex-shrink: 0 }
+@media (max-width: 640px) { #keys { display: none } }

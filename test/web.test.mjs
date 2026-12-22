@@ -261,6 +261,7 @@ test("duplicating starts a new container and cleans up after a failed start", {
     calls.push([req.method, req.url, body && JSON.parse(body)]);
     if (req.url === `/containers/${id}/json`) return res.end(JSON.stringify({ Id: id, Name: "/web", Image: "sha256:1", State: { Running: true },
       Config: { Image: "nginx", Env: ["A=1"], Cmd: null }, HostConfig: { PortBindings: { "80/tcp": [{ HostPort: "8080" }] } } }));
+    if (req.url === "/containers/json") return res.end(JSON.stringify([{ Id: id, Ports: [{ PublicPort: 8080, Type: "tcp" }] }]));
     if (req.url === "/images/sha256%3A1/json") return res.end(JSON.stringify({ Config: {} }));
     if (req.url.startsWith("/containers/create")) return res.writeHead(201).end(JSON.stringify({ Id: created }));
     if (req.url === `/containers/${created}/start` && conflict) return res.writeHead(500).end(JSON.stringify({ message: "driver failed (abc): Bind for 0.0.0.0:8080 failed: port is already allocated" }));
@@ -281,7 +282,8 @@ test("duplicating starts a new container and cleans up after a failed start", {
     return JSON.parse((await once(ws, "message"))[0]);
   }
   const { settings } = await ask({ type: "settings", id });
-  assert.deepEqual([settings.name, settings.ports, settings.env], ["web", "8080:80", "A=1"]);
+  assert.deepEqual([settings.name, settings.ports, settings.env], ["web", "8081:80", "A=1"], "the running original keeps 8080");
+  assert.deepEqual(settings.moved, [{ from: 8080, to: 8081 }]);
   const form = { type: "container", action: "duplicate", id, ...settings, name: "web-2", privileged: true };
   const failed = await ask(form);
   assert.deepEqual([failed.error, failed.text], [true, "Host port 8080 is already in use. Choose another host port."]);

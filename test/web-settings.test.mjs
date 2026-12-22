@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyBody, formatCommand, formatPorts, parseCapabilities, parseCommand, parseEnv, parsePorts, readSettings, runBody } from "../lib/web/settings.mjs";
+import { copyBody, formatCommand, formatPorts, freePorts, parseCapabilities, parseCommand, parseEnv, parsePorts, readSettings, runBody } from "../lib/web/settings.mjs";
 
 test("commands keep quoted arguments and survive a round trip", () => {
   assert.deepEqual(parseCommand(`sh -c 'echo "a b"; sleep 60' --x="1 2" a\\ b ''`), ["sh", "-c", 'echo "a b"; sleep 60', "--x=1 2", "a b", ""]);
@@ -72,4 +72,12 @@ test("a custom entrypoint keeps the image's command, and a missing image keeps e
   const orphan = readSettings(container, null);
   assert.equal(orphan.command, "run");
   assert.match(orphan.env, /PATH=\/bin/);
+});
+
+test("host ports in use move to the next free one", async () => {
+  const taken = new Set(["5432/tcp", "5433/tcp", "80/tcp"]);
+  const { bindings, moved } = await freePorts({ "5432/tcp": [{ HostPort: "5432" }], "1/tcp": [{ HostPort: "5434" }], "80/tcp": [{ HostIp: "", HostPort: "80" }],
+    "53/udp": [{ HostPort: "80" }], "9/tcp": [{ HostPort: "" }] }, async (p, proto) => taken.has(`${p}/${proto}`));
+  assert.equal(formatPorts(bindings), "5434:5432, 5435:1, 8080:80, 80:53/udp, 9");
+  assert.deepEqual(moved, [{ from: 5432, to: 5434 }, { from: 5434, to: 5435 }, { from: 80, to: 8080 }]);
 });
