@@ -19,7 +19,7 @@ docker compose up -d
 - `--web` or `--app` opens the dashboard. It shows all containers with their
   VM, the load of each VM, and a terminal for each VM.
 - `--verbose` shows which VM each container gets.
-- It needs a VM image built from this version (`./build.sh rootfs`).
+- It needs the VM image from v0.3.7 or later.
 
 ## How it works
 
