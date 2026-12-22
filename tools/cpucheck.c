@@ -326,6 +326,29 @@ static void self_modifying(void) {
     munmap(code, 4096);
 }
 
+// The stack is in the second page of a jump that crosses pages, and a push
+// changes that jump. Nothing else runs in the second page, as decoding there
+// would make the emulator look at the page again.
+static void push_over_code(void) {
+    for (int n = 0; n < 50; n++) {
+        uint8_t *page = mmap(NULL, 8192, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (page == MAP_FAILED) { perror("mmap"); exit(2); }
+        static const uint8_t code[] = {0xb8, 1, 0, 0, 0, 0xc3, 0, 0, 0xb8, 2, 0, 0, 0, 0xc3}; // mov $1, %eax; ret; ...
+        memcpy(page, code, sizeof code);
+        page[4095] = 0xe9;                                                                  // jmp page
+        int32_t delta = -4100;
+        memcpy(page + 4096, &delta, 4);
+        uint64_t top = (uint64_t)page + 4096 + 2048, first, second;
+        __asm__ volatile("mov %%rsp, %%r12\n\tmov %[top], %%rsp\n\tpush %%rax\n\tpop %%rax\n\tcall *%[code]\n\tmov %%rax, %[first]\n\t"
+            "lea -2040(%[top]), %%rsp\n\tpush %[change]\n\tmov %[top], %%rsp\n\tcall *%[code]\n\tmov %%r12, %%rsp"
+            : [first] "=&r"(first), "=&a"(second)
+            : [top] "r"(top), [code] "r"(page + 4095), [change] "r"((uint64_t)(uint32_t)(delta + 8)) : "r12", "memory", "cc");
+        expect("code before push", n, first, 1);
+        expect("code after push", n, second, 2);
+        munmap(page, 8192);
+    }
+}
+
 static void fetch_faults(void) {
     struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_NODEFER}, before;
     sigaction(SIGSEGV, &action, &before);
@@ -356,7 +379,7 @@ static void fetch_faults(void) {
 
 // ---- a digest over many results, for comparison with a real CPU.
 // The operands mix random values with the edges of each width.
-static uint64_t state = 88172645463325252ull, digests[5];
+static uint64_t state = 88172645463325252ull, digests[6];
 static uint64_t rnd(void) {
     state ^= state << 13; state ^= state >> 7; state ^= state << 17;
     return state;
@@ -525,7 +548,203 @@ static void vector_round(void) {
     mix256(_mm256_castsi128_si256(_mm_clmulepi64_si128(x, y, 0x01)));
 }
 
-int main(void) {
+// Random sequences of the most common instructions. The emulator groups their
+// bookkeeping, so what counts is the state in between: at a fault, at a jump, at
+// a single step, and when an instruction changes one further on. A sequence runs
+// at the same address here and in the guest and ends in a signal, whose handler
+// adds all registers and flags to the digest.
+enum { SEQ_PAGE = 4096, SEQ_CODE = 2 * SEQ_PAGE, SEQ_AREA = 5 * SEQ_PAGE };
+static uint8_t *seq_code, *seq_area, *seq_at;   // area: closed, data, data, read-only, closed
+static int seq_trace, seq_pending;
+static struct { uint8_t *field; int size, after; } seq_fix[64];
+static uint8_t *seq_patch;                      // displacement of a store to code still to come
+static uint64_t seq_base, seq_index;
+uint64_t seq_regs[16], seq_flags, seq_rsp;
+uint8_t *seq_start;
+extern void seq_enter(void);
+extern char seq_leave[];
+__asm__(".text\nseq_enter:\n"
+    "push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n push %r15\n mov %rsp, seq_rsp(%rip)\n"
+    "mov seq_regs+0(%rip), %rax\n mov seq_regs+8(%rip), %rcx\n mov seq_regs+16(%rip), %rdx\n mov seq_regs+24(%rip), %rbx\n"
+    "mov seq_regs+40(%rip), %rbp\n mov seq_regs+48(%rip), %rsi\n mov seq_regs+56(%rip), %rdi\n mov seq_regs+64(%rip), %r8\n"
+    "mov seq_regs+72(%rip), %r9\n mov seq_regs+80(%rip), %r10\n mov seq_regs+88(%rip), %r11\n mov seq_regs+96(%rip), %r12\n"
+    "mov seq_regs+104(%rip), %r13\n mov seq_regs+112(%rip), %r14\n mov seq_regs+120(%rip), %r15\n"
+    "pushq seq_flags(%rip)\n popfq\n mov seq_regs+32(%rip), %rsp\n jmp *seq_start(%rip)\n"
+    "seq_leave:\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n pop %rbx\n cld\n ret\n");
+
+static void on_sequence(int sig, siginfo_t *info, void *context) {
+    static const int order[16] = {REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
+        REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
+    greg_t *r = ((ucontext_t *)context)->uc_mcontext.gregs;
+    uint64_t at = r[REG_RIP] - (uint64_t)seq_code;
+    if (sig == SIGTRAP && at >= SEQ_CODE) return;   // still in seq_enter
+    mix(5, at); mix(5, sig);
+    mix(5, r[REG_EFL] & 0x8c5);                     // not AF, which logic leaves undefined
+    for (int n = 0; n < 16; n++) mix(5, r[order[n]]);
+    if (sig == SIGSEGV) mix(5, (uint64_t)info->si_addr);
+    if (seq_trace) {
+        printf("  signal %d at %llx flags %llx:", sig, (unsigned long long)at, (unsigned long long)r[REG_EFL] & 0x8c5);
+        for (int n = 0; n < 16; n++) printf(" %llx", (unsigned long long)r[order[n]]);
+        printf("\n");
+    }
+    if (sig == SIGTRAP) return;
+    r[REG_RIP] = (greg_t)seq_leave; r[REG_RSP] = seq_rsp; r[REG_EFL] &= ~0x100;
+}
+
+static unsigned pick(unsigned n) { return (unsigned)(rnd() >> 20) % n; }
+static void put(uint64_t v, int bytes) { memcpy(seq_at, &v, bytes); seq_at += bytes; }
+static unsigned pick_reg(void) { unsigned r = pick(13); return r == 4 ? 13 : r; }   // not rsp, r14, r15
+
+// Prefix, opcode and operands. memory: 0 register, 1 load, 2 store.
+static void modrm(int wide, unsigned opcode, unsigned reg, unsigned rm, int memory, int imm_bytes, int byte_regs) {
+    unsigned rex = wide ? 8 : 0;
+    unsigned form = memory ? pick(4) : 0, scale = pick(4);
+    if (memory) rm = form == 3 ? 5 : 14;
+    if (reg > 7) rex |= 4;
+    if (rm > 7) rex |= 1;
+    if (memory && (form == 1 || form == 2)) rex |= 2;
+    if (rex || (byte_regs && pick(2))) put(0x40 | rex, 1);
+    if (opcode > 0xff) put(0x0f, 1);
+    put(opcode & 0xff, 1);
+    if (! memory) { put(0xc0 | (reg & 7) << 3 | (rm & 7), 1); return; }
+    // Mostly in the two data pages and often across them, sometimes where it faults.
+    uint64_t target = (uint64_t)seq_area + SEQ_PAGE, where = pick(40);
+    if (where == 0) target += 2 * SEQ_PAGE - pick(9);
+    else if (where == 1) target -= pick(9);
+    else if (where == 2) target += 2 * SEQ_PAGE + pick(SEQ_PAGE);
+    else if (where < 10) target += SEQ_PAGE - pick(9);
+    else target += pick(2 * SEQ_PAGE - 8);
+    if (form == 3) {
+        put((reg & 7) << 3 | 5, 1);
+        put(target - ((uint64_t)seq_at + 4 + imm_bytes), 4);
+    } else if (form == 0) {
+        put(0x80 | (reg & 7) << 3 | 6, 1); put(target - seq_base, 4);
+    } else {
+        put(0x80 | (reg & 7) << 3 | 4, 1); put(scale << 6 | 7 << 3 | 6, 1);
+        put(target - seq_base - (seq_index << scale), 4);
+    }
+}
+
+static void resolve(int all) {
+    for (int n = 0; n < seq_pending; ) {
+        if (! all && seq_fix[n].after-- > 0) { n++; continue; }
+        int64_t delta = seq_at - (seq_fix[n].field + seq_fix[n].size);
+        memcpy(seq_fix[n].field, &delta, seq_fix[n].size);
+        seq_fix[n] = seq_fix[--seq_pending];
+    }
+}
+static void later(int size) {
+    seq_fix[seq_pending].field = seq_at; seq_fix[seq_pending].size = size; seq_fix[seq_pending++].after = pick(3);
+    put(0, size);
+}
+
+static void instruction(void) {
+    static const uint8_t alu[] = {0x01, 0x29, 0x39, 0x21, 0x09, 0x31, 0x89, 0x03, 0x2b, 0x3b, 0x23, 0x0b, 0x33, 0x8b, 0x85, 0x11};
+    static const uint8_t loads[] = {0x8b, 0x8b, 0x8b, 0x3b, 0x39, 0x03, 0x2b, 0x85};
+    unsigned a = pick_reg(), b = pick_reg(), wide = pick(3) != 0, op;
+    switch (pick(24)) {
+    case 0: case 1: case 2: case 3: modrm(wide, alu[pick(sizeof alu)], a, b, 0, 0, 0); break;
+    case 4: modrm(wide, alu[pick(6)], a, a, 0, 0, 0); break;                 // xor and sub clear, test compares
+    case 5: modrm(wide, 0x81, pick(8), b, 0, 0, 0); put(rnd(), 4); break;
+    case 6: modrm(wide, 0x83, pick(8), b, 0, 0, 0); put(rnd(), 1); break;
+    case 7: modrm(wide, 0xff, pick(2), b, 0, 0, 0); break;                   // inc, dec
+    case 8: if (pick(2)) { modrm(wide, 0xf7, 0, b, 0, 0, 0); put(rnd(), 4); } else modrm(wide, 0xf7, 2 + pick(2), b, 0, 0, 0); break;
+    case 9:                                                                  // mov immediate, maybe changed by a store before it
+        if (pick(3) == 0) { modrm(1, 0xc7, 0, b, 0, 0, 0); put(rnd(), 4); break; }
+        wide = pick(2);
+        put(0x40 | (wide ? 8 : 0) | b >> 3, 1); put(0xb8 | (b & 7), 1);
+        if (seq_patch) { int32_t delta = seq_at - (seq_patch + 8); memcpy(seq_patch, &delta, 4); seq_patch = NULL; }
+        put(rnd(), wide ? 8 : 4); break;
+    case 10:                                                                 // shift; OF is undefined unless by one
+        op = 4 + pick(3); if (op == 6) op = 7;
+        if (pick(3) == 0) { modrm(wide, 0xd1, op, b, 0, 0, 0); break; }
+        if (pick(2)) modrm(wide, 0xd3, op, b, 0, 0, 0);
+        else { modrm(wide, 0xc1, op, b, 0, 0, 0); put(rnd(), 1); }
+        if (pick(2)) modrm(1, 0x142 + pick(2), a, b, 0, 0, 0);
+        modrm(1, 0x39, pick_reg(), a, 0, 0, 0); break;
+    case 11: { static const unsigned x[] = {0x1b6, 0x1b7, 0x1be, 0x1bf, 0x63}; op = x[pick(5)];
+        modrm(op == 0x63 || wide, op, a, op == 0x63 || a > 7 ? b : pick(8), 0, 0, 1); break; }
+    case 12: modrm(0, 0x84, pick(8), pick(8), 0, 0, 1); break;               // with ah..bh or spl..dil
+    case 13: modrm(wide, 0x140 + pick(16), a, b, 0, 0, 0); break;
+    case 14: put(0x40 | (wide ? 8 : 0) | (a >> 3) << 2 | (b >> 3) << 1, 1);  // lea with any index, or RIP
+        put(0x8d, 1);
+        if (pick(4) == 0) put((a & 7) << 3 | 5, 1); else { put(0x80 | (a & 7) << 3 | 4, 1); put(pick(4) << 6 | (b & 7) << 3 | pick(8), 1); }
+        put(rnd(), 4); break;
+    case 15: case 16: modrm(wide, loads[pick(sizeof loads)], a, 0, 1, 0, 0); break;
+    case 17: op = pick(4);
+        if (op == 0) modrm(pick(2), 0x1b6, a, 0, 1, 0, 0);
+        else if (op == 1) modrm(1, 0x63, a, 0, 1, 0, 0);
+        else if (op == 2) { modrm(wide, 0x81, 7, 0, 1, 4, 0); put(rnd(), 4); }
+        else { if (pick(2)) modrm(0, 0x80, 7, 0, 1, 1, 0); else modrm(0, 0xf6, 0, 0, 1, 1, 0); put(rnd(), 1); }
+        break;
+    case 18: case 19: op = pick(5);
+        if (op < 2) modrm(wide, 0x89, a, 0, 2, 0, 0);
+        else if (op == 2) { modrm(wide, 0xc7, 0, 0, 2, 4, 0); put(rnd(), 4); }
+        else if (op == 3) modrm(0, 0x88, pick(8), 0, 2, 0, 1);
+        else { modrm(0, 0xc6, 0, 0, 2, 1, 0); put(rnd(), 1); }
+        break;
+    case 20: if (pick(9) == 0) { put(0x54, 1); break; }                      // push rsp
+        if (b > 7) put(0x41, 1);
+        put((pick(2) ? 0x50 : 0x58) | (b & 7), 1); break;
+    case 21: case 22: op = pick(16);
+        if (pick(2)) { put(0x70 | op, 1); later(1); } else { put(0x0f, 1); put(0x80 | op, 1); later(4); }
+        break;
+    default: op = pick(5);
+        if (op == 0) { put(0xeb, 1); later(1); }
+        else if (op == 1) { put(0xe8, 1); later(4); }
+        else if (op == 2) {                                                  // lea, push and return to it
+            put(0x40 | 8 | (a >> 3) << 2, 1); put(0x8d, 1); put((a & 7) << 3 | 5, 1); later(4);
+            if (a > 7) put(0x41, 1);
+            put(0x50 | (a & 7), 1);
+            if (pick(2)) put(0xc3, 1); else { put(0xc2, 1); put(8 * pick(4), 2); }
+        } else if (! seq_patch) { put(0xc7, 1); put(0x05, 1); seq_patch = seq_at; put(0, 4); put(rnd(), 4); }
+    }
+}
+
+static void random_sequences(int count, int only) {
+    static uint8_t stack[65536];
+    stack_t alternate = {.ss_sp = stack, .ss_size = sizeof stack}, old_stack;
+    struct sigaction action = {.sa_sigaction = on_sequence, .sa_flags = SA_SIGINFO | SA_ONSTACK}, old[3];
+    seq_code = mmap((void *)0x200000000ull, SEQ_CODE + SEQ_AREA, PROT_READ | PROT_WRITE | PROT_EXEC,
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (seq_code == MAP_FAILED) { perror("mmap"); exit(2); }
+    seq_area = seq_code + SEQ_CODE;
+    for (int i = 0; i < SEQ_AREA; i++) seq_area[i] = (uint8_t)rnd();
+    mprotect(seq_area, SEQ_PAGE, PROT_NONE);
+    mprotect(seq_area + 3 * SEQ_PAGE, SEQ_PAGE, PROT_READ);
+    mprotect(seq_area + 4 * SEQ_PAGE, SEQ_PAGE, PROT_NONE);
+    sigaltstack(&alternate, &old_stack);
+    sigaction(SIGSEGV, &action, &old[0]); sigaction(SIGILL, &action, &old[1]); sigaction(SIGTRAP, &action, &old[2]);
+    for (int n = 0; n < count; n++) {
+        // Anywhere in the first page, and into the second.
+        seq_start = seq_at = seq_code + pick(SEQ_PAGE);
+        seq_base = (uint64_t)seq_area + pick(3 * SEQ_PAGE); seq_index = pick(200);
+        seq_pending = 0; seq_patch = NULL;
+        for (int k = 4 + pick(50); k > 0; k--) { resolve(0); instruction(); }
+        if (seq_patch) { int32_t delta = seq_area + SEQ_PAGE - (seq_patch + 8); memcpy(seq_patch, &delta, 4); }
+        resolve(1);
+        put(0x0b0f, 2);                                                      // ud2
+        seq_trace = n == only;
+        if (seq_trace) { printf("sequence %d:", n); for (uint8_t *c = seq_start; c < seq_at; c++) printf(" %02x", *c); printf("\n"); }
+        // Again with other values, for links between decoded traces, and some step by step.
+        for (int run = 0; run < (n % 8 ? 3 : 4); run++) {
+            for (int r = 0; r < 16; r++) seq_regs[r] = operand();
+            seq_regs[4] = (uint64_t)seq_area + (pick(8) ? 2 : 1) * SEQ_PAGE + (pick(3) ? 8 * pick(200) : pick(64));
+            seq_regs[14] = seq_base; seq_regs[15] = seq_index;
+            seq_flags = 0x202 | (rnd() & 0x8d5) | (run == 3 ? 0x100 : 0);
+            seq_enter();
+        }
+        if (n % 16 == 0) for (uint64_t *m = (uint64_t *)(seq_area + SEQ_PAGE); m < (uint64_t *)(seq_area + 3 * SEQ_PAGE); m++) mix(5, *m);
+        if (only == -2) printf("sequence %d %016llx\n", n, (unsigned long long)digests[5]);
+    }
+    sigaction(SIGSEGV, &old[0], NULL); sigaction(SIGILL, &old[1], NULL); sigaction(SIGTRAP, &old[2], NULL);
+    sigaltstack(&old_stack, NULL);
+    munmap(seq_code, SEQ_CODE + SEQ_AREA);
+}
+
+int main(int argc, char **argv) {
+    // To find a difference: "all" prints a digest after each sequence, a number shows that one.
+    if (argc > 1) { random_sequences(20000, strcmp(argv[1], "all") ? atoi(argv[1]) : -2); return 0; }
     static const uint64_t values[] = {0x8000000000000001ull, 0xfedcba9876543210ull, 0x7fffffffffffffffull};
     static const uint64_t counts[] = {0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 1ull << 32, ~0ull};
     for (unsigned v = 0; v < 3; v++) {
@@ -543,6 +762,7 @@ int main(void) {
     fetch_faults();
     single_steps();
     self_modifying();
+    push_over_code();
     for (int i = 0; i < 200000; i++) integer_round();
     for (int i = 0; i < 100000; i++) bit_round();
     uint8_t *area = mmap(NULL, 6 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -550,9 +770,12 @@ int main(void) {
     for (int i = 0; i < 6 * 4096; i++) area[i] = (uint8_t)rnd();
     for (int i = 0; i < 50000; i++) memory_round(area);
     for (int i = 0; i < 20000; i++) vector_round();
+    state = 88172645463325252ull;
+    random_sequences(20000, -1);
     // tools/cpu-correctness.mjs compares this line with the host's.
-    printf("digest mul/div %016llx crc32 %016llx vector %016llx bits %016llx memory %016llx\n", (unsigned long long)digests[0],
-           (unsigned long long)digests[1], (unsigned long long)digests[2], (unsigned long long)digests[3], (unsigned long long)digests[4]);
+    printf("digest mul/div %016llx crc32 %016llx vector %016llx bits %016llx memory %016llx sequences %016llx\n", (unsigned long long)digests[0],
+           (unsigned long long)digests[1], (unsigned long long)digests[2], (unsigned long long)digests[3], (unsigned long long)digests[4],
+           (unsigned long long)digests[5]);
     printf("%u of %u checks failed\n", failures, checks);
     return failures != 0;
 }
