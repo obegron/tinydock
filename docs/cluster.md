@@ -1,18 +1,37 @@
 # Several VMs as one Docker (experimental)
 
-A VM has one CPU. `lib/cluster` joins several VMs in a Docker swarm, saves
-them together and restores them behind one Docker API. There is no command for
-it yet.
+A VM has one CPU core. `tinydock cluster` runs several VMs behind one Docker
+API, so containers that are busy at the same time run faster:
 
-- `saveCluster(dir, { dist, nodes, mem, pull, prepare })` boots the VMs, joins
-  them, pulls the images into each and saves them.
-- `restoreCluster(dir, { dist, bind })` returns `{ dockerHost, close }`.
+```sh
+tinydock cluster                          # two VMs, data in RAM
+tinydock cluster --nodes 3 --disk ./data  # three VMs that keep their data
+export DOCKER_HOST=tcp://127.0.0.1:2375
+docker compose up -d
+```
 
-The proxy (`lib/cluster/proxy.mjs`) puts each new container on the VM with the
-fewest. Containers that share a volume or a network namespace stay together,
-and containers with a bind mount go to the first VM. Networks become
-attachable overlay networks. An image that only one VM has is copied when a
-container needs it on another.
+- Without `--disk` or `--share`, the first start prepares a snapshot in
+  `~/.cache/tinydock/cluster` (about 45 s). Later starts take about 2 s.
+- With `--disk DIR` or `--share DIR` the VMs boot, which takes about 33 s.
+  `DIR` for `--disk` holds one image per VM. Images, containers, volumes and
+  networks are still there after a restart. A cluster can grow with `--nodes`,
+  but not shrink. Keep the images together: they belong to one cluster.
+- `--verbose` shows which VM each container gets.
+- It needs a VM image built from this version (`./build.sh rootfs`).
+
+## How it works
+
+The VMs are nodes of a Docker swarm on one relay. A proxy
+(`lib/cluster/proxy.mjs`) puts each new container on the VM with the fewest.
+
+- Containers that share a volume or a network namespace stay together. A
+  volume exists on one VM. A new one gets its place with its first container.
+- Containers that mount a path from inside the VM go to the first VM. The
+  folder from `--share` is at `/mnt/host` on all of them.
+- Networks become attachable overlay networks, which reach across the VMs.
+- Pulled images go to every VM. Others are copied when a container needs them.
+
+## Results
 
 Measured 2026-12-22 with 3 GiB VMs, one run each, with both sizes running at
 the same time:
@@ -24,9 +43,14 @@ the same time:
 | The same, one request at a time | 1.16/s | 1.42/s |
 | The same project, until healthy | 92 s | 89 s |
 
-Not done: the dashboard, disks, host folders on other VMs, containers that
-reach each other through published ports or the default bridge network, and
-checks that two containers do not publish the same port on different VMs.
+## Limits
+
+- One container never uses more than one core.
+- Containers on Docker's default `bridge` network cannot reach each other
+  across VMs. Compose makes its own network, so this affects plain `docker run`.
+- A container that mounts `/var/run/docker.sock` sees only the first VM.
+- `docker service` and `docker stack` are not supported: the kernel has no IPVS.
+- There is no dashboard and no console.
 
 `vendor/rootlessrelay` is a copy of rootlessRelay with one change: a VM gets
 the free address it asks for. Replace it with the npm package once a release

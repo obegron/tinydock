@@ -496,6 +496,12 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 - `TINYDOCK_BOCHS_DIR=DIR` selects a local Bochs build such as
   `tinydock/out` in the tinydock-bochs checkout.
 
+## Several VMs as one Docker
+
+A VM has one CPU core. `tinydock cluster` runs several VMs behind one Docker API,
+which helps when several containers are busy at once. See the
+[cluster guide](docs/cluster.md). Experimental.
+
 ## Experimental VM snapshots
 
 Run `tinydock` once to cache the VM image and emulator, then exit the guest.

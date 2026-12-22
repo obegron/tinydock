@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { dockerClient } from "../lib/docker-proxy.mjs";
+import { clusterDisks } from "../lib/cluster/cluster.mjs";
 import { startClusterProxy } from "../lib/cluster/proxy.mjs";
 
 // Enough of a Docker API to see what each VM was asked to do.
 async function fakeDocker(t, number, containers = []) {
-  const created = [], seen = [], images = new Set(["app"]);
+  const created = [], seen = [], images = new Set(["app"]), volumes = new Map();
   const server = http.createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -17,14 +21,16 @@ async function fakeDocker(t, number, containers = []) {
     if (target === "POST /containers/create") {
       const name = new URL(req.url, "http://x").searchParams.get("name"), Id = `${number}-${name}`;
       created.push({ name, ...JSON.parse(text) });
-      containers.push({ Id, Names: ["/" + name], Created: containers.length, Mounts: [] });
+      containers.push({ Id, Names: ["/" + name], Created: containers.length, HostConfig: created.at(-1).HostConfig });
       return reply(201, { Id });
     }
     const [, kind, id, action] = pathname.split("/");
     if (kind === "containers") {
       const found = containers.find(({ Id, Names }) => Id === id || Names[0] === "/" + id);
       if (!found) return reply(404, { message: "No such container" });
-      return action === "exec" ? reply(201, { Id: "exec" + number }) : reply(200, { Id: found.Id, vm: number });
+      if (req.method === "DELETE") { containers.splice(containers.indexOf(found), 1); return reply(204); }
+      if (action === "start") return reply(204);
+      return action === "exec" ? reply(201, { Id: "exec" + number }) : reply(200, { Id: found.Id, vm: number, HostConfig: found.HostConfig });
     }
     if (kind === "exec") return reply(200, { vm: number });
     if (kind === "images") {
@@ -33,17 +39,26 @@ async function fakeDocker(t, number, containers = []) {
       return action === "get" ? res.end(id) : reply(200, { Id: id });
     }
     if (target === "POST /networks/create") return reply(201, JSON.parse(text));
-    if (kind === "volumes") return req.method === "DELETE" ? reply(204) : reply(201, { Name: JSON.parse(text).Name });
+    if (target === "GET /volumes") return reply(200, { Volumes: [...volumes.values()] });
+    if (target === "POST /volumes/create") {
+      const { Name, Labels, Driver = "local", DriverOpts: Options } = JSON.parse(text);
+      volumes.set(Name, { Name, Labels, Driver, Options });
+      return reply(201, volumes.get(Name));
+    }
+    if (kind === "volumes") {
+      if (!volumes.has(id)) return reply(404, { message: "no such volume" });
+      return req.method === "DELETE" ? reply(204, volumes.delete(id) && undefined) : reply(200, volumes.get(id));
+    }
     reply(404, { message: target });
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  return { port: server.address().port, created, seen, images };
+  return { port: server.address().port, created, seen, images, volumes };
 }
 
-async function cluster(t, ...saved) {
+async function cluster(t, { saved = [], forwards = [] } = {}) {
   const vms = [await fakeDocker(t, 1, saved[0]), await fakeDocker(t, 2, saved[1])];
-  const proxy = await startClusterProxy({ nodes: vms.map(({ port }) => ({ port })) });
+  const proxy = await startClusterProxy({ nodes: vms.map(({ port }, i) => ({ port, forwards: forwards[i] })) });
   t.after(() => { proxy.closeAllConnections(); proxy.close(); });
   const docker = dockerClient(proxy.address().port);
   const create = (name, config) => docker("POST", `/v1.50/containers/create?name=${name}`, { Image: "app", ...config });
@@ -65,20 +80,72 @@ test("containers created at the same moment are spread over the VMs", async t =>
   assert.equal((await docker("GET", "/containers/missing/json")).status, 404);
 });
 
-test("containers that share data or a namespace stay together", async t => {
-  const { docker, create, names } = await cluster(t,
-    [{ Id: "1-old", Names: ["/old"], Created: 0, Mounts: [] }],
-    [{ Id: "2-db", Names: ["/db"], Created: 0, Mounts: [{ Type: "volume", Name: "saved" }] }]);
-  await create("backup", { HostConfig: { Binds: ["saved:/data"] } });
+test("containers that share a namespace stay together", async t => {
+  const { create, names } = await cluster(t, { saved: [[{ Id: "1-old", Names: ["/old"], Created: 0 }], [{ Id: "2-db", Names: ["/db"], Created: 0 }]] });
   await create("sidecar", { HostConfig: { NetworkMode: "container:db" } });
-  await create("mounted", { HostConfig: { Mounts: [{ Type: "volume", Source: "saved", Target: "/data" }] } });
-  assert.deepEqual(names(), [[], ["backup", "sidecar", "mounted"]]);
+  await create("free");
+  assert.deepEqual(names(), [["free"], ["sidecar"]]);
   const mixed = await create("mixed", { HostConfig: { VolumesFrom: ["old"], NetworkMode: "container:db" } });
   assert.equal(mixed.status, 500);
   assert.match(mixed.json.message, /different VMs/);
-  assert.equal((await docker("DELETE", "/volumes/saved")).status, 204);
-  await create("free", { HostConfig: { Binds: ["saved:/data"] } });
-  assert.deepEqual(names()[0], ["free"]);
+  // Paths inside a VM are on the first one. The shared folder is everywhere.
+  await create("paths", { HostConfig: { Binds: ["/srv:/srv"] } });
+  await create("shared", { HostConfig: { Binds: ["/mnt/host/app:/app"] } });
+  assert.deepEqual(names(), [["free", "paths"], ["sidecar", "shared"]]);
+});
+
+test("a volume exists only on the VM of its containers", async t => {
+  const { vms, docker, create, names } = await cluster(t);
+  const where = name => vms.map(({ volumes }) => volumes.has(name));
+  const labels = { project: "app" }, volume = { Name: "data", Labels: labels, DriverOpts: { type: "tmpfs" } };
+  for (const Name of ["data", "logs"]) assert.deepEqual((await docker("POST", "/volumes/create", { ...volume, Name })).json.Labels, labels);
+  await create("first");
+  await create("db", { HostConfig: { Binds: ["data:/data", "logs:/logs"] } });
+  assert.deepEqual(names(), [["first"], ["db"]]);
+  assert.deepEqual([where("data"), where("logs")], [[false, true], [false, true]]);
+  assert.deepEqual(vms[1].volumes.get("data"), { Name: "data", Labels: labels, Driver: "local", Options: { type: "tmpfs" } });
+
+  // It stays there without containers, also for another proxy.
+  await docker("DELETE", "/containers/db");
+  assert.deepEqual((await docker("POST", "/volumes/create", volume)).json.Name, "data");
+  assert.deepEqual(where("data"), [false, true]);
+  await create("second");
+  const other = await startClusterProxy({ nodes: vms.map(({ port }) => ({ port })) });
+  t.after(() => { other.closeAllConnections(); other.close(); });
+  for (const name of ["db2", "backup"]) {
+    await dockerClient(other.address().port)("POST", `/containers/create?name=${name}`, { Image: "app",
+      HostConfig: { Mounts: [{ Type: "volume", Source: "data", Target: "/data" }] } });
+  }
+  assert.deepEqual(names()[1].slice(-2), ["db2", "backup"]);
+  assert.deepEqual((await docker("GET", "/volumes")).json.Volumes.map(({ Name }) => Name).sort(), ["data", "logs"]);
+  assert.equal((await docker("GET", "/volumes/data")).status, 200);
+  assert.equal((await docker("DELETE", "/volumes/data")).status, 204);
+  assert.deepEqual(where("data"), [false, false]);
+});
+
+test("a start is refused when the port is taken, and a --rm container goes away", async t => {
+  const forwards = [{ portProblem: async () => null }, { portProblem: async () => "Port 80 is in use" }];
+  const { docker, create } = await cluster(t, { forwards });
+  await create("web");
+  await create("clash", { HostConfig: { AutoRemove: true } });
+  assert.equal((await docker("POST", "/containers/web/start")).status, 204);
+  const refused = await docker("POST", "/containers/clash/start");
+  assert.equal(refused.status, 500);
+  assert.equal(refused.json.message, "Port 80 is in use");
+  assert.equal((await docker("GET", "/containers/clash/json")).status, 404);
+});
+
+test("the disks in a directory decide the size of the cluster", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-cluster-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const names = nodes => clusterDisks(dir, nodes).map(file => path.basename(file));
+  assert.deepEqual(names(), ["vm1.img", "vm2.img"]);
+  for (const n of [1, 2, 3]) fs.writeFileSync(path.join(dir, `vm${n}.img`), "");
+  assert.equal(names().length, 3);
+  assert.equal(names(4).length, 4);
+  assert.throws(() => names(2), /cannot shrink/);
+  fs.rmSync(path.join(dir, "vm2.img"));
+  assert.throws(() => names(), /no vm2.img/);
 });
 
 test("networks reach across VMs and images follow their containers", async t => {

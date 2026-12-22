@@ -7,6 +7,7 @@
 #   TD_DISK_NEW=1          allow formatting only for a newly created disk
 #   TD_PORTRANGE=a-b       ephemeral port range (Docker picks published ports from it)
 #   TD_DNS_SEARCH=a,b      DNS search domains for /etc/resolv.conf (the relay's DHCP has none)
+#   TD_NODE=n              VM n of a cluster: fixed hostname, MAC and IP address
 #   TD_AGENT=1             run the launcher's job agent (fast pull, shutdown)
 #   TD_SHARE=1             mount the launcher's --share directory at /mnt/host (FUSE)
 #   DOCKER_ARGS="..."       extra dockerd flags; NODOCKER=1 skips containerd/dockerd
@@ -33,8 +34,9 @@ mkdir -p /var/run /var/log /.td
 ln -sfn /run /var/run 2>/dev/null
 
 # docker export captures the build container's hosts/hostname/resolv.conf: rewrite them.
-echo tinydock > /etc/hostname
-printf '127.0.0.1 localhost tinydock\n::1 localhost\n' > /etc/hosts
+host=tinydock${TD_NODE:+-$TD_NODE}
+echo "$host" > /etc/hostname
+printf '127.0.0.1 localhost %s\n::1 localhost\n' "$host" > /etc/hosts
 : > /etc/resolv.conf
 hostname -F /etc/hostname
 ip link set lo up
@@ -105,6 +107,8 @@ fi
 
 # Network: DHCP from the relay (gateway 10.0.2.2 by default).
 if [ -d /sys/class/net/eth0 ]; then
+    # A Docker swarm finds its nodes by address, so it must survive a reboot.
+    [ -n "$TD_NODE" ] && ip link set eth0 address "$(printf '02:00:00:00:77:%02x' "$TD_NODE")"
     ip link set eth0 up
     # Alpine's udhcpc script sources this file on every lease and writes
     # "search $search" before the nameserver line.
@@ -114,7 +118,7 @@ if [ -d /sys/class/net/eth0 ]; then
     fi
     # Foreground until we have a lease (or give up), then keep renewing in the background.
     udhcpc -i eth0 -t 20 -T 2 -A 3 -b -S -s /usr/share/udhcpc/default.script \
-        -x hostname:"$(hostname)" >/var/log/udhcpc.log 2>&1
+        -x hostname:"$(hostname)" ${TD_NODE:+-r 10.0.2.$((14 + TD_NODE))} >/var/log/udhcpc.log 2>&1
 fi
 
 # containerd first (Go binaries load slowly over 9p; dockerd's own wait is too short),
