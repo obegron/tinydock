@@ -9,7 +9,7 @@ import { Relay } from "../lib/relay.mjs";
 import { chooseDiskDriver, prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
-import { AutoForward } from "../lib/autoforward.mjs";
+import { AutoForward, hostPortProblem } from "../lib/autoforward.mjs";
 import { checkEmulator, distOptions, MAX_GUEST_MEM, resolveBochs, resolveDist } from "../lib/dist.mjs";
 import { describeError, useEnvProxy } from "../lib/proxy-env.mjs";
 import { chooseNameserver, chooseSearch, readResolvConf } from "../lib/host-dns.mjs";
@@ -31,7 +31,7 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
   --disk-driver NAME    virtio (default) or nbd. The same disk image works with both.
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory to show in the guest at /mnt/host
-  --mem MIB             guest RAM in MiB (default 1536, max 3072)
+  --mem MIB             guest RAM in MiB (default 1536, max 8192)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    host address for the Docker API and forwarded ports (default 127.0.0.1)
   --port-range A-B      guest ephemeral range Docker picks published ports from (default 20000-29999)
@@ -53,8 +53,13 @@ const HELP = `usage: tinydock [options]\n       tinydock snapshot --help
 Emulator: tinydock-bochs, downloaded once to ~/.cache/tinydock/bochs (or TINYDOCK_BOCHS_DIR).
 Console: exit, Ctrl-D or Ctrl-] shuts the VM down cleanly.`;
 
-const { values: opt } = parseArgs({
-  options: {
+function usageError(message) {
+  console.error(`tinydock: ${message}\nRun tinydock --help for the options.`);
+  process.exit(2);
+}
+let opt;
+try {
+  ({ values: opt } = parseArgs({ options: {
     disk: { type: "string" },
     "disk-driver": { type: "string" },
     "disk-size": { type: "string", default: "20G" },
@@ -76,8 +81,12 @@ const { values: opt } = parseArgs({
     dist: { type: "string" },
     verbose: { type: "boolean", short: "v", default: false },
     help: { type: "boolean", short: "h", default: false },
-  },
-});
+  } }));
+} catch (error) {
+  // Node adds advice about positional arguments after the first sentence.
+  usageError(/^Unexpected argument '([^']*)'/.exec(error.message)
+    ? `Unknown command or argument ${/'([^']*)'/.exec(error.message)[1]}` : error.message.split(/\. |\n/)[0]);
+}
 if (opt.help) {
   console.log(HELP);
   process.exit(0);
@@ -117,6 +126,33 @@ const tty = attach && process.stdin.isTTY;
 // Status lines go to stderr; with a raw console they need \r\n.
 const say = (msg) => process.stderr.write(opt.web ? `[tinydock] ${msg}\n` : `\r\x1b[2m[tinydock]\x1b[0m ${msg}\r\n`);
 const log = opt.verbose ? say : () => {};
+const mem = Number(opt.mem);
+if (!Number.isInteger(mem) || mem < 64 || mem > MAX_GUEST_MEM) {
+  say(`--mem must be a whole number of MiB from 64 to ${MAX_GUEST_MEM}`);
+  process.exit(2);
+}
+// The guest takes host memory as it uses its RAM, and Linux caches files in it.
+const hostMem = Math.floor(os.totalmem() / 2 ** 20), freeMem = Math.floor(os.freemem() / 2 ** 20);
+if (mem > hostMem) {
+  say(`--mem ${mem} is more than this computer's ${hostMem} MiB of RAM`);
+  process.exit(2);
+}
+if (mem > freeMem) say(`warning: --mem ${mem}, but only ${freeMem} MiB of RAM is available on this computer`);
+
+// Check now instead of after the boot.
+const dockerPort = Number(opt["docker-port"]);
+if (!opt["no-docker"]) {
+  if (!/^\d+$/.test(opt["docker-port"]) || dockerPort < 1 || dockerPort > 65535) {
+    usageError("--docker-port must be a number from 1 to 65535");
+  }
+  const reason = await hostPortProblem(dockerPort, "tcp", opt["docker-host"]);
+  if (reason) {
+    say(reason === "EADDRINUSE" ? `port ${dockerPort} is in use, perhaps by another tinydock or Docker. Choose another with --docker-port.`
+      : `cannot listen on ${opt["docker-host"]}:${dockerPort}: ${reason}. Check --docker-host and --docker-port.`);
+    process.exit(1);
+  }
+}
+
 useEnvProxy(process.env, { say, log });
 
 let distDir, bochsDir;
@@ -134,11 +170,6 @@ try {
   process.exit(1);
 }
 
-const mem = Number(opt.mem);
-if (!Number.isInteger(mem) || mem < 64 || mem > MAX_GUEST_MEM) {
-  say(`--mem must be a whole number of MiB from 64 to ${MAX_GUEST_MEM}`);
-  process.exit(2);
-}
 let shareDir = null;
 if (opt.share) {
   shareDir = path.resolve(opt.share);
@@ -288,20 +319,20 @@ async function onReady(info) {
     if (!info.docker || info.docker === "none") throw new Error("Docker did not start in the guest");
     const { host_port: upstreamPort } = await relay.forwardLocal(info.ip, 2375);
 
-    const dockerPort = Number(opt["docker-port"]);
+    if (!opt["no-autoforward"]) {
+      autoforward = new AutoForward({ relay, vmIp: info.ip, upstreamPort, bind: opt["docker-host"], log, warn: say });
+    }
     try {
       proxy = await startDockerProxy({
         listenPort: dockerPort, listenHost: opt["docker-host"], upstreamPort, vm,
         fastPullEnabled: !opt["no-fast-pull"], cacheDir, log,
+        checkPorts: async id => autoforward?.portProblem(id),
       });
     } catch (e) {
       say(`cannot listen on ${opt["docker-host"]}:${dockerPort}: ${e.message} (use --docker-port)`);
       await shutdown(1);
     }
-    if (!opt["no-autoforward"]) {
-      autoforward = new AutoForward({ relay, vmIp: info.ip, upstreamPort, bind: opt["docker-host"], log });
-      await autoforward.start();
-    }
+    await autoforward?.start();
     web?.setDockerPort(upstreamPort, autoforward, proxy);
     say(`ready in ${elapsed()}s: Docker ${info.docker}, data on ${info.data}, VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
     const dockerHost = `tcp://${opt["docker-host"]}:${dockerPort}`;

@@ -1,6 +1,6 @@
 {
   "name": "tinydock",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Docker Engine in an emulated x86_64 PC (Bochs WebAssembly emulator), run headless from Node: no root, no KVM, no host kernel features",
   "keywords": [
     "docker",
@@ -33,7 +33,7 @@
     "node": ">=22.15"
   },
   "dependencies": {
-    "rootlessrelay": "^0.6.3"
+    "rootlessrelay": "^0.6.4"
   },
   "scripts": {
     "test": "node --test",

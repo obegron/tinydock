@@ -78,7 +78,7 @@ node bin/tinydock.mjs [options]
   --disk-size SIZE      size for a new disk image (default 20G)
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
   --no-docker           plain Alpine machine: no dockerd, ready in about 3.5 s
-  --mem MIB             guest RAM (default 1536, max 3072)
+  --mem MIB             guest RAM (default 1536, max 8192)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
   --port-range A-B      ports Docker picks for -P / random publishes (default 20000-29999)
@@ -165,10 +165,13 @@ sizes, and the containers that use it. **Pull image** accepts a repository
 with an optional tag (default `latest`). **Update** pulls the selected tag
 again. Pulls use the launcher's Docker proxy
 and don't replace existing containers. The dashboard doesn't send registry
-credentials. A progress bar follows the download by bytes and layers. With
-fast pull, the import into the VM (`docker load`) reports no progress of its
-own, so the bar moves with an elapsed time instead. For `nginx:alpine` this
-step took about 15 s of a 17 s pull.
+credentials. With fast pull, the page shows three steps: the download on the
+host, the copy into the VM and the extraction there. Each has a bar in bytes
+and an estimate of the time left. Open **Layers** to follow every layer.
+Extraction speed depends on the number of files, so the estimate can jump.
+`docker pull` in a terminal shows the same steps per layer. The page also
+follows pulls made by other clients, such as `docker run` or Testcontainers.
+Ctrl-C cancels a pull; an import that has begun in the VM still completes.
 
 **Run** starts a new container in the background. For example, choose
 `nginx:latest`, enter `8888:80` for published ports, and leave the command
@@ -177,10 +180,26 @@ commas, such as `8888:80, 5353:53/udp`. The dialog suggests ports from the
 image's exposed ports. Enter environment variables one `NAME=value` per line.
 PostgreSQL, for example, needs `POSTGRES_PASSWORD` (or
 `POSTGRES_HOST_AUTH_METHOD=trust` for a throwaway database). The optional
-command splits on whitespace without shell expansion. If Docker rejects the
-settings, the dialog stays open with the error. On success the page switches
+command accepts quoted arguments, such as `sh -c 'echo hello; sleep 60'`, but
+expands no variables. **Privileged** gives the container full access to the
+VM, including any `--share` folder. Db2 and Docker-in-Docker need it. To grant
+less, add or drop single capabilities, such as `IPC_LOCK`, under **Advanced**.
+If the container cannot start, the dialog stays open with the error and the
+unused container is removed. On success the page switches
 to **Containers** and highlights the new container. **Remove** asks for confirmation, then removes only the
 selected tag or untagged image without forcing deletion.
+
+**Duplicate** on a container opens the same form filled with its ports,
+environment variables, command and capabilities, so you can change some and
+start a new container. The original is not changed. Host ports that are in
+use move to the next free port. Networks, restart policy, limits and
+named volumes are copied too. Both containers then use the same named volumes,
+so stop the original before starting a second database on its data. Files
+written inside the original container are not copied. The form shows
+environment values, including passwords, in plain text.
+
+If a container exits right after starting, the page says so and offers its
+logs. Press Ctrl+F6 to move the keyboard focus out of a terminal.
 
 The Terminal tab keeps the VM shell separate. Switching to it or Docker
 keeps the current container tab open. Click **×** on that tab to disconnect
@@ -321,6 +340,11 @@ Set `DOCKER_HOST=tcp://127.0.0.1:2375`; nothing else is needed. Published ports
 a container starts, and removed when it stops. Tested with the Node
 `testcontainers` package (Redis, `PING` → `PONG`).
 
+A container does not start if one of its published ports is in use by another
+program on this computer, or needs administrator rights (below 1024 on Linux).
+The error names the port. `--no-autoforward` turns this check off along with
+the forwarding.
+
 On the development branch, you can run a test suite against a fresh copy
 of a saved Docker guest. The command after `--` runs on the host. The VM
 closes when the suite exits.
@@ -418,8 +442,9 @@ the Docker API. Larger bursts or no pacing slowed traffic out of the guest.
   ISA level is lower than required". Software that uses the SHA instructions
   (Go, OpenSSL) hashes about 6x faster than with AVX2, which speeds up Docker
   image imports. BusyBox `sha256sum` does not use them.
-- Guest RAM is at most 3 GiB. The emulator's wasm32 heap holds 4 GiB, but
-  the emulated PC reserves the space between 3 and 4 GiB for devices.
+- Guest RAM is at most 8 GiB, and 3 GiB for snapshots. The emulator's wasm32
+  heap holds 4 GiB, so a larger guest keeps 3 GiB there and RAM not in use
+  moves to Node.js memory outside it. Using more than 3 GiB at once is slower.
   Host memory use grows with what the guest touches: about 600 MiB idle,
   and close to the full size when the guest RAM is in use.
 - It's an emulator: CPU-heavy work runs hundreds of times slower than native
@@ -490,7 +515,7 @@ node bin/tinydock.mjs snapshot restore "$HOME/td-pg" -p 5432:25432
 ```
 
 Here, host port 5432 connects to port 25432 published by Docker inside the VM.
-Each restore starts from the saved data. Use only trusted, disposable RAM-only
+Each restore starts from the saved data. Use only trusted, disposable
 guests. Snapshots contain secrets. Each restore reseeds the guest kernel's
 random number generator from the host, so two VMs restored from one snapshot
 get different values from `/dev/urandom`. Processes that were already running
@@ -532,6 +557,9 @@ try {
   await vm.close();
 }
 ```
+
+For Docker data that does not fit in RAM, save
+[a snapshot with a disk](docs/node-api.md#snapshots-with-a-disk) (`--disk FILE`).
 
 Use `--timings` with snapshot save, restore or test to see phase durations
 on stderr. The [Node.js guide](docs/node-api.md) covers
