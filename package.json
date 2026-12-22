@@ -33,7 +33,7 @@
     "node": ">=22.15"
   },
   "dependencies": {
-    "rootlessrelay": "^0.6.3"
+    "rootlessrelay": "file:vendor/rootlessrelay-0.6.4.tgz"
   },
   "scripts": {
     "test": "node --test",
