@@ -52,6 +52,8 @@ test("guest changes are disposable", async t => {
   image instead of in RAM, for data that does not fit there. The file is
   created if new (`diskSize`, default `"20G"`), or continues from an earlier
   `--disk` run. See [Snapshots with a disk](#snapshots-with-a-disk).
+- `save` with `prepare` runs a host function against the VM's Docker before the
+  capture. See [Start with the containers already running](#start-with-the-containers-already-running).
 - `restore(ref, options)` accepts a directory, `@name`, or a full cached
   revision digest. For a pack directory, also pass `{ packDigest: revision }`.
 - `vm.exec(script)` returns untrimmed text. A nonzero exit rejects with
@@ -64,6 +66,74 @@ test("guest changes are disposable", async t => {
   pending commands. Use `await vm.closed` to wait for automatic cleanup
   and read the shutdown reason. A command timeout also ends the VM.
   Diagnostic callback failures are ignored.
+
+## A server for each test
+
+Describe a server once. The first test run starts it in a VM and saves it
+while it runs. Every test then gets its own copy:
+
+```js
+import test from "node:test";
+import assert from "node:assert/strict";
+import pg from "pg";
+import { fixture } from "tinydock";
+
+const postgres = fixture("./.tinydock/postgres", {
+  docker: true,
+  pull: "postgres:17-alpine",
+  exec: `set -e
+    docker run -d --name db -e POSTGRES_PASSWORD=secret -p 5432:5432 postgres:17-alpine
+    until docker exec db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
+    docker exec db psql -U postgres -c 'create table users(name text)'`,
+});
+
+async function database(t) {
+  const vm = await postgres.restore();
+  const db = new pg.Client({ ...await vm.endpoint("db", 5432), user: "postgres", password: "secret" });
+  t.after(async () => { await db.end(); await vm.close(); });
+  await db.connect();
+  return db;
+}
+
+test("starts empty", async t => {
+  const db = await database(t);
+  await db.query("insert into users values ('ada')");
+  assert.equal((await db.query("select * from users")).rowCount, 1);
+});
+```
+
+Nothing needs to be cleaned up in the database, and tests can run at the same
+time.
+
+- `fixture(dir, options)` takes the options of `save`. It builds again when they
+  change, or the Node version, the VM image or the emulator, and then removes
+  the old build. Values that a `prepare` function uses from outside are not
+  seen: list them in `key`. A newer image behind the same tag is not seen
+  either: delete the directory to build again.
+- The first build can take minutes, longer than many test timeouts. Call
+  `await postgres.ready()` in a global setup to build it before the tests.
+  When several test processes need a fixture, one builds it and the others wait.
+- A server that has just started can still be slow at its first real work,
+  above all in Java. Let `exec` do some of it before the save. A test that
+  indexes and searches one document in a restored Elasticsearch took 104 s, and
+  21 s after the setup had done the same with three other documents.
+- Progress goes to stderr. Pass `log` to change that, and `onSetupOutput` to
+  see what `exec` prints.
+- The directory holds guest memory with its secrets. It gets a `.gitignore`.
+- `fixture.restore(options)` takes the options of `restore`, with `autoForward`
+  off unless you pass `publish`.
+- `vm.endpoint(container, port)` returns `{ host, port }` on this computer for
+  a TCP port inside a running container. The container must publish the port.
+  Each VM gets a free port, so tests do not have to agree on one.
+- Unless `autoForward` is `false`, a plain `restore` also opens the saved containers'
+  ports under their own numbers. It fails if one is in use, for example by
+  another VM from the same snapshot.
+- Close clients before the VM. `node:test` runs `t.after` hooks in the order
+  they were added, so use one hook for both.
+
+With this PostgreSQL snapshot a connected client was ready 0.7 s after the
+test began, or 1.5 s when three VMs started at once. Each VM uses one CPU
+core, and memory for the guest RAM it touches.
 
 ## Snapshots with a disk
 
@@ -353,7 +423,9 @@ process.exitCode = await runTests("@tests", [process.execPath, "--test"], {
 
 Each call restores a VM, waits for Docker, then starts a fresh process so
 Testcontainers can discover the new endpoint. The runner sets `DOCKER_HOST`,
-the localhost host override and the guest Docker socket for that process.
+the guest Docker socket and, for Testcontainers for Java, the strategy that
+uses `DOCKER_HOST` for that process. Java otherwise prefers the strategy saved
+in `~/.testcontainers.properties`, often the local Docker socket.
 It leaves the parent's environment unchanged. It rejects a conflicting
 `tc.host` in `~/.testcontainers.properties`. Avoid custom runtime discovery
 settings that could select another Docker daemon.
@@ -365,12 +437,52 @@ only remaps ports that were already published in the saved guest.
 
 A failed test returns a nonzero exit code. Startup errors, VM failure and
 cancellation reject the promise. In each case the runner closes the VM.
-Run suites sequentially when their guests can publish the same host ports.
+VMs restored from one snapshot publish the same host ports. To run suites in
+parallel on Linux, give each its own local address with `--bind 127.0.0.2`,
+`--bind 127.0.0.3` and so on (`bind` in the API). Elsewhere, run them one
+after another. A test that pulls from a registry inside the VM through
+`127.0.0.1` needs the default address.
 New Docker captures use the regular launcher's 20000–29999 guest port range.
 Existing captures keep their original range. If Ryuk cannot connect, check
 whether the forwarded port is already in use on the host.
 
-The runner leaves Ryuk enabled by default. Missing images, including Ryuk,
+### Start with the containers already running
+
+A server that takes minutes to start in the VM can be started once, by the
+test itself, and saved while it runs. Mark the container for reuse and do not
+stop it at the end of the test:
+
+```java
+static final RabbitMQContainer rabbit =
+    new RabbitMQContainer("rabbitmq:3.13-alpine").withReuse(true);
+```
+
+```sh
+tinydock snapshot save ./rabbit --docker --setup-timeout-ms 900000 -- mvn test -Dtest=RabbitMqTest
+tinydock snapshot test ./rabbit -- mvn test -Dtest=RabbitMqTest
+```
+
+`save` runs the command after `--` on the host against the VM's Docker, then
+saves the VM. The save fails if the command does. `test` restores the VM, and
+Testcontainers finds the running container by its settings. A container with
+other settings is started as usual. Both commands set
+`TESTCONTAINERS_REUSE_ENABLE=true`, which only affects containers that ask for
+reuse. Each run starts from the saved data, so tests do not see each other's
+changes.
+
+What the command did while saving is part of that data. If the test creates a
+topic or table with a fixed name, it already exists in later runs. Use a unique
+name, or save with a command that only starts the containers.
+
+With Testcontainers for Java 1.20.1, RabbitMQ took 233 s to start in the VM
+and 1.3 s from the snapshot, in each of three runs.
+
+From Node.js, pass `prepare: async ({ dockerHost, exec, signal }) => { ... }`
+to `save`. Close your connections to the containers before it returns.
+
+The runner turns Ryuk off, because the VM is thrown away with everything a test
+leaves behind, and Ryuk takes about 8 s to start in it. Set
+`TESTCONTAINERS_RYUK_DISABLED=false` to keep it. Missing images
 are pulled inside the guest and need registry access. Host bind mounts refer
 to paths in the guest. The integration probe preloads Ryuk and builds a
 small TCP echo image from the guest's own BusyBox. From the repository,

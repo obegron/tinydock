@@ -4,7 +4,6 @@ import { connect } from "node:net";
 import { GenericContainer, Wait } from "testcontainers";
 
 test("Testcontainers runs inside restored Docker and forwards TCP", async t => {
-  assert.notEqual(process.env.TESTCONTAINERS_RYUK_DISABLED, "true");
   const guest = new URL(process.env.DOCKER_HOST.replace("tcp:", "http:"));
   const c = await new GenericContainer("tinydock-probe:1")
     .withCommand(["/bin/busybox", "sh", "-ec",
@@ -16,6 +15,8 @@ test("Testcontainers runs inside restored Docker and forwards TCP", async t => {
   const info = await fetch(new URL("/containers/" + c.getId() + "/json", guest));
   assert.equal(info.status, 200);
   assert.equal((await info.json()).Id, c.getId());
+  const running = await (await fetch(new URL("/containers/json", guest))).json();
+  assert.equal(running.some(item => item.Image.includes("ryuk")), process.env.EXPECT_RYUK === "1");
   const socket = connect(c.getMappedPort(8080), c.getHost());
   t.after(() => socket.destroy());
   socket.setTimeout(10000, () => socket.destroy(new Error("Echo timed out")));

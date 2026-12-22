@@ -23,7 +23,7 @@ test("image hashing covers short final reads without including bytes from earlie
 test("refuse missing, JSLinux and incompatible snapshots before boot", t => {
   const dir = temporaryDirectory(t);
   const version = { format: 3, node: process.version, emulator: "a".repeat(64), image: "image" };
-  assert.throws(() => readManifest(dir, version), /ENOENT/);
+  assert.throws(() => readManifest(dir, version), { code: "ENOENT", message: /There is no snapshot in/ });
   const file = path.join(dir, "manifest.json");
   fs.writeFileSync(file, JSON.stringify({ format: 2, docker: false, stateHash: digest("state") }));
   assert.throws(() => readManifest(dir, version), /Recreate the snapshot on Bochs/);

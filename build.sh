@@ -72,6 +72,8 @@ rootfs/
   tinydock files from rootfs/ in the repository. Package sources:
   https://gitlab.alpinelinux.org/alpine/aports (build recipes) and
   https://distfiles.alpinelinux.org/distfiles/ (upstream source archives).
+  containerd-shim-runc-v2 is built from the containerd source of the same
+  version with rootfs/shim.patch from the tinydock repository.
 
 Written offer: for three years after this release, the maintainer will provide
 the complete corresponding source code for the GPL-licensed software in this

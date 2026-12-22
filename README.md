@@ -76,6 +76,8 @@ node bin/tinydock.mjs [options]
                         Without it, Docker data lives in RAM and is lost on exit.
   --disk-driver NAME    virtio (default) or nbd; both use the same disk image
   --disk-size SIZE      size for a new disk image (default 20G)
+  --disk-readonly       never write to the --disk image: changes stay in RAM and are lost
+                        at exit. Several VMs can use one image
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
   --no-docker           plain Alpine machine: no dockerd, ready in about 3.5 s
   --mem MIB             guest RAM (default 1536, max 8192)
@@ -240,6 +242,19 @@ and inode, so a second local launcher also detects hard links. This is a
 local safeguard. Keep images on one host and avoid opening the same image
 from separate containers or network namespaces.
 
+#### Sharing one disk between VMs
+
+Pull large images once, then start any number of VMs from the same disk:
+
+```bash
+node bin/tinydock.mjs --disk images.img                  # pull images, then exit
+node bin/tinydock.mjs --disk images.img --disk-readonly  # repeat as needed
+```
+
+With `--disk-readonly` the image is never written to. Each VM keeps its own
+changes in the launcher's RAM and loses them at exit. Several of these VMs
+can run at once. A VM that writes to the disk needs it alone.
+
 #### Disk drivers
 
 `--disk` attaches the data disk as a virtio-blk device. Linux sees
@@ -335,7 +350,9 @@ Two things differ from Docker on the host:
 
 ### Testcontainers
 
-Set `DOCKER_HOST=tcp://127.0.0.1:2375`; nothing else is needed. Published ports
+Set `DOCKER_HOST=tcp://127.0.0.1:2375`. Testcontainers for Java may also need
+`TESTCONTAINERS_DOCKER_CLIENT_STRATEGY=org.testcontainers.dockerclient.EnvironmentAndSystemPropertyClientProviderStrategy`,
+because it prefers a strategy saved in `~/.testcontainers.properties`. Published ports
 (including Ryuk's) are forwarded on the same port number on 127.0.0.1 as soon as
 a container starts, and removed when it stops. Tested with the Node
 `testcontainers` package (Redis, `PING` → `PONG`).
@@ -354,6 +371,9 @@ tinydock snapshot save ./docker-ready --docker
 tinydock snapshot test ./docker-ready -- node --test
 ```
 
+Servers that are slow to start can be
+[saved while running](docs/node-api.md#start-with-the-containers-already-running)
+and are then ready in about a second.
 See [Testcontainers with snapshots](docs/node-api.md#testcontainers-with-snapshots)
 for image preparation, aliases and the Node.js runner.
 
