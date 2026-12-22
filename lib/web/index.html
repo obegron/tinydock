@@ -22,6 +22,7 @@
       </div>
     </nav>
     <div id="actions">
+      <select id="consoleVM" aria-label="VM on this terminal" title="VM on this terminal" hidden></select>
       <button id="copy" title="Copy selection (Ctrl+Shift+C)" aria-label="Copy selection"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></svg></button>
       <button id="paste" title="Paste (Ctrl+Shift+V)" aria-label="Paste"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M9 11h6m-6 4h4"/><rect x="8" y="3" width="8" height="4" rx="1"/></svg></button>
       <button id="clear" title="Clear scrollback" aria-label="Clear scrollback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3 7 7-10 10H8l-6-6ZM7 9l7 7m-4 4h11"/></svg></button>
@@ -53,6 +54,7 @@
         <div><dt>Network · eth0</dt><dd id="network">—</dd><small id="totals"></small></div>
         <div><dt>Docker storage used</dt><dd id="used">—</dd><small id="capacity"></small></div>
       </dl>
+      <dl class="usage" id="vms" hidden></dl>
       <div class="heading" id="resources">
         <div role="tablist" aria-label="Docker objects">
           <button id="showContainers" role="tab" aria-selected="true">Containers</button>

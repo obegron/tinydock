@@ -16,6 +16,8 @@ docker compose up -d
   `DIR` for `--disk` holds one image per VM. Images, containers, volumes and
   networks are still there after a restart. A cluster can grow with `--nodes`,
   but not shrink. Keep the images together: they belong to one cluster.
+- `--web` or `--app` opens the dashboard. It shows all containers with their
+  VM, the load of each VM, and a terminal for each VM.
 - `--verbose` shows which VM each container gets.
 - It needs a VM image built from this version (`./build.sh rootfs`).
 
@@ -50,8 +52,3 @@ the same time:
   across VMs. Compose makes its own network, so this affects plain `docker run`.
 - A container that mounts `/var/run/docker.sock` sees only the first VM.
 - `docker service` and `docker stack` are not supported: the kernel has no IPVS.
-- There is no dashboard and no console.
-
-`vendor/rootlessrelay` is a copy of rootlessRelay with one change: a VM gets
-the free address it asks for. Replace it with the npm package once a release
-has that change.

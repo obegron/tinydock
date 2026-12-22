@@ -247,3 +247,7 @@ dialog label.check input { width: 17px; height: 17px; margin: 0; accent-color: v
 .portError { color: #ff9a9a; font: 12px "Segoe UI", system-ui, sans-serif; white-space: normal; max-width: 28ch }
 #feedbackLogs { color: var(--accent); background: #28313c; padding: 4px 10px; margin-left: 10px; flex-shrink: 0 }
 @media (max-width: 640px) { #keys { display: none } }
+#consoleVM { background: #1b1d22; color: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; font: inherit }
+#consoleVM:focus-visible { outline: 2px solid var(--accent) }
+#vms { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) }
+.usage:has(+ #vms:not([hidden])) { margin-bottom: 12px }

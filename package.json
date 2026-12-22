@@ -33,7 +33,7 @@
     "node": ">=22.15"
   },
   "dependencies": {
-    "rootlessrelay": "^0.6.4"
+    "rootlessrelay": "^0.6.5"
   },
   "scripts": {
     "test": "node --test",
