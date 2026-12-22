@@ -113,6 +113,10 @@ time.
 - The first build can take minutes, longer than many test timeouts. Call
   `await postgres.ready()` in a global setup to build it before the tests.
   When several test processes need a fixture, one builds it and the others wait.
+- A server that has just started can still be slow at its first real work,
+  above all in Java. Let `exec` do some of it before the save. A test that
+  indexes and searches one document in a restored Elasticsearch took 104 s, and
+  21 s after the setup had done the same with three other documents.
 - Progress goes to stderr. Pass `log` to change that, and `onSetupOutput` to
   see what `exec` prints.
 - The directory holds guest memory with its secrets. It gets a `.gitignore`.
