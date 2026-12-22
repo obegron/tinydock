@@ -9,7 +9,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <sys/mman.h>
+#include <ucontext.h>
 #include <unistd.h>
 #include <immintrin.h>
 
@@ -172,6 +175,128 @@ static void page_split_check(void) {
     close(fd);
 }
 
+// ---- faults while fetching code
+static volatile uint64_t fault_rip, fault_rsp, fault_address, resume_rip, resume_rsp, pushed;
+static volatile unsigned faults;
+static uint8_t *closed_page, *scratch_page;
+static uint32_t (*fresh_code)(void);
+
+static void on_fault(int sig, siginfo_t *info, void *context) {
+    greg_t *regs = ((ucontext_t *)context)->uc_mcontext.gregs;
+    (void)sig;
+    if (++faults > 100000) _exit(3);
+    fault_rip = (uint64_t)regs[REG_RIP];
+    fault_rsp = (uint64_t)regs[REG_RSP];
+    fault_address = (uint64_t)info->si_addr;
+    if (closed_page) {
+        // Decode something new, then flush the TLB before the retry.
+        fresh_code();
+        if (mprotect(closed_page, 4096, PROT_READ | PROT_EXEC)) _exit(4);
+        closed_page = NULL;
+        // Linux does not flush for added permissions, but does for removed ones.
+        if (mprotect(scratch_page, 4096, PROT_READ | PROT_WRITE)) _exit(4);
+        *(volatile uint8_t *)scratch_page = 1;
+        if (mprotect(scratch_page, 4096, PROT_READ)) _exit(4);
+        return;
+    }
+    pushed = *(uint64_t *)regs[REG_RSP];
+    regs[REG_RIP] = (greg_t)resume_rip;
+    regs[REG_RSP] = (greg_t)resume_rsp;
+}
+
+// RIP, RSP and the address of a fault at the target of each indirect branch.
+static void branch_faults(uint64_t target) {
+    uint64_t slot = target;
+#define BRANCH(name, code, depth) do {                                            \
+        __asm__ volatile("leaq 1f(%%rip), %%rax\n\tmovq %%rax, %0\n\tmovq %%rsp, %1\n\t" \
+            code "\n1:" : "=m"(resume_rip), "=m"(resume_rsp) : "r"(target), "r"(&slot) \
+            : "rax", "memory", "cc");                                             \
+        expect(name " fault rip", target, fault_rip, target);                     \
+        expect(name " fault address", target, fault_address, target);             \
+        expect(name " fault rsp", target, fault_rsp, resume_rsp - (depth));       \
+        if (depth) expect(name " return address", target, pushed, resume_rip);    \
+    } while (0)
+    for (int i = 0; i < 20; i++) {
+        BRANCH("jmp reg", "jmp *%2", 0);
+        BRANCH("jmp mem", "jmp *(%3)", 0);
+        BRANCH("call reg", "call *%2", 8);
+        BRANCH("call mem", "call *(%3)", 8);
+        BRANCH("ret", "pushq %2\n\tret", 0);
+        BRANCH("ret imm", "subq $16, %%rsp\n\tpushq %2\n\tret $16", 0);
+    }
+}
+
+static uint64_t page_frame(int pagemap, const void *at) {
+    uint64_t entry = 0;
+    if (pagemap < 0 || pread(pagemap, &entry, 8, (off_t)((uintptr_t)at / 4096 * 8)) != 8) return 0;
+    return entry & ((1ull << 55) - 1);
+}
+
+// The fetch of a page-crossing instruction faults in its second page, while
+// its cache entry was used by another such instruction. New code decoded
+// before the retry must survive the TLB flush. A failure hangs the guest.
+// Needs root, to find two pages that share a cache entry.
+static unsigned split_faults(void) {
+    enum { PAGES = 256, STUBS = 200 };
+    int fd = memfd_create("split", 0), map = open("/proc/self/pagemap", O_RDONLY);
+    if (fd < 0 || ftruncate(fd, (PAGES + 2) * 4096)) { perror("memfd"); exit(2); }
+    uint8_t *file = mmap(NULL, (PAGES + 2) * 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, fd, 0);
+    if (file == MAP_FAILED) { perror("mmap"); exit(2); }
+    int first = -1, second = -1;
+    for (int i = 0; i < PAGES && first < 0; i++) {
+        uint64_t frame = page_frame(map, file + i * 4096);
+        for (int j = 0; frame && j < i; j++) {
+            if ((page_frame(map, file + j * 4096) & 63) == (frame & 63)) { first = j; second = i; break; }
+        }
+    }
+    if (map >= 0) close(map);
+    if (first < 0) { munmap(file, (PAGES + 2) * 4096); close(fd); return 0; }
+    // mov eax, imm32; ret, with only the opcode in the first page
+    file[first * 4096 + 4095] = file[second * 4096 + 4095] = 0xb8;
+    static const uint8_t tail[2][5] = {{0x11, 0x11, 0x11, 0x11, 0xc3}, {0x22, 0x22, 0x22, 0x22, 0xc3}};
+    memcpy(file + PAGES * 4096, tail[0], 5);
+    memcpy(file + (PAGES + 1) * 4096, tail[1], 5);
+    uint8_t *code[2];
+    for (int i = 0; i < 2; i++) {
+        code[i] = mmap(NULL, 8192, PROT_READ | PROT_EXEC, MAP_SHARED, fd, (i ? second : first) * 4096);
+        if (code[i] == MAP_FAILED || mmap(code[i] + 4096, 4096, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd,
+                                          (PAGES + i) * 4096) == MAP_FAILED) { perror("mmap"); exit(2); }
+    }
+    uint8_t *stubs = mmap(NULL, STUBS * 64, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (stubs == MAP_FAILED) { perror("mmap"); exit(2); }
+    for (uint32_t i = 0; i < STUBS; i++) {
+        stubs[i * 64] = 0xb8;
+        memcpy(stubs + i * 64 + 1, &i, 4);
+        stubs[i * 64 + 5] = 0xc3;
+    }
+    scratch_page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (scratch_page == MAP_FAILED) { perror("mmap"); exit(2); }
+    if (mprotect(stubs, STUBS * 64, PROT_READ | PROT_EXEC)) { perror("mprotect"); exit(2); }
+    typedef uint32_t (*function)(void);
+    for (uint32_t i = 0; i < STUBS; i++) {
+        if (mprotect(code[1] + 4096, 4096, PROT_NONE)) { perror("mprotect"); exit(2); }
+        fresh_code = (function)(stubs + i * 64);
+        expect("split, first page", i, ((function)(code[0] + 4095))(), 0x11111111);
+        closed_page = code[1] + 4096;
+        expect("split, after a fault", i, ((function)(code[1] + 4095))(), 0x22222222);
+        expect("split, new code", i, fresh_code(), i);
+    }
+    return STUBS;
+}
+
+static void fetch_faults(void) {
+    struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_NODEFER}, before;
+    sigaction(SIGSEGV, &action, &before);
+    uint8_t *page = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED) { perror("mmap"); exit(2); }
+    page[0] = 0xc3;
+    branch_faults((uint64_t)page); // present, not executable
+    mprotect(page + 4096, 4096, PROT_NONE);
+    branch_faults((uint64_t)page + 4096 + 100);
+    printf("%u page-crossing faults checked\n", split_faults());
+    sigaction(SIGSEGV, &before, NULL);
+}
+
 // ---- a digest over many results, for comparison with a real CPU.
 // The operands mix random values with the edges of each width.
 static uint64_t state = 88172645463325252ull, digests[4];
@@ -327,6 +452,7 @@ int main(void) {
     }
     movs_checks();
     page_split_check();
+    fetch_faults();
     for (int i = 0; i < 200000; i++) integer_round();
     for (int i = 0; i < 100000; i++) bit_round();
     for (int i = 0; i < 20000; i++) vector_round();

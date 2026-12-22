@@ -2,14 +2,16 @@
 // live in WASM memory, including counts from before snapshot capture.
 const { isMainThread, workerData, parentPort } = require("node:worker_threads");
 const names = ["dispatch", "lookupMiss", "attempt", "hit", "relink", "miss",
-  "event", "depth", "timer", "prefetch"];
+  "event", "depth", "timer", "prefetch", "poolFlush"];
 
 if (!isMainThread && workerData?.bochsDir && workerData.restore) {
   function read() {
     const m = globalThis.Module;
     if (!m?._td_trace_stats) throw new Error("Expected a TD_TRACE_STATS Bochs build");
     // Memory growth can replace HEAPU8 between samples.
-    return new BigUint64Array(m.HEAPU8.buffer, m._td_trace_stats(), names.length).slice();
+    const { buffer } = m.HEAPU8;
+    return [...new BigUint64Array(buffer, m._td_trace_stats(), names.length - 1),
+      new BigUint64Array(buffer, m._td_pool_flush_count(), 1)[0]];
   }
   function start(message) {
     if (message.type !== "agent-job") return;

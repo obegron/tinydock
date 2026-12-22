@@ -6,13 +6,17 @@
 // Needs gcc on an x86-64 host with AVX2 and AES. Exits 1 on any guest failure.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { VM } from "../lib/vm.mjs";
 
 const [dist] = process.argv.slice(2);
 if (!dist) throw new Error("Usage: node tools/cpu-correctness.mjs DIST");
 const root = path.resolve(import.meta.dirname, "..");
-const binary = path.join(root, "out", "cpucheck");
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "td-cpucheck-"));
+process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
+const binary = path.join(work, "cpucheck");
 execFileSync("gcc", ["-O2", "-static", "-mavx2", "-maes", "-mpclmul", "-mno-red-zone", "-o", binary, path.join(root, "tools", "cpucheck.c")], { stdio: "inherit" });
 const native = execFileSync(binary, { encoding: "utf8" }).trim();
 console.log(`host:  ${native.split("\n").at(-1)}`);
@@ -36,6 +40,11 @@ try {
   for (const line of lines.slice(0, -1).slice(0, 40)) console.log("  " + line);
   if (lines.length > 41) console.log(`  ... ${lines.length - 41} more`);
   console.log(`guest: ${lines.at(-1)}`);
+  // Runs in the guest only, where the check is root.
+  if (!/^200 page-crossing faults checked/m.test(result.output)) {
+    console.log("  the page-crossing faults were not checked");
+    rc = 1;
+  }
   if (digest(result.output) !== digest(native)) {
     console.log(`  host  ${digest(native)}\n  guest ${digest(result.output)}`);
     rc = 1;
