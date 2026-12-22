@@ -1,0 +1,64 @@
+Start faster. The shim runs several times for every container. Leave out a
+helper for tests, whose package compiles regular expressions at each start,
+and collect garbage less often. FreeOSMemory still runs every 30 seconds.
+
+diff --git a/pkg/protobuf/compare.go b/pkg/protobuf/compare.go
+deleted file mode 100644
+index 602a4bc..0000000
+--- a/pkg/protobuf/compare.go
++++ /dev/null
+@@ -1,41 +0,0 @@
+-/*
+-   Copyright The containerd Authors.
+-
+-   Licensed under the Apache License, Version 2.0 (the "License");
+-   you may not use this file except in compliance with the License.
+-   You may obtain a copy of the License at
+-
+-       http://www.apache.org/licenses/LICENSE-2.0
+-
+-   Unless required by applicable law or agreed to in writing, software
+-   distributed under the License is distributed on an "AS IS" BASIS,
+-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-   See the License for the specific language governing permissions and
+-   limitations under the License.
+-*/
+-
+-package protobuf
+-
+-import (
+-	"github.com/google/go-cmp/cmp"
+-	"google.golang.org/protobuf/proto"
+-)
+-
+-var Compare = cmp.FilterValues(
+-	func(x, y interface{}) bool {
+-		_, xok := x.(proto.Message)
+-		_, yok := y.(proto.Message)
+-		return xok && yok
+-	},
+-	cmp.Comparer(func(x, y interface{}) bool {
+-		vx, ok := x.(proto.Message)
+-		if !ok {
+-			return false
+-		}
+-		vy, ok := y.(proto.Message)
+-		if !ok {
+-			return false
+-		}
+-		return proto.Equal(vx, vy)
+-	}),
+-)
+diff --git a/pkg/shim/shim.go b/pkg/shim/shim.go
+index cc8da6f..e26a05d 100644
+--- a/pkg/shim/shim.go
++++ b/pkg/shim/shim.go
+@@ -159,7 +159,7 @@ func parseFlags() {
+ }
+ 
+ func setRuntime() {
+-	debug.SetGCPercent(40)
++	debug.SetGCPercent(400)
+ 	go func() {
+ 		for range time.Tick(30 * time.Second) {
+ 			debug.FreeOSMemory()
