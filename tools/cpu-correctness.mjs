@@ -13,7 +13,7 @@ const [dist] = process.argv.slice(2);
 if (!dist) throw new Error("Usage: node tools/cpu-correctness.mjs DIST");
 const root = path.resolve(import.meta.dirname, "..");
 const binary = path.join(root, "out", "cpucheck");
-execFileSync("gcc", ["-O2", "-static", "-mavx2", "-maes", "-mpclmul", "-o", binary, path.join(root, "tools", "cpucheck.c")], { stdio: "inherit" });
+execFileSync("gcc", ["-O2", "-static", "-mavx2", "-maes", "-mpclmul", "-mno-red-zone", "-o", binary, path.join(root, "tools", "cpucheck.c")], { stdio: "inherit" });
 const native = execFileSync(binary, { encoding: "utf8" }).trim();
 console.log(`host:  ${native.split("\n").at(-1)}`);
 assert.match(native, /^0 of \d+ checks failed$/m, "the reference values disagree with this host CPU");

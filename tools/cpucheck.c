@@ -1,7 +1,7 @@
 // Guest side of tools/cpu-correctness.mjs: instruction results the emulator
 // has gotten wrong before, checked against the architectural definition.
 //
-//   gcc -O2 -static -mavx2 -maes -mpclmul -o out/cpucheck tools/cpucheck.c
+//   gcc -O2 -static -mavx2 -maes -mpclmul -mno-red-zone -o out/cpucheck tools/cpucheck.c
 //
 // Prints one line per failure and a summary; exits 1 on any failure.
 #define _GNU_SOURCE
@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #include <immintrin.h>
 
 static unsigned failures, checks;
@@ -142,9 +143,38 @@ static void movs_checks(void) {
     free(ref);
 }
 
+// ---- an instruction across two pages, after the second page is remapped.
+// The decoded copy must not survive, although the first page is unchanged.
+static void page_split_check(void) {
+    static const uint32_t results[] = {0x11111111, 0x22222222, 0x33333333};
+    int fd = memfd_create("code", 0);
+    if (fd < 0 || ftruncate(fd, 4 * 4096)) { perror("memfd"); exit(2); }
+    uint8_t *file = mmap(NULL, 4 * 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (file == MAP_FAILED) { perror("mmap"); exit(2); }
+    // mov eax, imm32; ret. The first page holds the opcode and one byte.
+    file[4094] = 0xb8;
+    file[4095] = 0x55;
+    for (int i = 0; i < 3; i++) {
+        memcpy(file + (i + 1) * 4096, &results[i], 3);
+        file[(i + 1) * 4096 + 3] = 0xc3;
+    }
+    uint8_t *code = mmap(NULL, 2 * 4096, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0);
+    if (code == MAP_FAILED) { perror("mmap"); exit(2); }
+    for (int i = 0; i < 30; i++) {
+        if (mmap(code + 4096, 4096, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, (i % 3 + 1) * 4096) == MAP_FAILED) {
+            perror("mmap"); exit(2);
+        }
+        uint32_t want = results[i % 3] << 8 | 0x55;
+        for (int n = 0; n < 3; n++) expect("remapped page split", i, ((uint32_t (*)(void))(code + 4094))(), want);
+    }
+    munmap(code, 2 * 4096);
+    munmap(file, 4 * 4096);
+    close(fd);
+}
+
 // ---- a digest over many results, for comparison with a real CPU.
 // The operands mix random values with the edges of each width.
-static uint64_t state = 88172645463325252ull, digests[3];
+static uint64_t state = 88172645463325252ull, digests[4];
 static uint64_t rnd(void) {
     state ^= state << 13; state ^= state >> 7; state ^= state << 17;
     return state;
@@ -190,6 +220,57 @@ static void integer_round(void) {
     mix(1, _mm_crc32_u16(c, (uint16_t)a)); mix(1, _mm_crc32_u8(c, (uint8_t)a));
 }
 
+// Condition flags: CF 1, PF 4, ZF 0x40, SF 0x80, OF 0x800.
+#define ONE(width, insn, flags, in) do {                                          \
+        uint##width##_t r_; uint64_t f_;                                          \
+        __asm__(insn " %2, %0\n\tpushfq\n\tpopq %1" : "=&r"(r_), "=&r"(f_) : "r"((uint##width##_t)(in)) : "cc"); \
+        mix(3, r_); mix(3, f_ & (flags));                                         \
+    } while (0)
+#define SAME(width, insn, in) do {                                                \
+        uint##width##_t r_ = (uint##width##_t)(in); uint64_t f_;                  \
+        __asm__(insn " %0, %0\n\tpushfq\n\tpopq %1" : "+r"(r_), "=&r"(f_) : : "cc"); \
+        mix(3, r_); mix(3, f_ & 0x8c5);                                           \
+    } while (0)
+static void bit_round(void) {
+    uint64_t a = operand(), b = operand(), r, f;
+    ONE(64, "tzcntq", 0x41, a); ONE(32, "tzcntl", 0x41, a); ONE(16, "tzcntw", 0x41, a);
+    ONE(64, "lzcntq", 0x41, a); ONE(32, "lzcntl", 0x41, a); ONE(16, "lzcntw", 0x41, a);
+    ONE(64, "popcntq", 0x8d5, a); ONE(32, "popcntl", 0x8d5, a); ONE(16, "popcntw", 0x8d5, a);
+    // The result of BSR and BSF is undefined for 0.
+    if (a) { ONE(64, "bsrq", 0x40, a); ONE(64, "bsfq", 0x40, a); }
+    if ((uint32_t)a) { ONE(32, "bsrl", 0x40, a); ONE(32, "bsfl", 0x40, a); }
+    if ((uint16_t)a) { ONE(16, "bsrw", 0x40, a); ONE(16, "bsfw", 0x40, a); }
+    __asm__("pextq %2, %1, %0" : "=r"(r) : "r"(a), "r"(b)); mix(3, r);
+    __asm__("pdepq %2, %1, %0" : "=r"(r) : "r"(a), "r"(b)); mix(3, r);
+    uint32_t d;
+    __asm__("pextl %2, %1, %0" : "=r"(d) : "r"((uint32_t)a), "r"((uint32_t)b)); mix(3, d);
+    __asm__("pdepl %2, %1, %0" : "=r"(d) : "r"((uint32_t)a), "r"((uint32_t)b)); mix(3, d);
+    SAME(64, "testq", a); SAME(32, "testl", a); SAME(16, "testw", a);
+    SAME(64, "xorq", a); SAME(32, "xorl", a); SAME(16, "xorw", a); SAME(64, "subq", a); SAME(32, "subl", a);
+    // Register numbers that match in their low three bits only, and memory.
+    __asm__("movq %1, %%r8\n\tmovq %2, %%rax\n\ttestq %%rax, %%r8\n\tpushfq\n\tpopq %0" : "=r"(f) : "r"(a), "r"(b) : "rax", "r8", "cc");
+    mix(3, f & 0x8c5);
+    uint64_t *at = &b;
+    __asm__("movq %1, %%rax\n\ttestq %%rax, (%%rax)\n\tpushfq\n\tpopq %0" : "=r"(f) : "r"(at), "m"(b) : "rax", "cc");
+    mix(3, ((f & 0x40) != 0) == ((b & (uint64_t)at) == 0));
+    __m128i x = _mm_set_epi64x((long long)a, (long long)b), y = _mm_set_epi64x((long long)b, (long long)rnd());
+    uint64_t q[2];
+#define ZERO(insn, reg, other) do {                                               \
+        __m128i z_;                                                               \
+        __asm__("movdqu %1, %%xmm1\n\tmovdqu %2, %%xmm9\n\t" insn " %%" other ", %%" reg "\n\tmovdqa %%" reg ", %0" \
+                : "=x"(z_) : "m"(x), "m"(y) : "xmm1", "xmm9");                    \
+        _mm_storeu_si128((__m128i *)q, z_); mix(3, q[0]); mix(3, q[1]);           \
+    } while (0)
+    ZERO("pxor", "xmm1", "xmm1"); ZERO("pxor", "xmm1", "xmm9"); ZERO("pxor", "xmm9", "xmm9");
+    ZERO("xorps", "xmm1", "xmm1"); ZERO("xorps", "xmm9", "xmm1"); ZERO("xorpd", "xmm9", "xmm9"); ZERO("xorpd", "xmm1", "xmm9");
+    // An indirect jump through memory.
+    void *targets[2] = {&&zero, &&one};
+    __asm__ goto("jmp *(%0,%1,8)" : : "r"(targets), "r"(a & 1) : "memory" : zero, one);
+one: mix(3, 1); goto end;
+zero: mix(3, 2);
+end:;
+}
+
 static void mix256(__m256i v) {
     uint64_t q[4];
     _mm256_storeu_si256((__m256i *)q, v);
@@ -228,6 +309,7 @@ static void vector_round(void) {
     mix256(_mm256_castsi128_si256(_mm_aesdec_si128(x, y))); mix256(_mm256_castsi128_si256(_mm_aesdeclast_si128(x, y)));
     mix256(_mm256_castsi128_si256(_mm_aesimc_si128(x))); mix256(_mm256_castsi128_si256(_mm_aeskeygenassist_si128(x, 0x1b)));
     mix256(_mm256_castsi128_si256(_mm_clmulepi64_si128(x, y, 0x10)));
+    mix256(_mm256_castsi128_si256(_mm_clmulepi64_si128(x, y, 0x01)));
 }
 
 int main(void) {
@@ -244,11 +326,13 @@ int main(void) {
         imm_shifts(values[v]);
     }
     movs_checks();
+    page_split_check();
     for (int i = 0; i < 200000; i++) integer_round();
+    for (int i = 0; i < 100000; i++) bit_round();
     for (int i = 0; i < 20000; i++) vector_round();
     // tools/cpu-correctness.mjs compares this line with the host's.
-    printf("digest mul/div %016llx crc32 %016llx vector %016llx\n", (unsigned long long)digests[0],
-           (unsigned long long)digests[1], (unsigned long long)digests[2]);
+    printf("digest mul/div %016llx crc32 %016llx vector %016llx bits %016llx\n", (unsigned long long)digests[0],
+           (unsigned long long)digests[1], (unsigned long long)digests[2], (unsigned long long)digests[3]);
     printf("%u of %u checks failed\n", failures, checks);
     return failures != 0;
 }
