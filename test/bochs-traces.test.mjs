@@ -13,8 +13,8 @@ const tool = path.resolve(import.meta.dirname, "../tools/bochs-traces.cjs");
 test("trace probe subtracts the restored counters and follows WASM memory growth", { timeout: 5000 }, async t => {
   const worker = new Worker(`
     const { parentPort } = require("node:worker_threads");
-    const counts = new BigUint64Array(11).fill(2n ** 54n);
-    globalThis.Module = { HEAPU8: new Uint8Array(counts.buffer), _td_trace_stats: () => 8 };
+    const counts = new BigUint64Array(12).fill(2n ** 54n);
+    globalThis.Module = { HEAPU8: new Uint8Array(counts.buffer), _td_trace_stats: () => 8, _td_pool_flush_count: () => 88 };
     parentPort.on("message", () => {
       const grown = new BigUint64Array(32);
       grown.set(counts);
@@ -22,6 +22,7 @@ test("trace probe subtracts the restored counters and follows WASM memory growth
       grown[3] += 5n;
       grown[4] += 3n;
       grown[6] += 1n;
+      grown[11] += 2n;
       Module.HEAPU8 = new Uint8Array(grown.buffer);
     });
   `, { eval: true, execArgv: ["--require", tool], stderr: true, workerData: { restore: true, bochsDir: "test" } });
@@ -39,6 +40,6 @@ test("trace probe subtracts the restored counters and follows WASM memory growth
   assert.equal(summary.status, 0, summary.stderr);
   assert.deepEqual(JSON.parse(summary.stdout), {
     dispatch: 24, lookupMiss: 0, attempt: 10, hit: 6, relink: 0, miss: 2,
-    event: 0, depth: 0, timer: 0, prefetch: 0, unfinished: 2,
+    event: 0, depth: 0, timer: 0, prefetch: 0, poolFlush: 4, unfinished: 2,
   });
 });
