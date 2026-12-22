@@ -277,6 +277,12 @@ TD_PG_CONCURRENCY=3 TD_PG_TIMINGS=1 bash "$td/tools/effect-pg/run.sh" snapshot "
 node "$td/tools/effect-pg/summary.mjs" three.log
 ```
 
+Test files run one after another, which keeps timings comparable. Set
+`TD_PG_FILES` to run that many files at once, each with its own VMs. With
+`TD_PG_FILES=10 TD_PG_CONCURRENCY=3` on a computer with 16 cores, all 256 tests
+passed twice, in 87 and 90 s. One file at a time took 186 s. Ten VMs used about
+15 GB of memory.
+
 To investigate cases close to the five-second deadline, use the same
 snapshot for both runs. Leave `TD_PG_LONG_TIMEOUTS` and `TD_PG_SERIAL`
 unset. Run from the disposable Effect checkout.

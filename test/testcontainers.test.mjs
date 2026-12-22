@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { restore, runTests, save } from "tinydock";
-import { hostCommand, runSuite } from "../lib/snapshot/tests.mjs";
+import { defaultJobs, hostCommand, runSuite } from "../lib/snapshot/tests.mjs";
 
 test("the test runner passes literal arguments and preserves exit status", async () => {
   const script = 'process.exit(process.argv[1] === "a $ b" && process.env.FIXTURE === "ok" ? 7 : 9)';
@@ -36,6 +36,31 @@ test("test mode requires an explicit command separator and a usable Docker confi
   const result = cli("unused", "--", "node", "--test", "--help");
   assert.equal(result.status, 1);
   assert.match(result.stderr, /tc.host/);
+});
+
+test("test files get their own VMs, as many as the cores and memory allow", async t => {
+  const GiB = 2 ** 30;
+  assert.equal(defaultJobs(1536, { cores: 16, free: 64 * GiB }), 8);
+  assert.equal(defaultJobs(1536, { cores: 16, free: 10 * GiB }), 4);
+  assert.equal(defaultJobs(1536, { cores: 1, free: GiB }), 1);
+  await assert.rejects(runTests("unused", ["node"], { jobs: 2 }), /jobs requires files/);
+  await assert.rejects(runTests("unused", ["node"], { files: [] }), /Expected test files/);
+  await assert.rejects(runTests("unused", ["node"], { files: ["a"], jobs: 0 }), /from 1 to 254/);
+  await assert.rejects(runTests("unused", ["node"], { files: ["a"], bind: "127.0.0.2" }), /own address/);
+  const cli = (...args) => spawnSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args], { encoding: "utf8" });
+  assert.match(cli("test", "unused", "--jobs", "2", "--", "node").stderr, /--jobs requires --each/);
+  assert.match(cli("test", "unused", "--each", "a", "--bind", "127.0.0.2", "--", "node").stderr, /--each requires/);
+  assert.match(cli("test", "unused", "--each", "a", "--jobs", "x", "--", "node").stderr, /from 1 to 254/);
+});
+
+test("a suite's output can be collected, also when a process stays behind", async () => {
+  const seen = [];
+  const script = `process.stdout.write("out"); process.stderr.write("err");
+    require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 4000)"], { stdio: "inherit", detached: true }).unref();`;
+  const code = await runSuite([process.execPath, "-e", script], undefined, process.env, new Promise(() => {}),
+    (stream, data) => seen.push(stream + ":" + data));
+  assert.equal(code, 0);
+  assert.deepEqual(seen.sort(), ["stderr:err", "stdout:out"]);
 });
 
 test("a host command during a save uses the VM's Docker and must succeed", async t => {
