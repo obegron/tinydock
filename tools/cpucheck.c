@@ -1,7 +1,7 @@
 // Guest side of tools/cpu-correctness.mjs: instruction results the emulator
 // has gotten wrong before, checked against the architectural definition.
 //
-//   gcc -O2 -static -mavx2 -o out/cpucheck tools/cpucheck.c
+//   gcc -O2 -static -mavx2 -maes -mpclmul -o out/cpucheck tools/cpucheck.c
 //
 // Prints one line per failure and a summary; exits 1 on any failure.
 #define _GNU_SOURCE
@@ -142,6 +142,94 @@ static void movs_checks(void) {
     free(ref);
 }
 
+// ---- a digest over many results, for comparison with a real CPU.
+// The operands mix random values with the edges of each width.
+static uint64_t state = 88172645463325252ull, digests[3];
+static uint64_t rnd(void) {
+    state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+    return state;
+}
+static uint64_t operand(void) {
+    static const uint64_t edges[] = {0, 1, 2, 0x7f, 0x80, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff, 0x100000000,
+        0x7fffffffffffffff, 0x8000000000000000, 0x8000000000000001, 0xfffffffffffffffe, ~0ull, 0xffffffff00000000};
+    uint64_t r = rnd();
+    switch (r & 3) {
+    case 0: return edges[(r >> 8) & 15];
+    case 1: return rnd() >> ((r >> 8) & 63);
+    case 2: return ~(rnd() >> ((r >> 8) & 63));
+    default: return rnd();
+    }
+}
+static void mix(int n, uint64_t v) {
+    digests[n] = ((digests[n] << 7) | (digests[n] >> 57)) + (v ^ 0x9e3779b97f4a7c15ull);
+}
+
+static void integer_round(void) {
+    uint64_t a = operand(), b = operand(), d = operand(), lo, hi, flags;
+    __asm__("mulq %3" : "=a"(lo), "=d"(hi) : "a"(a), "r"(b) : "cc"); mix(0, lo); mix(0, hi);
+    // CF and OF are the only flags that multiplication defines.
+    __asm__("imulq %4\n\tpushfq\n\tpopq %2" : "=a"(lo), "=d"(hi), "=r"(flags) : "a"(a), "r"(b) : "cc");
+    mix(0, lo); mix(0, hi); mix(0, flags & 0x801);
+    lo = a;
+    __asm__("imulq %2, %0\n\tpushfq\n\tpopq %1" : "+r"(lo), "=r"(flags) : "r"(b) : "cc"); mix(0, lo); mix(0, flags & 0x801);
+    if (d) {
+        // The quotient fits when the upper half is below the divisor.
+        __asm__("divq %4" : "=a"(lo), "=d"(hi) : "a"(a), "d"(b % d), "r"(d) : "cc"); mix(0, lo); mix(0, hi);
+        __asm__("divq %4" : "=a"(lo), "=d"(hi) : "a"(a), "d"(0ull), "r"(d) : "cc"); mix(0, lo); mix(0, hi);
+        // Signed: keep the magnitude of the upper half below half the divisor.
+        int64_t sd = (int64_t)d, top = 0;
+        uint64_t magnitude = sd < 0 ? 0 - (uint64_t)sd : (uint64_t)sd;
+        if (magnitude > 3) top = (int64_t)(b % (magnitude / 2 - 1 + (magnitude < 6)));
+        if (b & 1) top = -top;
+        if (magnitude > 3 && (uint64_t)(top < 0 ? -top : top) < magnitude / 2 - 1) {
+            __asm__("idivq %4" : "=a"(lo), "=d"(hi) : "a"(a), "d"(top), "r"(d) : "cc"); mix(0, lo); mix(0, hi);
+        }
+    }
+    uint32_t c = (uint32_t)rnd();
+    mix(1, _mm_crc32_u64(c, a)); mix(1, _mm_crc32_u32(c, (uint32_t)a));
+    mix(1, _mm_crc32_u16(c, (uint16_t)a)); mix(1, _mm_crc32_u8(c, (uint8_t)a));
+}
+
+static void mix256(__m256i v) {
+    uint64_t q[4];
+    _mm256_storeu_si256((__m256i *)q, v);
+    for (int i = 0; i < 4; i++) mix(2, q[i]);
+}
+static void vector_round(void) {
+    __m256i a = _mm256_set_epi64x(operand(), operand(), operand(), operand());
+    __m256i b = _mm256_set_epi64x(operand(), operand(), operand(), operand());
+    __m128i x = _mm256_castsi256_si128(a), y = _mm256_castsi256_si128(b);
+#define V(op) mix256(_mm256_##op(a, b))
+    V(add_epi8); V(add_epi16); V(add_epi32); V(add_epi64); V(sub_epi8); V(sub_epi16); V(sub_epi32); V(sub_epi64);
+    V(adds_epi8); V(adds_epu8); V(adds_epi16); V(adds_epu16); V(subs_epi8); V(subs_epu8); V(subs_epi16); V(subs_epu16);
+    V(mullo_epi16); V(mulhi_epi16); V(mulhi_epu16); V(mulhrs_epi16); V(mullo_epi32); V(mul_epu32); V(mul_epi32);
+    V(madd_epi16); V(maddubs_epi16); V(sad_epu8); V(avg_epu8); V(avg_epu16); V(hadd_epi16); V(hadd_epi32); V(hadds_epi16);
+    V(min_epi8); V(min_epu8); V(min_epi16); V(min_epu16); V(min_epi32); V(min_epu32);
+    V(max_epi8); V(max_epu8); V(max_epi16); V(max_epu16); V(max_epi32); V(max_epu32);
+    V(cmpeq_epi8); V(cmpeq_epi16); V(cmpeq_epi32); V(cmpeq_epi64); V(cmpgt_epi8); V(cmpgt_epi16); V(cmpgt_epi32); V(cmpgt_epi64);
+    V(and_si256); V(andnot_si256); V(or_si256); V(xor_si256); V(shuffle_epi8); V(sign_epi8); V(sign_epi16); V(sign_epi32);
+    V(packs_epi16); V(packus_epi16); V(packs_epi32); V(packus_epi32);
+    V(unpacklo_epi8); V(unpackhi_epi8); V(unpacklo_epi16); V(unpackhi_epi16); V(unpacklo_epi32); V(unpackhi_epi32); V(unpacklo_epi64); V(unpackhi_epi64);
+    V(sllv_epi32); V(sllv_epi64); V(srlv_epi32); V(srlv_epi64); V(srav_epi32); V(permutevar8x32_epi32);
+    mix256(_mm256_abs_epi8(a)); mix256(_mm256_abs_epi16(a)); mix256(_mm256_abs_epi32(a));
+    mix256(_mm256_shuffle_epi32(a, 0x1b)); mix256(_mm256_alignr_epi8(a, b, 5)); mix256(_mm256_permute4x64_epi64(a, 0x4e));
+    mix256(_mm256_cvtepu8_epi16(x)); mix256(_mm256_cvtepi8_epi32(x)); mix256(_mm256_cvtepi32_epi64(x)); mix256(_mm256_cvtepu32_epi64(x));
+    mix(2, (uint32_t)_mm256_movemask_epi8(a));
+    // Finite floating-point values, so that no result depends on NaN rules.
+    __m256d p = _mm256_cvtepi32_pd(x), q = _mm256_add_pd(_mm256_cvtepi32_pd(y), _mm256_set1_pd(0.5));
+#define D(op) mix256(_mm256_castpd_si256(_mm256_##op(p, q)))
+    D(add_pd); D(sub_pd); D(mul_pd); D(div_pd); D(min_pd); D(max_pd); D(hadd_pd); D(unpacklo_pd);
+    mix256(_mm256_castpd_si256(_mm256_sqrt_pd(_mm256_mul_pd(p, p)))); mix256(_mm256_castpd_si256(_mm256_cmp_pd(p, q, _CMP_LT_OQ)));
+    __m256 f = _mm256_cvtepi32_ps(a), g = _mm256_add_ps(_mm256_cvtepi32_ps(b), _mm256_set1_ps(0.5f));
+#define F(op) mix256(_mm256_castps_si256(_mm256_##op(f, g)))
+    F(add_ps); F(sub_ps); F(mul_ps); F(min_ps); F(max_ps); F(unpackhi_ps);
+    mix256(_mm256_cvttps_epi32(_mm256_mul_ps(f, _mm256_set1_ps(0.25f))));
+    mix256(_mm256_castsi128_si256(_mm_aesenc_si128(x, y))); mix256(_mm256_castsi128_si256(_mm_aesenclast_si128(x, y)));
+    mix256(_mm256_castsi128_si256(_mm_aesdec_si128(x, y))); mix256(_mm256_castsi128_si256(_mm_aesdeclast_si128(x, y)));
+    mix256(_mm256_castsi128_si256(_mm_aesimc_si128(x))); mix256(_mm256_castsi128_si256(_mm_aeskeygenassist_si128(x, 0x1b)));
+    mix256(_mm256_castsi128_si256(_mm_clmulepi64_si128(x, y, 0x10)));
+}
+
 int main(void) {
     static const uint64_t values[] = {0x8000000000000001ull, 0xfedcba9876543210ull, 0x7fffffffffffffffull};
     static const uint64_t counts[] = {0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 1ull << 32, ~0ull};
@@ -156,6 +244,11 @@ int main(void) {
         imm_shifts(values[v]);
     }
     movs_checks();
+    for (int i = 0; i < 200000; i++) integer_round();
+    for (int i = 0; i < 20000; i++) vector_round();
+    // tools/cpu-correctness.mjs compares this line with the host's.
+    printf("digest mul/div %016llx crc32 %016llx vector %016llx\n", (unsigned long long)digests[0],
+           (unsigned long long)digests[1], (unsigned long long)digests[2]);
     printf("%u of %u checks failed\n", failures, checks);
     return failures != 0;
 }

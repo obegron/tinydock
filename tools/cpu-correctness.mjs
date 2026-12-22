@@ -3,7 +3,7 @@
 //
 //   node tools/cpu-correctness.mjs DIST
 //
-// Needs gcc on an x86-64 host with AVX2. Exits 1 on any guest failure.
+// Needs gcc on an x86-64 host with AVX2 and AES. Exits 1 on any guest failure.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -13,10 +13,13 @@ const [dist] = process.argv.slice(2);
 if (!dist) throw new Error("Usage: node tools/cpu-correctness.mjs DIST");
 const root = path.resolve(import.meta.dirname, "..");
 const binary = path.join(root, "out", "cpucheck");
-execFileSync("gcc", ["-O2", "-static", "-mavx2", "-o", binary, path.join(root, "tools", "cpucheck.c")], { stdio: "inherit" });
+execFileSync("gcc", ["-O2", "-static", "-mavx2", "-maes", "-mpclmul", "-o", binary, path.join(root, "tools", "cpucheck.c")], { stdio: "inherit" });
 const native = execFileSync(binary, { encoding: "utf8" }).trim();
 console.log(`host:  ${native.split("\n").at(-1)}`);
 assert.match(native, /^0 of \d+ checks failed$/m, "the reference values disagree with this host CPU");
+
+const digest = output => output.split("\n").find(line => line.startsWith("digest "));
+assert.ok(digest(native));
 
 const vm = new VM({ distDir: path.resolve(dist), mem: 512, cmdline: "TD_AGENT=1 NODOCKER=1" });
 let rc;
@@ -33,6 +36,10 @@ try {
   for (const line of lines.slice(0, -1).slice(0, 40)) console.log("  " + line);
   if (lines.length > 41) console.log(`  ... ${lines.length - 41} more`);
   console.log(`guest: ${lines.at(-1)}`);
+  if (digest(result.output) !== digest(native)) {
+    console.log(`  host  ${digest(native)}\n  guest ${digest(result.output)}`);
+    rc = 1;
+  }
 } finally {
   await vm.terminate();
 }
