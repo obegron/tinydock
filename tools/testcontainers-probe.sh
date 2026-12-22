@@ -9,8 +9,12 @@ cp tools/testcontainers-probe.mjs "$work/suite.mjs"
 node bin/tinydock.mjs snapshot save "$work/docker" --docker --pull testcontainers/ryuk:0.14.0 \
   --exec 'set -e
     cd /
-    tar -cf - bin/busybox lib/ld-musl-x86_64.so.1 | docker import - tinydock-probe:1'
-for round in 1 2; do
-  echo "Testcontainers restore $round"
-  node bin/tinydock.mjs snapshot test "$work/docker" -- node --test "$work/suite.mjs"
-done
+    tar -cf - bin/busybox lib/ld-musl-x86_64.so.1 | docker import - tinydock-probe:1
+    # crun 1.28 ignores --pid=host when Docker also asks for a time namespace.
+    [ "$(docker run --rm --pid=host tinydock-probe:1 /bin/busybox readlink /proc/self/ns/pid)" = "$(readlink /proc/self/ns/pid)" ]
+    [ "$(docker run --rm tinydock-probe:1 /bin/busybox readlink /proc/self/ns/pid)" != "$(readlink /proc/self/ns/pid)" ]'
+suite=(node bin/tinydock.mjs snapshot test "$work/docker" -- node --test "$work/suite.mjs")
+echo "Testcontainers restore, default settings"
+env -u TESTCONTAINERS_RYUK_DISABLED "${suite[@]}"
+echo "Testcontainers restore, with Ryuk"
+TESTCONTAINERS_RYUK_DISABLED=false EXPECT_RYUK=1 "${suite[@]}"
