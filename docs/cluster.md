@@ -24,12 +24,13 @@ docker compose up -d
 ## How it works
 
 The VMs are nodes of a Docker swarm on one relay. A proxy
-(`lib/cluster/proxy.mjs`) puts each new container on the VM with the fewest.
+(`lib/cluster/proxy.mjs`) puts each new container on the least busy VM.
 
 - Containers that share a volume or a network namespace stay together. A
   volume exists on one VM. A new one gets its place with its first container.
 - Containers that mount a path from inside the VM go to the first VM. The
-  folder from `--share` is at `/mnt/host` on all of them.
+  folder from `--share` is on all of them, so with `--share .` a compose file
+  can mount `./config` and still use every VM.
 - Networks become attachable overlay networks, which reach across the VMs.
 - Pulled images go to every VM. Others are copied when a container needs them.
 

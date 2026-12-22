@@ -56,9 +56,9 @@ async function fakeDocker(t, number, containers = []) {
   return { port: server.address().port, created, seen, images, volumes };
 }
 
-async function cluster(t, { saved = [], forwards = [] } = {}) {
+async function cluster(t, { saved = [], forwards = [], guests = [], mapMounts } = {}) {
   const vms = [await fakeDocker(t, 1, saved[0]), await fakeDocker(t, 2, saved[1])];
-  const proxy = await startClusterProxy({ nodes: vms.map(({ port }, i) => ({ port, forwards: forwards[i] })) });
+  const proxy = await startClusterProxy({ nodes: vms.map(({ port }, i) => ({ port, forwards: forwards[i], vm: guests[i] })), mapMounts });
   t.after(() => { proxy.closeAllConnections(); proxy.close(); });
   const docker = dockerClient(proxy.address().port);
   const create = (name, config) => docker("POST", `/v1.50/containers/create?name=${name}`, { Image: "app", ...config });
@@ -159,4 +159,27 @@ test("networks reach across VMs and images follow their containers", async t => 
   await create("two", { Image: "built" });
   assert.deepEqual(names(), [["one"], ["two"]]);
   assert.ok(vms[1].images.has("built"));
+});
+
+test("a new container avoids a busy or full VM", async t => {
+  const guest = (average, available) => ({ run: async () => ({ rc: 0, output: `${average} 0.10 0.05 1/90 1234\n1000\n${available}\n` }) });
+  const old = (vm, n) => Array.from({ length: n }, (_, i) => ({ Id: `${vm}-old${i}`, Names: [`/old${vm}${i}`], Created: 0 }));
+  for (const [guests, saved, expected] of [
+    [[guest("1.90", 900), guest("0.05", 900)], [old(1, 1), old(2, 4)], [[], ["new"]]],
+    [[guest("0.02", 90), guest("0.90", 900)], [old(1, 1), old(2, 4)], [[], ["new"]]],
+    [[guest("0.30", 900), guest("0.05", 900)], [old(1, 1), old(2, 2)], [["new"], []]],
+  ]) {
+    const { create, names } = await cluster(t, { guests, saved });
+    await create("new");
+    assert.deepEqual(names(), expected);
+  }
+});
+
+test("a container that mounts the shared folder can run on every VM", async t => {
+  const { hostPaths } = await import("../lib/host-paths.mjs");
+  const { vms, create, names } = await cluster(t, { mapMounts: hostPaths("/home/me/shop", { windows: false }) });
+  await create("first");
+  await create("second", { HostConfig: { Binds: ["/home/me/shop/conf:/conf"] } });
+  assert.deepEqual(names(), [["first"], ["second"]]);
+  assert.deepEqual(vms[1].created[0].HostConfig.Binds, ["/mnt/host/conf:/conf"]);
 });

@@ -281,7 +281,8 @@ and snapshots don't attach a block device.
 3.5 seconds, with `~/stuff` mounted at `/mnt/host`. Add `--app` or `--web`
 to get that shell in a browser window instead of the terminal. The mount is live and
 read-write in both directions: no network, scp or netcat involved. In Docker
-mode, containers can bind-mount it (`docker run -v /mnt/host:/data …`).
+mode, containers can mount paths inside it as usual, such as
+`docker run -v ~/stuff/data:/data …` or `./config` in a compose file.
 
 The guest side is a FUSE filesystem (`tdio share`). Each file operation is one
 request over the `.fscmd` channel, and the launcher performs it inside the share
@@ -338,12 +339,15 @@ tinydock. Checked with Compose 5.8.1 and buildx 0.39.1:
   driver, and with a `docker-container` builder created on a context that
   points at tinydock.
 
-Two things differ from Docker on the host:
+Some things differ from Docker on the host:
 
 - **Bind mounts of host paths are empty.** `-v ./data:/data` or a Compose
   bind mount refers to a path inside the VM, so Docker creates an empty
-  directory there. Use `--share DIR` and mount from `/mnt/host` instead, for
-  example `-v /mnt/host/data:/data`, or use named volumes.
+  directory there. Start tinydock with `--share DIR` and mount paths inside
+  `DIR`, or use named volumes.
+- **Health checks get more time.** Failures in the first 5 minutes do not make
+  a container unhealthy, or in 10 times its own start period if that is
+  longer. Programs start slowly here. A check that succeeds counts at once.
 - **Only x86_64 images run.** `--platform linux/arm64` builds fail at the
   first `RUN` step with `exec format error`; the VM has no emulators for
   other architectures.

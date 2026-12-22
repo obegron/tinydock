@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import dgram from "node:dgram";
 import net from "node:net";
 import test from "node:test";
 import { Relay } from "../lib/relay.mjs";
@@ -64,9 +65,25 @@ test("IPC handles early assignments, releases, cancellation and shutdown", async
   await shutdown;
 });
 
+// Windows reserves some UDP ports, so a free TCP port can be refused for UDP.
+async function listenWhereUdpIsFree() {
+  for (let attempt = 1; ; attempt++) {
+    const server = net.createServer().listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const udp = dgram.createSocket("udp4");
+    try {
+      udp.bind(server.address().port, "127.0.0.1");
+      await once(udp, "listening");
+      return server;
+    } catch (error) {
+      await new Promise(resolve => server.close(resolve));
+      if (attempt === 20) throw error;
+    } finally { udp.close(); }
+  }
+}
+
 test("IPC restore surfaces a failed bind and leaves no partial batch", async t => {
-  const server = net.createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenWhereUdpIsFree();
   t.after(() => server.close());
   const relay = new Relay();
   t.after(() => relay.stop());

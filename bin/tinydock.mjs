@@ -7,6 +7,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { Relay } from "../lib/relay.mjs";
 import { chooseDiskDriver, prepareDisk, lockDisk } from "../lib/disk.mjs";
+import { hostPaths } from "../lib/host-paths.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward, hostPortProblem } from "../lib/autoforward.mjs";
@@ -39,7 +40,8 @@ const HELP = `usage: tinydock [options]\n       tinydock cluster --help\n       
   --disk-size SIZE      size for a new disk image (default 20G)
   --disk-readonly       never write to the --disk image: changes stay in RAM and are lost
                         at exit. Several VMs can use one image, e.g. with images pulled.
-  --share DIR           host directory to show in the guest at /mnt/host
+  --share DIR           host directory to show in the guest at /mnt/host. Containers can mount
+                        paths inside it as usual, such as ./config in a compose file
   --mem MIB             guest RAM in MiB (default 1536, max 8192)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    host address for the Docker API and forwarded ports (default 127.0.0.1)
@@ -342,6 +344,7 @@ async function onReady(info) {
         listenPort: dockerPort, listenHost: opt["docker-host"], upstreamPort, vm,
         fastPullEnabled: !opt["no-fast-pull"], cacheDir, log,
         checkPorts: async id => autoforward?.portProblem(id),
+        mapMounts: hostPaths(shareDir, { warn: say }),
       });
     } catch (e) {
       say(`cannot listen on ${opt["docker-host"]}:${dockerPort}: ${e.message} (use --docker-port)`);
