@@ -630,7 +630,8 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
   host-synchronized PIT. If a previous Bochs snapshot runs timers too fast,
   recreate it from a fresh boot. Restore preserves the captured timer
   choice. Every two minutes, init checks the host clock with `tdio clock`
-  and falls back to the RTC if needed.
+  and falls back to the RTC if needed. The answer leaves out timer ticks
+  that the emulator still owes the guest, so they are not counted twice.
 - **NBD** (`--disk-driver nbd`): `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
   it read-only. A read-write holder blocks mounting, because `BLK_DEV_WRITE_MOUNTED` is off.
 - **`.fscmd`**: the 9p server holds a read of `/.fscmd` until the request
