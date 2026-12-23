@@ -157,9 +157,12 @@ storing it twice.
 - `pack`, `push`, `encrypt` and `copy` refuse these snapshots. Copy the
   directory with a tool that keeps sparse files, such as `cp --sparse=always`.
 
-A Db2 11.5 container with a 12 GB disk took 19 minutes to set up. Copying its
-disk took 20 s, and its restores answer the Docker API in 1.1–1.3 s. The first
-database connection then took 13–33 s, later queries 1–2 s.
+Slow servers gain the most. A Db2 11.5 container took an hour to unpack and
+set up in a 3 GiB VM. Restored from its snapshot, it was ready for a Java
+program on this computer in 2 s. The first connection then took 3–5 s, later
+ones 0.1–0.2 s, and inserting 100 rows 0.1–0.3 s. Run some queries before the
+save, and `db2 activate db`: without that, the first connection took 13–33 s
+in an earlier test.
 
 ## Snapshot timings and setup progress
 
