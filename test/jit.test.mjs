@@ -89,11 +89,12 @@ test("save and restore pass the option on", { timeout: 10000 }, async t => {
   await assert.rejects(save(dir, { dist, jit: true }), /has no JIT/);
   await assert.rejects(save(dir, { dist, jit: "yes" }), /jit must be a boolean/);
   fs.mkdirSync(dir);
-  encode(dir, { ...compatibility(dist), abi: bochsAbi, emulatorFiles: bochsPins(dist), docker: true, ip: "10.0.2.15" },
+  const manifest = encode(dir, { ...compatibility(dist), abi: bochsAbi, emulatorFiles: bochsPins(dist), docker: true, ip: "10.0.2.15" },
     {
     engine: "bochs", size: 65536, stack: 1024, monotonic: 1, next: 2, fds: [],
     poll: { handle: 1, arg: 0, callback: 0 },
   }, () => Buffer.alloc(65536));
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest));
   await assert.rejects(restore(dir, { dist, jit: true }), /has no JIT/);
   process.env.TINYDOCK_JIT = "1";
   await assert.rejects(restore(dir, { dist }), /has no JIT/);
