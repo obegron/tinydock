@@ -388,7 +388,8 @@ The proxy answers `POST /images/create` itself:
 1. It resolves the linux/amd64 manifest. It uses the client's `X-Registry-Auth` credentials or anonymous tokens.
 2. It downloads layers in parallel and verifies their digests.
 3. It decompresses gzip/zstd natively into `~/.cache/tinydock/layers` (keyed by diff ID).
-4. It writes a `docker save` archive, and the guest runs `tdio cat … | docker load`.
+4. It checks each layer again and makes the file list (tar-split) that Docker keeps for it. This work is much slower in the VM.
+5. The guest runs `docker load` with a small archive that only names the layers. The VM's `dockerd` is built with `rootfs/dockerd.patch` and reads the layers straight from the host through pipes, without checking them again. Archives from elsewhere are still checked.
 
 If the image is already in the VM, the pull just re-tags it. If anything fails,
 the pull falls back to a normal pull inside the VM. Pulls by digest also use the
@@ -396,8 +397,8 @@ in-VM path, because `docker load` can't record repo digests.
 
 ## Numbers
 
-Measured on 2026-12-21 with `node tools/readme-numbers.mjs` on tinydock-bochs
-v0.5.4, Node 26.15.1 and an AMD Ryzen 7 5800H running Linux. Boot times are
+Measured on 2026-12-23 with `node tools/readme-numbers.mjs` on tinydock-bochs
+v0.7.1, Node 26.15.1 and an AMD Ryzen 7 5800H running Linux. Boot times are
 medians of three launches, from starting the launcher to its ready line. Each
 disk pair formats a fresh disk and then reopens it. The other rows are single
 runs. Pulls use Docker Hub, so they depend on the network. Each run starts
@@ -410,31 +411,29 @@ guest-side `docker version` command then takes about 1.7 s in a RAM guest.
 
 | | NBD disk | virtio-blk disk (default) |
 |---|---|---|
-| boot to Docker API ready, Docker data in RAM | 17.3 s | |
-| boot to Docker API ready, new `--disk` (formatted) | 18.4 s | 17.6 s |
-| boot to Docker API ready, existing `--disk` (checked) | 19.8 s | 17.6 s |
-| boot to a shell, `--no-docker` | 3.5 s | |
-| `docker pull alpine:3.23` | 6.3 s | 5.8 s |
-| `docker pull nginx:alpine`, empty host cache | 20 s | 27 s |
-| `docker pull nginx:alpine`, warm host cache (the guest's `docker load`) | 19 s | 18 s |
-| `docker pull nginx:alpine`, in-VM (`--no-fast-pull`, Docker data in RAM) | 37 s | |
-| re-pull of a present image | 1.2 s | 1.0 s |
-| `docker run -d -p` nginx, to the command returning / first HTTP response | 8.4 s / 9.4 s | 5.1 s / 6.0 s |
-| data disk (ext4) write / read | 19 MB/s / 34 MB/s | 50 MB/s / 168 MB/s |
-| host share (`/mnt/host`) write / read | 24 MB/s / 17 MB/s | 23 MB/s / 16 MB/s |
-| guest network through the relay | 2.5 MiB/s down, 9.8 MiB/s up | 2.6 MiB/s down, 9.3 MiB/s up |
-| guest CPU: BusyBox sha256sum / gzip | 2.5 MB/s / 0.8 MB/s | 2.6 MB/s / 0.8 MB/s |
+| boot to Docker API ready, Docker data in RAM | 13.9 s | |
+| boot to Docker API ready, new `--disk` (formatted) | 16.0 s | 15.2 s |
+| boot to Docker API ready, existing `--disk` (checked) | 17.0 s | 15.3 s |
+| boot to a shell, `--no-docker` | 2.2 s | |
+| `docker pull alpine:3.23` | 5.4 s | 4.3 s |
+| `docker pull nginx:alpine`, empty host cache | 11.1 s | 9.6 s |
+| `docker pull nginx:alpine`, warm host cache | 9.9 s | 8.4 s |
+| `docker pull nginx:alpine`, in-VM (`--no-fast-pull`, Docker data in RAM) | 31 s | |
+| re-pull of a present image | 1.1 s | 1.0 s |
+| `docker run -d -p` nginx, to the command returning / first HTTP response | 6.8 s / 7.7 s | 3.3 s / 4.0 s |
+| data disk (ext4) write / read | 20 MB/s / 37 MB/s | 59 MB/s / 116 MB/s |
+| host share (`/mnt/host`) write / read | 26 MB/s / 17 MB/s | 27 MB/s / 19 MB/s |
+| guest network through the relay | 4.0 MiB/s down, 10.1 MiB/s up | 4.0 MiB/s down, 10.5 MiB/s up |
+| guest CPU: BusyBox sha256sum / gzip | 2.8 MB/s / 0.7 MB/s | 3.0 MB/s / 0.9 MB/s |
 
 Docker in the guest now uses crun instead of runc. Through the host
 Docker API, `docker exec` into a running container takes 0.39 s instead of
 1.13 s, and `docker run --rm alpine true` 2.1 s instead of 3.3 s, with the
-default seccomp profile (`node tools/exec-bench.mjs`; the table above was
-measured with runc).
+default seccomp profile (`node tools/exec-bench.mjs`).
 
-On v0.5.2 the warm nginx pull took 30 s and the in-VM pull 55 s. Most of
-the difference is SHA-256 hashing in `dockerd`, which now uses the emulated
-SHA instructions. Go hashing in the guest runs 6.3x faster
-(`tools/sha-correctness.mjs`).
+Before v0.4.0, `dockerd` checked every layer in the VM. Now the host does that,
+and `dockerd` reads the layers straight from it. Unpacking takes 1.8 to 3.2
+times less time, and the Db2 image (3.2 GB) under 4 minutes instead of 10 to 11.
 
 On the PostgreSQL fixture tools with a virtio-blk disk, random 4 KiB writes
 with `fdatasync` reach about 2,300-2,900 per second, against 250-280 on NBD.
