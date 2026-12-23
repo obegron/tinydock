@@ -42,6 +42,7 @@ test("test files get their own VMs, as many as the cores and memory allow", asyn
   const GiB = 2 ** 30;
   assert.equal(defaultJobs(1536, { cores: 16, free: 64 * GiB }), 8);
   assert.equal(defaultJobs(1536, { cores: 16, free: 10 * GiB }), 4);
+  assert.equal(defaultJobs(1536, { cores: 16, free: 10 * GiB, jit: true }), 3);
   assert.equal(defaultJobs(1536, { cores: 1, free: GiB }), 1);
   await assert.rejects(runTests("unused", ["node"], { jobs: 2 }), /jobs requires files/);
   await assert.rejects(runTests("unused", ["node"], { files: [] }), /Expected test files/);

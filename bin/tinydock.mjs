@@ -11,7 +11,7 @@ import { hostPaths } from "../lib/host-paths.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
 import { AutoForward, hostPortProblem } from "../lib/autoforward.mjs";
-import { checkEmulator, distOptions, MAX_GUEST_MEM, resolveBochs, resolveDist } from "../lib/dist.mjs";
+import { checkEmulator, distOptions, MAX_GUEST_MEM, resolveBochs, resolveDist, jitDriver, jitOption } from "../lib/dist.mjs";
 import { describeError, useEnvProxy } from "../lib/proxy-env.mjs";
 import { chooseNameserver, chooseSearch, readResolvConf } from "../lib/host-dns.mjs";
 
@@ -43,6 +43,8 @@ const HELP = `usage: tinydock [options]\n       tinydock cluster --help\n       
   --share DIR           host directory to show in the guest at /mnt/host. Containers can mount
                         paths inside it as usual, such as ./config in a compose file
   --mem MIB             guest RAM in MiB (default 1536, max 8192)
+  --jit                 translate the guest code that runs most to WebAssembly (experimental). Faster for
+                        long work, and uses more memory. Also TINYDOCK_JIT=1
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    host address for the Docker API and forwarded ports (default 127.0.0.1)
   --port-range A-B      guest ephemeral range Docker picks published ports from (default 20000-29999)
@@ -91,6 +93,7 @@ try {
     "dns-search": { type: "string" },
     "resolv-conf": { type: "string" },
     dist: { type: "string" },
+    jit: { type: "boolean" },
     verbose: { type: "boolean", short: "v", default: false },
     help: { type: "boolean", short: "h", default: false },
   } }));
@@ -181,6 +184,7 @@ try {
 try {
   checkEmulator();
   bochsDir = await resolveBochs({ say, log });
+  if (jitOption(opt.jit)) jitDriver(bochsDir);
 } catch (e) {
   say(`cannot get the emulator: ${describeError(e)}`);
   process.exit(1);
@@ -243,7 +247,7 @@ const cmdline = [
   opt["no-docker"] ? "NODOCKER=1" : "",
 ].filter(Boolean).join(" ");
 
-const vm = new VM({ distDir, mem, cmdline, netUrl: relay.wsUrl, disk, shareDir, bochsDir }).start();
+const vm = new VM({ distDir, mem, cmdline, netUrl: relay.wsUrl, disk, shareDir, bochsDir, jit: opt.jit }).start();
 if (!opt.web) {
   const output = attach ? process.stdout : fs.createWriteStream(path.join(stateDir, "console.log"));
   vm.on("console", (d) => output.write(d));

@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { BOCHS_FILES } from "../lib/dist.mjs";
+import { VM } from "../lib/vm.mjs";
+import { decode } from "../lib/snapshot/codec.mjs";
+import { compatibility } from "../lib/snapshot/format.mjs";
+import { SnapshotVM } from "../lib/snapshot/runtime.mjs";
+
+// A worker with a fake emulator, and a fake translator that writes to its memory.
+function fixture(t, { driver = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-jit-"));
+  const { TINYDOCK_JIT, TINYDOCK_BOCHS_DIR } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({ TINYDOCK_JIT, TINYDOCK_BOCHS_DIR })) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  delete process.env.TINYDOCK_JIT;
+  process.env.TINYDOCK_BOCHS_DIR = dir;
+  fs.mkdirSync(path.join(dir, "rootfs/files"), { recursive: true });
+  for (const f of [...BOCHS_FILES, "kernel-tinydock.bin", "rootfs/head"]) fs.writeFileSync(path.join(dir, f), "");
+  fs.writeFileSync(path.join(dir, "tinydock.cfg"), 'kernel: "kernel-tinydock.bin", cmdline: "", fs0: { file: "rootfs" }');
+  fs.writeFileSync(path.join(dir, "bochs.js"), `
+    Module.HEAPU8 = new Uint8Array(65536);
+    Module.FS = { streams: [] };
+    Module._emscripten_stack_get_current = () => 1024;
+    Module._td_run = () => { Module.HEAPU8[1] = 1; return 1; };
+    Module.tdNextRequest = 3;
+    Module.tdRequests = new Map([[2, { url: "http://tinydock.local/agent/poll", arg: 0, onload: 1 }]]);
+    Module.tdRootfsReady();
+    Module.postRun[0]();
+    require("node:worker_threads").parentPort.postMessage({ type: "agent-hello", info: {} });
+  `);
+  if (driver) {
+    fs.mkdirSync(path.join(dir, "jit"));
+    fs.writeFileSync(path.join(dir, "jit/driver.cjs"), `
+      exports.start = (M, options) => ({
+        run() { M.HEAPU8[2] = 2; return M._td_run(); },
+        capture() { M.HEAPU8[2] = 0; M.HEAPU8[3] = 3; },
+        set(more) { Object.assign(options, more); },
+        report() { return { limit: options.limit, ran: M.HEAPU8[2] }; },
+      });
+    `);
+  }
+  return dir;
+}
+
+test("the translator runs only when asked for", { timeout: 10000 }, async t => {
+  const distDir = fixture(t);
+  for (const [env, jit, want] of [[, undefined, undefined], [, true, { limit: 7, ran: 2 }],
+    ["1", undefined, { limit: 7, ran: 2 }], ["1", false, undefined], [, { limit: 5 }, { limit: 5, ran: 2 }]]) {
+    if (env) process.env.TINYDOCK_JIT = env; else delete process.env.TINYDOCK_JIT;
+    const vm = new VM({ distDir, jit }).start();
+    try {
+      await vm.ready;
+      assert.deepEqual(await vm.jit(jit?.limit ? {} : { limit: 7 }), want);
+    } finally { await vm.terminate(); }
+  }
+});
+
+test("a capture takes translated code out of the memory", { timeout: 10000 }, async t => {
+  const distDir = fixture(t);
+  for (const jit of [true, false]) {
+    const vm = new SnapshotVM({ distDir, manifest: { ...compatibility(distDir), docker: false }, jit }).start();
+    const dest = path.join(distDir, "capture" + jit);
+    try {
+      await vm.ready;
+      const manifest = await vm.capture(dest, AbortSignal.timeout(3000));
+      let heap;
+      await decode(dest, manifest, size => heap = Buffer.alloc(size));
+      assert.deepEqual([...heap.subarray(0, 4)], [0, 1, 0, jit ? 3 : 0]);
+    } finally { await vm.terminate(); }
+  }
+});
+
+test("an emulator without the translator says so", t => {
+  const distDir = fixture(t, { driver: false });
+  assert.throws(() => new VM({ distDir, jit: true }), /has no JIT/);
+  assert.doesNotThrow(() => new VM({ distDir }));
+});
