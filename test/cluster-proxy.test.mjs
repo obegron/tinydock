@@ -201,3 +201,52 @@ test("a start is tried again when Docker connects the networks in the wrong orde
   const other = await docker("POST", "/v1.50/containers/web/start");
   assert.deepEqual([other.status, other.json.message, starts()], [500, "no space left on device", 4]);
 });
+
+test("VMs join and leave while the cluster runs", async t => {
+  const vms = [await fakeDocker(t, 1), await fakeDocker(t, 2)], third = await fakeDocker(t, 3);
+  const nodes = vms.map(({ port }) => ({ port })), calls = [];
+  const control = { list: () => [{ vm: 1, state: "running" }], add: async () => { calls.push("add"); return "added"; },
+    stop: async number => { calls.push(`stop ${number}`); throw new Error("VM 1 manages the cluster"); } };
+  const proxy = await startClusterProxy({ nodes, control });
+  t.after(() => { proxy.closeAllConnections(); proxy.close(); });
+  const { port } = proxy.address(), docker = dockerClient(port);
+  const create = (name, HostConfig) => docker("POST", `/containers/create?name=${name}`, { Image: "app", HostConfig });
+  const numbers = async () => (await docker("GET", "/containers/json")).json.map(({ Names, VM }) => `${Names[0]} ${VM}`).sort();
+
+  await create("a");
+  await create("db", { Binds: ["data:/data"] });
+  vms[1].volumes.set("data", { Name: "data" });
+  const added = { port: third.port, number: 3 };
+  proxy.addNode(added);
+  await create("c");
+  assert.deepEqual(await numbers(), ["/a 1", "/c 3", "/db 2"]);
+
+  // What is on a VM that is shut down is not created a second time.
+  await proxy.removeNode(nodes[1], { keep: true });
+  assert.deepEqual(await numbers(), ["/a 1", "/c 3"]);
+  for (const [name, config] of [["db"], ["other", { Binds: ["data:/data"] }]]) {
+    const refused = await create(name, config);
+    assert.equal(refused.status, 500);
+    assert.match(refused.json.message, /VM 2, which is shut down/);
+  }
+  assert.equal((await docker("POST", "/volumes/create", { Name: "data" })).status, 500);
+  proxy.addNode(nodes[1]);
+  assert.deepEqual(await numbers(), ["/a 1", "/c 3", "/db 2"]);
+  await create("other", { Binds: ["data:/data"] });
+  assert.equal(vms[1].created.at(-1).name, "other");
+
+  // Data in RAM is gone, so its names are free.
+  await proxy.removeNode(added, { keep: false });
+  assert.equal((await create("c")).status, 201);
+
+  const ask = async (method, path, headers = { "X-Tinydock": "1" }) => {
+    const res = await fetch(`http://127.0.0.1:${port}/tinydock/vms${path}`, { method, headers });
+    return [res.status, await res.json()];
+  };
+  assert.deepEqual(await ask("GET", "", {}), [200, [{ vm: 1, state: "running" }]]);
+  assert.equal((await ask("POST", "", {}))[0], 403);
+  assert.deepEqual(await ask("POST", ""), [200, { message: "added" }]);
+  assert.deepEqual(await ask("POST", "/1/stop"), [500, { message: "VM 1 manages the cluster" }]);
+  assert.equal((await ask("POST", "/1/remove"))[0], 404);
+  assert.deepEqual(calls, ["add", "stop 1"]);
+});

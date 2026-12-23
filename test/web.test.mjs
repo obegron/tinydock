@@ -348,4 +348,25 @@ test("a cluster has one dashboard with each VM's console and load", {
   assert.equal(state.containers[0].vm, 2);
   assert.deepEqual(state.vms.map(({ cpu }) => cpu), [50, 100]);
   assert.deepEqual([state.usage.cpu, state.usage.memory, state.usage.storage], [75, 800 * 1024, 240 * 1024]);
+
+  // The page can shut down and add VMs, and sees the ones that are off.
+  const slots = [{ vm: 1, state: "running" }, { vm: 2, state: "running" }], asked = [];
+  web.setCluster({ list: () => slots,
+    stop: async number => { asked.push(number); slots[1].state = "off"; web.setVM(1, undefined); return "VM 2 is shut down"; },
+    add: async () => { throw new Error("Not enough free memory"); } });
+  ws.send(JSON.stringify({ type: "vm", action: "stop", id: 2 }));
+  // The terminal showed VM 2, so it goes back to the first.
+  assert.deepEqual(JSON.parse(await next()), { type: "console", vm: 0 });
+  assert.equal(await next(), "firsthidden");
+  assert.deepEqual(JSON.parse(await next()), { type: "vm", id: 2, action: "stop", text: "VM 2 is shut down", done: true, error: false });
+  ws.send(JSON.stringify({ type: "vm", action: "close", id: 1 }));
+  assert.equal(JSON.parse(await next()).error, true);
+  ws.send(JSON.stringify({ type: "vm", action: "add" }));
+  assert.equal(JSON.parse(await next()).text, "Not enough free memory");
+  assert.deepEqual(asked, [2]);
+  ws.send(JSON.stringify({ type: "status", list: true, protocol: 8 }));
+  const later = JSON.parse(await next());
+  assert.deepEqual(later.slots, slots);
+  assert.equal(later.vms[1], null);
+  assert.equal(later.usage.memory, 400 * 1024);
 });

@@ -251,3 +251,10 @@ dialog label.check input { width: 17px; height: 17px; margin: 0; accent-color: v
 #consoleVM:focus-visible { outline: 2px solid var(--accent) }
 #vms { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) }
 .usage:has(+ #vms:not([hidden])) { margin-bottom: 12px }
+#vms dt { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px }
+#vms button { background: #28313c; color: var(--accent); padding: 3px 9px; font-size: 13px }
+#vms button:hover { background: #364453 }
+#vms .stop { color: #ffd27a }
+#vms .off { color: var(--muted) }
+#vms .off button { margin-top: 8px }
+#vms .add { display: flex; align-items: center; justify-content: center; border-style: dashed }

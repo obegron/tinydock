@@ -21,6 +21,27 @@ docker compose up -d
 - `--verbose` shows which VM each container gets.
 - It needs the VM image from v0.3.7 or later.
 
+## Add and shut down VMs while it runs
+
+Use the buttons on the dashboard, or these commands in another terminal:
+
+```sh
+tinydock cluster ls
+tinydock cluster add       # ready after about 25 s
+tinydock cluster stop 3    # VM 3 and its containers
+tinydock cluster start 3
+```
+
+- New containers can use an added VM at once. Those that run already stay where
+  they are.
+- With `--disk`, a VM that is shut down keeps its containers, volumes and images
+  on its disk. They are back after `start`, and the containers are stopped then.
+  Until then, tinydock refuses to create containers or volumes with the same
+  names. The next `tinydock cluster --disk DIR` starts all VMs.
+- Without `--disk`, everything on that VM is lost.
+- VM 1 manages the cluster and runs as long as the cluster does. A cluster has
+  at most 8 VMs.
+
 ## How it works
 
 The VMs are nodes of a Docker swarm on one relay. A proxy
