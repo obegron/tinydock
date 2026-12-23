@@ -65,20 +65,20 @@ test("IPC handles early assignments, releases, cancellation and shutdown", async
   await shutdown;
 });
 
-// Windows reserves some UDP ports, so a free TCP port can be refused for UDP.
+// Windows reserves blocks of UDP ports, and gives out TCP ports in a row. So a
+// free UDP port comes first, and TCP uses the same number.
 async function listenWhereUdpIsFree() {
   for (let attempt = 1; ; attempt++) {
-    const server = net.createServer().listen(0, "127.0.0.1");
-    await once(server, "listening");
     const udp = dgram.createSocket("udp4");
+    udp.bind(0, "127.0.0.1");
+    await once(udp, "listening");
+    const server = net.createServer().listen(udp.address().port, "127.0.0.1");
     try {
-      udp.bind(server.address().port, "127.0.0.1");
-      await once(udp, "listening");
+      await once(server, "listening");
       return server;
     } catch (error) {
-      await new Promise(resolve => server.close(resolve));
       if (attempt === 20) throw error;
-    } finally { udp.close(); }
+    } finally { await new Promise(resolve => udp.close(resolve)); }
   }
 }
 
