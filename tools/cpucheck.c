@@ -638,7 +638,64 @@ static void later(int size) {
     put(0, size);
 }
 
+// What compilers use less: 8 and 16 bits, instructions that change memory, and
+// jumps to an address in a register.
+static int seq_more;
+static void any_flags(unsigned a) { modrm(1, 0x39, pick_reg(), a, 0, 0, 0); }   // after undefined flags
+static void more(void) {
+    static const uint8_t alu[] = {0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x88};
+    unsigned a = pick_reg(), b = pick_reg(), wide = pick(3) == 0, op = alu[pick(sizeof alu)], n = pick(8), kind = pick(20);
+    unsigned word = ! wide && pick(2), memory = pick(2) ? 2 : 0;
+    if (kind < 14 && kind != 2 && word) put(0x66, 1);
+    switch (kind) {
+    case 0: case 1: modrm(wide, op + 1 + 2 * pick(2), a, pick(3) ? b : a, 0, 0, 0); break;
+    case 2: modrm(0, op + 2 * pick(2), pick(8), pick(8), 0, 0, 1); break;
+    case 3: modrm(wide, op + 3, a, 0, 1, 0, 0); break;
+    case 4: modrm(wide, op + 1, a, 0, 2, 0, 0); break;
+    case 5: modrm(wide, 0x81, n, b, memory, word ? 2 : 4, 0); put(rnd(), word ? 2 : 4); break;
+    case 6: modrm(wide, 0x83, n, b, memory, 1, 0); put(rnd(), 1); break;
+    case 7: if (wide) put(0x48, 1); put((n << 3) | 5, 1); put(rnd(), word ? 2 : 4); break;   // ax, eax, rax
+    case 8: modrm(wide, 0xff, pick(2), b, memory, 0, 0); break;
+    case 9: modrm(wide, 0xf7, 2 + pick(2), b, memory, 0, 0); break;
+    case 10: { static const uint8_t shifts[] = {0, 1, 4, 5, 7}; op = shifts[pick(5)]; }  // rol, ror, shl, shr, sar
+        if (pick(3) == 0) modrm(wide, 0xd1, op, b, memory, 0, 0);
+        else if (word || pick(2)) { modrm(wide, 0xc1, op, b, memory, 1, 0); put(word ? 1 + pick(15) : rnd(), 1); }
+        else modrm(wide, 0xd3, op, b, memory, 0, 0);
+        any_flags(a); break;
+    case 11: modrm(wide, 0x140 + pick(16), a, 0, 1, 0, 0); break;
+    case 12: op = pick(3);                                                  // xchg, xadd, cmpxchg
+        modrm(wide, op == 0 ? 0x87 : op == 1 ? 0x1c1 : 0x1b1, a, b, memory, 0, 0); break;
+    case 13: if (wide) put(0x48, 1); put(0x98, 1); break;                   // cbw, cwde, cdqe
+    case 14: modrm(0, 0x190 + pick(16), 0, pick(8), memory, 0, 1); break;
+    case 15: op = pick(4);
+        if (op == 0) { modrm(0, 0x80, n, pick(8), memory, 1, 1); put(rnd(), 1); }
+        else if (op == 1) modrm(0, alu[pick(8)], pick(8), 0, 2, 0, 1);
+        else if (op == 2) modrm(0, alu[pick(8)] + 2, pick(8), 0, 1, 0, 1);
+        else { put((n << 3) | 4, 1); put(rnd(), 1); }                       // al
+        break;
+    case 16: put(0xf0, 1);                                                  // lock
+        op = pick(3);
+        if (op == 0) modrm(wide, alu[pick(7)] + 1, a, 0, 2, 0, 0);
+        else if (op == 1) modrm(wide, 0xff, pick(2), 0, 2, 0, 0);
+        else modrm(wide, pick(2) ? 0x1c1 : 0x1b1, a, 0, 2, 0, 0);
+        break;
+    case 17: op = pick(4);
+        if (op == 0) { put(0x68, 1); put(rnd(), 4); }                       // push
+        else if (op == 1) { put(0x6a, 1); put(rnd(), 1); }
+        else if (op == 2) modrm(0, 0xff, 6, 0, 1, 0, 0);
+        else { put(0xe58948, 3); put(0xc9, 1); }                            // mov %rsp, %rbp; leave
+        break;
+    case 18: if (pick(2)) { put(0x48 | b >> 3, 1); put(0x90 | (b & 7), 1); } // xchg with rax
+        else { put((wide ? 0x48 : 0x40) | b >> 3, 1); put(0x0f, 1); put(0xc8 | (b & 7), 1); } // bswap
+        break;
+    default:                                                                // lea, and jump or call there
+        put(0x48 | (a >> 3) << 2, 1); put(0x8d, 1); put((a & 7) << 3 | 5, 1); later(4);
+        modrm(0, 0xff, pick(2) ? 4 : 2, a, 0, 0, 0);
+    }
+}
+
 static void instruction(void) {
+    if (seq_more && pick(2)) { more(); return; }
     static const uint8_t alu[] = {0x01, 0x29, 0x39, 0x21, 0x09, 0x31, 0x89, 0x03, 0x2b, 0x3b, 0x23, 0x0b, 0x33, 0x8b, 0x85, 0x11};
     static const uint8_t loads[] = {0x8b, 0x8b, 0x8b, 0x3b, 0x39, 0x03, 0x2b, 0x85};
     unsigned a = pick_reg(), b = pick_reg(), wide = pick(3) != 0, op;
@@ -701,7 +758,7 @@ static void instruction(void) {
     }
 }
 
-static void random_sequences(int count, int only) {
+static void random_sequences(int from, int count, int only) {
     static uint8_t stack[65536];
     stack_t alternate = {.ss_sp = stack, .ss_size = sizeof stack}, old_stack;
     struct sigaction action = {.sa_sigaction = on_sequence, .sa_flags = SA_SIGINFO | SA_ONSTACK}, old[3];
@@ -715,7 +772,7 @@ static void random_sequences(int count, int only) {
     mprotect(seq_area + 4 * SEQ_PAGE, SEQ_PAGE, PROT_NONE);
     sigaltstack(&alternate, &old_stack);
     sigaction(SIGSEGV, &action, &old[0]); sigaction(SIGILL, &action, &old[1]); sigaction(SIGTRAP, &action, &old[2]);
-    for (int n = 0; n < count; n++) {
+    for (int n = from; n < from + count; n++) {
         // Anywhere in the first page, and into the second.
         seq_start = seq_at = seq_code + pick(SEQ_PAGE);
         seq_base = (uint64_t)seq_area + pick(3 * SEQ_PAGE); seq_index = pick(200);
@@ -742,9 +799,15 @@ static void random_sequences(int count, int only) {
     munmap(seq_code, SEQ_CODE + SEQ_AREA);
 }
 
+static void all_sequences(int only) {
+    random_sequences(0, 20000, only);
+    seq_more = 1;
+    random_sequences(20000, 20000, only);
+}
+
 int main(int argc, char **argv) {
     // To find a difference: "all" prints a digest after each sequence, a number shows that one.
-    if (argc > 1) { random_sequences(20000, strcmp(argv[1], "all") ? atoi(argv[1]) : -2); return 0; }
+    if (argc > 1) { all_sequences(strcmp(argv[1], "all") ? atoi(argv[1]) : -2); return 0; }
     static const uint64_t values[] = {0x8000000000000001ull, 0xfedcba9876543210ull, 0x7fffffffffffffffull};
     static const uint64_t counts[] = {0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255, 1ull << 32, ~0ull};
     for (unsigned v = 0; v < 3; v++) {
@@ -771,7 +834,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 50000; i++) memory_round(area);
     for (int i = 0; i < 20000; i++) vector_round();
     state = 88172645463325252ull;
-    random_sequences(20000, -1);
+    all_sequences(-1);
     // tools/cpu-correctness.mjs compares this line with the host's.
     printf("digest mul/div %016llx crc32 %016llx vector %016llx bits %016llx memory %016llx sequences %016llx\n", (unsigned long long)digests[0],
            (unsigned long long)digests[1], (unsigned long long)digests[2], (unsigned long long)digests[3], (unsigned long long)digests[4],

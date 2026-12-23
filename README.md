@@ -81,6 +81,7 @@ node bin/tinydock.mjs [options]
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
   --no-docker           plain Alpine machine: no dockerd, ready in about 3.5 s
   --mem MIB             guest RAM (default 1536, max 8192)
+  --jit                 faster long work, for more memory (experimental)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
   --port-range A-B      ports Docker picks for -P / random publishes (default 20000-29999)
@@ -629,7 +630,8 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
   host-synchronized PIT. If a previous Bochs snapshot runs timers too fast,
   recreate it from a fresh boot. Restore preserves the captured timer
   choice. Every two minutes, init checks the host clock with `tdio clock`
-  and falls back to the RTC if needed.
+  and falls back to the RTC if needed. The answer leaves out timer ticks
+  that the emulator still owes the guest, so they are not counted twice.
 - **NBD** (`--disk-driver nbd`): `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
   it read-only. A read-write holder blocks mounting, because `BLK_DEV_WRITE_MOUNTED` is off.
 - **`.fscmd`**: the 9p server holds a read of `/.fscmd` until the request
@@ -671,6 +673,24 @@ include about 3.1 s of `docker exec` overhead.
 | 4,000-row write, jemalloc | 4.5–5.3 s | — |
 | Restore | 0.81 s | — |
 | Idle agent CPU in the guest | 0% (held 9p read) | 17–43% (polling) |
+
+### `--jit` (experimental)
+
+Bochs interprets the guest's instructions. With `--jit`, or `TINYDOCK_JIT=1`,
+tinydock also translates the guest code that runs most to WebAssembly, on a
+second thread, while the guest runs. The option works for `tinydock`,
+`tinydock cluster` and `tinydock snapshot save`, `restore` and `test`; the
+Node API takes `jit: true`.
+
+- Long work gains most. Code that runs only once stays as fast as without.
+- Nothing new is translated while the computer has no core to spare, for
+  instance when many VMs start at once. On a computer that other programs keep
+  busy, short tests can still take a little longer (about 6% in one
+  measurement with 5 of 8 cores in use).
+- Each VM needs up to about 350 MiB more memory. At most 48 MiB of
+  WebAssembly is kept per VM; what was not used for longest is freed.
+- Snapshots hold no translated code. They can be saved and restored with and
+  without `--jit`, and the guest speeds up again after a restore.
 
 ## License
 

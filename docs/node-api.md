@@ -48,6 +48,9 @@ test("guest changes are disposable", async t => {
   The logical ID is different from a cached revision digest. `mem` sets the
   guest RAM in MiB, up to 3072 (default 1536 with `docker: true`, else 256).
   A restore keeps the saved size.
+- `save` and `restore` with `jit: true` translate the guest code that runs
+  most, like `tinydock --jit`. `TINYDOCK_JIT=1` sets it for all VMs, and
+  `jit: false` turns it off for one.
 - `save` with `docker: true` and `disk: FILE` keeps Docker's data on a disk
   image instead of in RAM, for data that does not fit there. The file is
   created if new (`diskSize`, default `"20G"`), or continues from an earlier
