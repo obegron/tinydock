@@ -388,7 +388,8 @@ The proxy answers `POST /images/create` itself:
 1. It resolves the linux/amd64 manifest. It uses the client's `X-Registry-Auth` credentials or anonymous tokens.
 2. It downloads layers in parallel and verifies their digests.
 3. It decompresses gzip/zstd natively into `~/.cache/tinydock/layers` (keyed by diff ID).
-4. It writes a `docker save` archive, and the guest runs `tdio cat … | docker load`.
+4. It checks each layer again and makes the file list (tar-split) that Docker keeps for it. This work is much slower in the VM.
+5. It writes a `docker save` archive, and the guest runs `tdio cat … | docker load`. The VM's `dockerd` is built with `rootfs/dockerd.patch` and accepts these layers without checking them again. Archives from elsewhere are still checked.
 
 If the image is already in the VM, the pull just re-tags it. If anything fails,
 the pull falls back to a normal pull inside the VM. Pulls by digest also use the

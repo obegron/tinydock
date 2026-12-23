@@ -1,0 +1,204 @@
+Load layers faster that tinydock has checked on the host. Docker's own check of
+a layer takes longer than writing its files. Archives from elsewhere are still
+checked.
+
+diff --git a/daemon/internal/image/tarexport/load.go b/daemon/internal/image/tarexport/load.go
+index ee1efd7..7262ef6 100644
+--- a/daemon/internal/image/tarexport/load.go
++++ b/daemon/internal/image/tarexport/load.go
+@@ -22,6 +22,7 @@ import (
+ 	"github.com/moby/moby/v2/daemon/internal/image"
+ 	"github.com/moby/moby/v2/daemon/internal/ioutils"
+ 	"github.com/moby/moby/v2/daemon/internal/layer"
++	"github.com/moby/moby/v2/daemon/internal/lazyregexp"
+ 	"github.com/moby/moby/v2/daemon/internal/progress"
+ 	"github.com/moby/moby/v2/daemon/internal/streamformatter"
+ 	"github.com/moby/moby/v2/daemon/internal/stringid"
+@@ -78,6 +79,8 @@ func (l *tarexporter) Load(ctx context.Context, inTar io.ReadCloser, outStream i
+ 		return errors.New("invalid manifest, manifest cannot be null (but can be [])")
+ 	}
+ 
++	lists := verifiedLists(tmpDir)
++
+ 	var parentLinks []parentLink
+ 	var imageIDsStr strings.Builder
+ 	var imageRefCount int
+@@ -127,7 +130,7 @@ func (l *tarexporter) Load(ctx context.Context, inTar io.ReadCloser, outStream i
+ 			r.Append(diffID)
+ 			newLayer, err := l.lss.Get(r.ChainID())
+ 			if err != nil {
+-				newLayer, err = l.loadLayer(ctx, layerPath, rootFS, diffID.String(), m.LayerSources[diffID], progressOutput)
++				newLayer, err = l.loadLayer(ctx, layerPath, rootFS, diffID, lists, m.LayerSources[diffID], progressOutput)
+ 				if err != nil {
+ 					return err
+ 				}
+@@ -188,6 +191,30 @@ func untar(ctx context.Context, inTar io.ReadCloser, tmpDir string) error {
+ 	return err
+ }
+ 
++// verifiedLists returns the folder with tar-split data for the layers of this
++// archive, or "" if Docker has to check them. tinydock checks the layers it
++// downloads on the host, and puts the data in a folder with a random name that
++// only root can read. An archive from elsewhere cannot know that name, so it
++// cannot pass off its content as another layer.
++func verifiedLists(tmpDir string) string {
++	name, err := safePath(tmpDir, "tinydock-verified")
++	if err != nil {
++		return ""
++	}
++	f, err := os.Open(name)
++	if err != nil {
++		return ""
++	}
++	defer f.Close()
++	id, err := io.ReadAll(io.LimitReader(f, 64))
++	if err != nil || !verifiedID.MatchString(string(id)) {
++		return ""
++	}
++	return filepath.Join("/run/tinydock-verified", string(id))
++}
++
++var verifiedID = lazyregexp.New(`^[0-9a-f]{32}$`)
++
+ func (l *tarexporter) setParentID(id, parentID image.ID) error {
+ 	img, err := l.is.Get(id)
+ 	if err != nil {
+@@ -203,7 +230,8 @@ func (l *tarexporter) setParentID(id, parentID image.ID) error {
+ 	return l.is.SetParent(id, parentID)
+ }
+ 
+-func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS image.RootFS, id string, foreignSrc distribution.Descriptor, progressOutput progress.Output) (_ layer.Layer, outErr error) {
++func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS image.RootFS, diffID layer.DiffID, lists string, foreignSrc distribution.Descriptor, progressOutput progress.Output) (_ layer.Layer, outErr error) {
++	id := diffID.String()
+ 	ctx, span := tracing.StartSpan(ctx, "loadLayer")
+ 	span.SetAttributes(tracing.Attribute("image.id", id))
+ 	defer span.End()
+@@ -239,6 +267,15 @@ func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS ima
+ 	}
+ 	defer inflatedLayerData.Close()
+ 
++	if lists != "" {
++		list := filepath.Join(lists, diffID.Encoded()+".split.gz")
++		if vs, ok := l.lss.(layer.VerifiedStore); ok && diffID.Validate() == nil {
++			if _, err := os.Stat(list); err == nil {
++				return vs.RegisterVerified(inflatedLayerData, rootFS.ChainID(), foreignSrc, layer.Verified{DiffID: diffID, TarSplit: list})
++			}
++		}
++	}
++
+ 	if ds, ok := l.lss.(layer.DescribableStore); ok {
+ 		return ds.RegisterWithDescriptor(inflatedLayerData, rootFS.ChainID(), foreignSrc)
+ 	}
+diff --git a/daemon/internal/layer/filestore.go b/daemon/internal/layer/filestore.go
+index e61654a..1d118e2 100644
+--- a/daemon/internal/layer/filestore.go
++++ b/daemon/internal/layer/filestore.go
+@@ -106,12 +106,10 @@ func (fm *fileMetadataTransaction) TarSplitWriter(compressInput bool) (io.WriteC
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	var wc io.WriteCloser
+-	if compressInput {
+-		wc = gzip.NewWriter(f)
+-	} else {
+-		wc = f
++	if !compressInput {
++		return f, nil
+ 	}
++	wc := gzip.NewWriter(f)
+ 
+ 	return ioutils.NewWriteCloserWrapper(wc, func() error {
+ 		wc.Close()
+diff --git a/daemon/internal/layer/layer.go b/daemon/internal/layer/layer.go
+index 0c7c322..ff42831 100644
+--- a/daemon/internal/layer/layer.go
++++ b/daemon/internal/layer/layer.go
+@@ -179,6 +179,19 @@ type DescribableStore interface {
+ 	RegisterWithDescriptor(io.Reader, ChainID, distribution.Descriptor) (Layer, error)
+ }
+ 
++// Verified describes a layer whose digest tinydock has checked on the host.
++type Verified struct {
++	DiffID DiffID
++	// TarSplit is the path of the layer's gzipped tar-split data.
++	TarSplit string
++}
++
++// VerifiedStore registers layers without reading their digest or tar-split
++// data from the archive again.
++type VerifiedStore interface {
++	RegisterVerified(io.Reader, ChainID, distribution.Descriptor, Verified) (Layer, error)
++}
++
+ // ReleaseAndLog releases the provided layer from the given layer
+ // store, logging any error and release metadata
+ func ReleaseAndLog(ls Store, l Layer) {
+diff --git a/daemon/internal/layer/layer_store.go b/daemon/internal/layer/layer_store.go
+index e66a29b..50d305b 100644
+--- a/daemon/internal/layer/layer_store.go
++++ b/daemon/internal/layer/layer_store.go
+@@ -255,11 +255,37 @@ func (ls *layerStore) applyTar(tx *fileMetadataTransaction, ts io.Reader, parent
+ 	return nil
+ }
+ 
++func (ls *layerStore) applyVerified(tx *fileMetadataTransaction, ts io.Reader, parent string, layer *roLayer, verified *Verified) error {
++	list, err := os.Open(verified.TarSplit)
++	if err != nil {
++		return err
++	}
++	defer list.Close()
++	tsw, err := tx.TarSplitWriter(false)
++	if err != nil {
++		return err
++	}
++	_, err = io.Copy(tsw, list)
++	if closeErr := tsw.Close(); err == nil {
++		err = closeErr
++	}
++	if err != nil {
++		return err
++	}
++	layer.size, err = ls.driver.ApplyDiff(layer.cacheID, parent, ts)
++	layer.diffID = verified.DiffID
++	return err
++}
++
+ func (ls *layerStore) Register(ts io.Reader, parent ChainID) (Layer, error) {
+-	return ls.registerWithDescriptor(ts, parent, distribution.Descriptor{})
++	return ls.registerWithDescriptor(ts, parent, distribution.Descriptor{}, nil)
++}
++
++func (ls *layerStore) RegisterVerified(ts io.Reader, parent ChainID, descriptor distribution.Descriptor, verified Verified) (Layer, error) {
++	return ls.registerWithDescriptor(ts, parent, descriptor, &verified)
+ }
+ 
+-func (ls *layerStore) registerWithDescriptor(ts io.Reader, parent ChainID, descriptor distribution.Descriptor) (Layer, error) {
++func (ls *layerStore) registerWithDescriptor(ts io.Reader, parent ChainID, descriptor distribution.Descriptor, verified *Verified) (Layer, error) {
+ 	// cErr is used to hold the error which will always trigger
+ 	// cleanup of creates sources but may not be an error returned
+ 	// to the caller (already exists).
+@@ -323,7 +349,12 @@ func (ls *layerStore) registerWithDescriptor(ts io.Reader, parent ChainID, descr
+ 		}
+ 	}()
+ 
+-	if cErr = ls.applyTar(tx, ts, pid, layer); cErr != nil {
++	if verified != nil {
++		cErr = ls.applyVerified(tx, ts, pid, layer, verified)
++	} else {
++		cErr = ls.applyTar(tx, ts, pid, layer)
++	}
++	if cErr != nil {
+ 		return nil, cErr
+ 	}
+ 
+diff --git a/daemon/internal/layer/layer_store_windows.go b/daemon/internal/layer/layer_store_windows.go
+index 1276a91..2bebc76 100644
+--- a/daemon/internal/layer/layer_store_windows.go
++++ b/daemon/internal/layer/layer_store_windows.go
+@@ -7,5 +7,5 @@ import (
+ )
+ 
+ func (ls *layerStore) RegisterWithDescriptor(ts io.Reader, parent ChainID, descriptor distribution.Descriptor) (Layer, error) {
+-	return ls.registerWithDescriptor(ts, parent, descriptor)
++	return ls.registerWithDescriptor(ts, parent, descriptor, nil)
+ }
