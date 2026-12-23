@@ -5,8 +5,9 @@ import path from "node:path";
 import test from "node:test";
 import { BOCHS_FILES } from "../lib/dist.mjs";
 import { VM } from "../lib/vm.mjs";
-import { decode } from "../lib/snapshot/codec.mjs";
-import { compatibility } from "../lib/snapshot/format.mjs";
+import { restore, save } from "../lib/index.mjs";
+import { decode, encode } from "../lib/snapshot/codec.mjs";
+import { bochsAbi, bochsPins, compatibility } from "../lib/snapshot/format.mjs";
 import { SnapshotVM } from "../lib/snapshot/runtime.mjs";
 
 // A worker with a fake emulator, and a fake translator that writes to its memory.
@@ -81,4 +82,16 @@ test("an emulator without the translator says so", t => {
   const distDir = fixture(t, { driver: false });
   assert.throws(() => new VM({ distDir, jit: true }), /has no JIT/);
   assert.doesNotThrow(() => new VM({ distDir }));
+});
+
+test("save and restore pass the option on", { timeout: 10000 }, async t => {
+  const dist = fixture(t, { driver: false }), dir = path.join(dist, "saved");
+  await assert.rejects(save(dir, { dist, jit: true }), /has no JIT/);
+  await assert.rejects(save(dir, { dist, jit: "yes" }), /jit must be a boolean/);
+  fs.mkdirSync(dir);
+  encode(dir, { ...compatibility(dist), abi: bochsAbi, emulatorFiles: bochsPins(dist), docker: false },
+    { engine: "bochs", size: 65536, fds: [] }, () => Buffer.alloc(65536));
+  await assert.rejects(restore(dir, { dist, jit: true }), /has no JIT/);
+  process.env.TINYDOCK_JIT = "1";
+  await assert.rejects(restore(dir, { dist }), /has no JIT/);
 });
