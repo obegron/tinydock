@@ -10,7 +10,7 @@ import { startClusterProxy } from "../lib/cluster/proxy.mjs";
 
 // Enough of a Docker API to see what each VM was asked to do.
 async function fakeDocker(t, number, containers = []) {
-  const created = [], seen = [], images = new Set(["app"]), volumes = new Map();
+  const created = [], seen = [], starts = [], images = new Set(["app"]), volumes = new Map();
   const server = http.createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -29,6 +29,7 @@ async function fakeDocker(t, number, containers = []) {
       const found = containers.find(({ Id, Names }) => Id === id || Names[0] === "/" + id);
       if (!found) return reply(404, { message: "No such container" });
       if (req.method === "DELETE") { containers.splice(containers.indexOf(found), 1); return reply(204); }
+      if (action === "start" && starts.length) return reply(500, { message: starts.shift() });
       if (action === "start") return reply(204);
       return action === "exec" ? reply(201, { Id: "exec" + number }) : reply(200, { Id: found.Id, vm: number, HostConfig: found.HostConfig });
     }
@@ -53,7 +54,7 @@ async function fakeDocker(t, number, containers = []) {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  return { port: server.address().port, created, seen, images, volumes };
+  return { port: server.address().port, created, seen, starts, images, volumes };
 }
 
 async function cluster(t, { saved = [], forwards = [], guests = [], mapMounts } = {}) {
@@ -162,12 +163,16 @@ test("networks reach across VMs and images follow their containers", async t => 
 });
 
 test("a new container avoids a busy or full VM", async t => {
-  const guest = (average, available) => ({ run: async () => ({ rc: 0, output: `${average} 0.10 0.05 1/90 1234\n1000\n${available}\n` }) });
+  // CPU ticks before and after, the load average, and RAM in KiB.
+  const guest = (busy, average, available) => ({ run: async () => ({ rc: 0, output:
+    `cpu  500 0 0 900 0 0 0 0 0 0\ncpu  ${500 + busy} 0 0 ${1000 - busy} 0 0 0 0 0 0\n${average} 0.10 0.05 1/90 1234\n1000\n${available}\n` }) });
   const old = (vm, n) => Array.from({ length: n }, (_, i) => ({ Id: `${vm}-old${i}`, Names: [`/old${vm}${i}`], Created: 0 }));
   for (const [guests, saved, expected] of [
-    [[guest("1.90", 900), guest("0.05", 900)], [old(1, 1), old(2, 4)], [[], ["new"]]],
-    [[guest("0.02", 90), guest("0.90", 900)], [old(1, 1), old(2, 4)], [[], ["new"]]],
-    [[guest("0.30", 900), guest("0.05", 900)], [old(1, 1), old(2, 2)], [["new"], []]],
+    [[guest(100, "1.90", 900), guest(5, "0.05", 900)], [old(1, 1), old(2, 4)], [[], ["new"]]],
+    [[guest(2, "0.02", 90), guest(90, "0.90", 900)], [old(1, 1), old(2, 4)], [[], ["new"]]],
+    [[guest(30, "0.30", 900), guest(5, "0.05", 900)], [old(1, 1), old(2, 2)], [["new"], []]],
+    // The load average is still high from work that has ended.
+    [[guest(1, "3.80", 900), guest(5, "0.05", 900)], [old(1, 1), old(2, 2)], [["new"], []]],
   ]) {
     const { create, names } = await cluster(t, { guests, saved });
     await create("new");
@@ -182,4 +187,17 @@ test("a container that mounts the shared folder can run on every VM", async t =>
   await create("second", { HostConfig: { Binds: ["/home/me/shop/conf:/conf"] } });
   assert.deepEqual(names(), [["first"], ["second"]]);
   assert.deepEqual(vms[1].created[0].HostConfig.Binds, ["/mnt/host/conf:/conf"]);
+});
+
+test("a start is tried again when Docker connects the networks in the wrong order", async t => {
+  const { vms, docker, create } = await cluster(t);
+  await create("web");
+  const problem = "could not find a network matching network mode back: network back not found";
+  const starts = () => vms[0].seen.filter(target => target === "POST /containers/web/start").length;
+  vms[0].starts.push(problem, problem);
+  assert.equal((await docker("POST", "/v1.50/containers/web/start")).status, 204);
+  assert.equal(starts(), 3);
+  vms[0].starts.push("no space left on device");
+  const other = await docker("POST", "/v1.50/containers/web/start");
+  assert.deepEqual([other.status, other.json.message, starts()], [500, "no space left on device", 4]);
 });
