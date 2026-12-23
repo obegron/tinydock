@@ -3,10 +3,18 @@ a layer takes longer than writing its files. Archives from elsewhere are still
 checked.
 
 diff --git a/daemon/internal/image/tarexport/load.go b/daemon/internal/image/tarexport/load.go
-index ee1efd7..7262ef6 100644
+index ee1efd7..85a68bb 100644
 --- a/daemon/internal/image/tarexport/load.go
 +++ b/daemon/internal/image/tarexport/load.go
-@@ -22,6 +22,7 @@ import (
+@@ -10,6 +10,7 @@ import (
+ 	"path/filepath"
+ 	"reflect"
+ 	"runtime"
++	"strconv"
+ 	"strings"
+ 
+ 	"github.com/containerd/containerd/v2/pkg/tracing"
+@@ -22,6 +23,7 @@ import (
  	"github.com/moby/moby/v2/daemon/internal/image"
  	"github.com/moby/moby/v2/daemon/internal/ioutils"
  	"github.com/moby/moby/v2/daemon/internal/layer"
@@ -14,34 +22,34 @@ index ee1efd7..7262ef6 100644
  	"github.com/moby/moby/v2/daemon/internal/progress"
  	"github.com/moby/moby/v2/daemon/internal/streamformatter"
  	"github.com/moby/moby/v2/daemon/internal/stringid"
-@@ -78,6 +79,8 @@ func (l *tarexporter) Load(ctx context.Context, inTar io.ReadCloser, outStream i
+@@ -78,6 +80,8 @@ func (l *tarexporter) Load(ctx context.Context, inTar io.ReadCloser, outStream i
  		return errors.New("invalid manifest, manifest cannot be null (but can be [])")
  	}
  
-+	lists := verifiedLists(tmpDir)
++	verified := verifiedLayers(tmpDir)
 +
  	var parentLinks []parentLink
  	var imageIDsStr strings.Builder
  	var imageRefCount int
-@@ -127,7 +130,7 @@ func (l *tarexporter) Load(ctx context.Context, inTar io.ReadCloser, outStream i
+@@ -127,7 +131,7 @@ func (l *tarexporter) Load(ctx context.Context, inTar io.ReadCloser, outStream i
  			r.Append(diffID)
  			newLayer, err := l.lss.Get(r.ChainID())
  			if err != nil {
 -				newLayer, err = l.loadLayer(ctx, layerPath, rootFS, diffID.String(), m.LayerSources[diffID], progressOutput)
-+				newLayer, err = l.loadLayer(ctx, layerPath, rootFS, diffID, lists, m.LayerSources[diffID], progressOutput)
++				newLayer, err = l.loadLayer(ctx, layerPath, rootFS, diffID, verified, m.LayerSources[diffID], progressOutput)
  				if err != nil {
  					return err
  				}
-@@ -188,6 +191,30 @@ func untar(ctx context.Context, inTar io.ReadCloser, tmpDir string) error {
+@@ -188,6 +192,30 @@ func untar(ctx context.Context, inTar io.ReadCloser, tmpDir string) error {
  	return err
  }
  
-+// verifiedLists returns the folder with tar-split data for the layers of this
-+// archive, or "" if Docker has to check them. tinydock checks the layers it
-+// downloads on the host, and puts the data in a folder with a random name that
-+// only root can read. An archive from elsewhere cannot know that name, so it
-+// cannot pass off its content as another layer.
-+func verifiedLists(tmpDir string) string {
++// verifiedLayers returns the folder with this archive's layers and their
++// tar-split data, or "" if the layers are in the archive and Docker has to
++// check them. tinydock checks the layers it downloads on the host, and uses a
++// folder with a random name that only root can read. An archive from elsewhere
++// cannot know that name, so it cannot pass off its content as another layer.
++func verifiedLayers(tmpDir string) string {
 +	name, err := safePath(tmpDir, "tinydock-verified")
 +	if err != nil {
 +		return ""
@@ -63,32 +71,42 @@ index ee1efd7..7262ef6 100644
  func (l *tarexporter) setParentID(id, parentID image.ID) error {
  	img, err := l.is.Get(id)
  	if err != nil {
-@@ -203,7 +230,8 @@ func (l *tarexporter) setParentID(id, parentID image.ID) error {
+@@ -203,7 +231,8 @@ func (l *tarexporter) setParentID(id, parentID image.ID) error {
  	return l.is.SetParent(id, parentID)
  }
  
 -func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS image.RootFS, id string, foreignSrc distribution.Descriptor, progressOutput progress.Output) (_ layer.Layer, outErr error) {
-+func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS image.RootFS, diffID layer.DiffID, lists string, foreignSrc distribution.Descriptor, progressOutput progress.Output) (_ layer.Layer, outErr error) {
++func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS image.RootFS, diffID layer.DiffID, verified string, foreignSrc distribution.Descriptor, progressOutput progress.Output) (_ layer.Layer, outErr error) {
 +	id := diffID.String()
  	ctx, span := tracing.StartSpan(ctx, "loadLayer")
  	span.SetAttributes(tracing.Attribute("image.id", id))
  	defer span.End()
-@@ -239,6 +267,15 @@ func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS ima
- 	}
- 	defer inflatedLayerData.Close()
+@@ -211,6 +240,25 @@ func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS ima
+ 		span.SetStatus(outErr)
+ 	}()
  
-+	if lists != "" {
-+		list := filepath.Join(lists, diffID.Encoded()+".split.gz")
-+		if vs, ok := l.lss.(layer.VerifiedStore); ok && diffID.Validate() == nil {
-+			if _, err := os.Stat(list); err == nil {
-+				return vs.RegisterVerified(inflatedLayerData, rootFS.ChainID(), foreignSrc, layer.Verified{DiffID: diffID, TarSplit: list})
++	if verified != "" && diffID.Validate() == nil {
++		if vs, ok := l.lss.(layer.VerifiedStore); ok {
++			base := filepath.Join(verified, diffID.Encoded())
++			if size, err := os.ReadFile(base + ".size"); err == nil {
++				v := layer.Verified{DiffID: diffID, TarSplit: base + ".split.gz"}
++				if v.Size, err = strconv.ParseInt(string(size), 10, 64); err != nil {
++					return nil, err
++				}
++				// A pipe, which tdio fills from the host.
++				archive, err := os.Open(base + ".tar")
++				if err != nil {
++					return nil, err
++				}
++				defer archive.Close()
++				return vs.RegisterVerified(ioutils.NewCtxReader(ctx, archive), rootFS.ChainID(), foreignSrc, v)
 +			}
 +		}
 +	}
 +
- 	if ds, ok := l.lss.(layer.DescribableStore); ok {
- 		return ds.RegisterWithDescriptor(inflatedLayerData, rootFS.ChainID(), foreignSrc)
- 	}
+ 	// We use sequential file access to avoid depleting the standby list on Windows.
+ 	// On Linux, this equates to a regular os.Open.
+ 	rawTar, err := sequential.Open(filename)
 diff --git a/daemon/internal/layer/filestore.go b/daemon/internal/layer/filestore.go
 index e61654a..1d118e2 100644
 --- a/daemon/internal/layer/filestore.go
@@ -110,10 +128,10 @@ index e61654a..1d118e2 100644
  	return ioutils.NewWriteCloserWrapper(wc, func() error {
  		wc.Close()
 diff --git a/daemon/internal/layer/layer.go b/daemon/internal/layer/layer.go
-index 0c7c322..ff42831 100644
+index 0c7c322..9551575 100644
 --- a/daemon/internal/layer/layer.go
 +++ b/daemon/internal/layer/layer.go
-@@ -179,6 +179,19 @@ type DescribableStore interface {
+@@ -179,6 +179,21 @@ type DescribableStore interface {
  	RegisterWithDescriptor(io.Reader, ChainID, distribution.Descriptor) (Layer, error)
  }
  
@@ -122,6 +140,8 @@ index 0c7c322..ff42831 100644
 +	DiffID DiffID
 +	// TarSplit is the path of the layer's gzipped tar-split data.
 +	TarSplit string
++	// Size is the size of the layer's archive.
++	Size int64
 +}
 +
 +// VerifiedStore registers layers without reading their digest or tar-split
@@ -134,10 +154,10 @@ index 0c7c322..ff42831 100644
  // store, logging any error and release metadata
  func ReleaseAndLog(ls Store, l Layer) {
 diff --git a/daemon/internal/layer/layer_store.go b/daemon/internal/layer/layer_store.go
-index e66a29b..50d305b 100644
+index e66a29b..a4f6582 100644
 --- a/daemon/internal/layer/layer_store.go
 +++ b/daemon/internal/layer/layer_store.go
-@@ -255,11 +255,37 @@ func (ls *layerStore) applyTar(tx *fileMetadataTransaction, ts io.Reader, parent
+@@ -255,11 +255,59 @@ func (ls *layerStore) applyTar(tx *fileMetadataTransaction, ts io.Reader, parent
  	return nil
  }
  
@@ -158,9 +178,31 @@ index e66a29b..50d305b 100644
 +	if err != nil {
 +		return err
 +	}
-+	layer.size, err = ls.driver.ApplyDiff(layer.cacheID, parent, ts)
++	counted := &countingReader{Reader: ts}
++	layer.size, err = ls.driver.ApplyDiff(layer.cacheID, parent, counted)
++	if err != nil {
++		return err
++	}
++	if _, err := io.Copy(io.Discard, counted); err != nil {
++		return err
++	}
++	// The archive comes through a pipe, which can also end early.
++	if counted.read != verified.Size {
++		return fmt.Errorf("layer %s has %d bytes instead of %d", verified.DiffID, counted.read, verified.Size)
++	}
 +	layer.diffID = verified.DiffID
-+	return err
++	return nil
++}
++
++type countingReader struct {
++	io.Reader
++	read int64
++}
++
++func (r *countingReader) Read(p []byte) (int, error) {
++	n, err := r.Reader.Read(p)
++	r.read += int64(n)
++	return n, err
 +}
 +
  func (ls *layerStore) Register(ts io.Reader, parent ChainID) (Layer, error) {
@@ -177,7 +219,7 @@ index e66a29b..50d305b 100644
  	// cErr is used to hold the error which will always trigger
  	// cleanup of creates sources but may not be an error returned
  	// to the caller (already exists).
-@@ -323,7 +349,12 @@ func (ls *layerStore) registerWithDescriptor(ts io.Reader, parent ChainID, descr
+@@ -323,7 +371,12 @@ func (ls *layerStore) registerWithDescriptor(ts io.Reader, parent ChainID, descr
  		}
  	}()
  
