@@ -683,6 +683,8 @@ second thread, while the guest runs. The option works for `tinydock`,
 Node API takes `jit: true`.
 
 - Long work gains most. Code that runs only once stays as fast as without.
+- Nothing is translated while the computer has no core to spare, for instance
+  when many VMs start at once.
 - Each VM needs up to about 350 MiB more memory. At most 48 MiB of
   WebAssembly is kept per VM; what was not used for longest is freed.
 - Snapshots hold no translated code. They can be saved and restored with and
