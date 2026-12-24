@@ -352,6 +352,12 @@ Some things differ from Docker on the host:
   first `RUN` step with `exec format error`; the VM has no emulators for
   other architectures.
 
+MySQL's image loads a table of all time zones at the first start, which alone
+takes minutes here. If you do not use named time zones in SQL, set
+`MYSQL_INITDB_SKIP_TZINFO=1`. The first start of `mysql:8.4` still took 3 to 5
+minutes in our tests. A [snapshot](#experimental-vm-snapshots) of the running
+database avoids it.
+
 ### Testcontainers
 
 Set `DOCKER_HOST=tcp://127.0.0.1:2375`. Testcontainers for Java may also need
