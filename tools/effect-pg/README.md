@@ -283,6 +283,12 @@ Test files run one after another, which keeps timings comparable. Set
 passed twice, in 87 and 90 s. One file at a time took 186 s. Ten VMs used about
 15 GB of memory.
 
+`divided.sh SNAPSHOT_DIR` is faster. It runs the test groups of the two slowest
+files next to each other, and starts the longest first. On 2026-12-24, with
+`TINYDOCK_JIT=1` and tinydock-bochs 0.10.1 on a laptop with 8 cores (16 threads),
+all 256 tests passed six times in a row, in 46 to 47 s. On the same computer,
+`run.sh` with ten files at once took 65 to 69 s.
+
 To investigate cases close to the five-second deadline, use the same
 snapshot for both runs. Leave `TD_PG_LONG_TIMEOUTS` and `TD_PG_SERIAL`
 unset. Run from the disposable Effect checkout.

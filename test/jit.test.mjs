@@ -114,13 +114,14 @@ test("VMs of one process share a store", { timeout: 10000 }, async t => {
       } };
     };
     exports.start = (M, { port }) => {
+      if (!port) return { run() { return M._td_run(); }, capture() {}, set() {}, report() { return "alone"; } };
       let count;
       port.on("message", n => { count = n; }); port.unref(); port.postMessage("code");
       return { run() { return M._td_run(); }, capture() {}, set() {}, report() { return count; } };
     };
   `);
   const counts = [], manifest = { ...compatibility(distDir), docker: false };
-  for (const make of [() => new VM({ distDir, jit: true }), () => new SnapshotVM({ distDir, manifest, jit: true })]) {
+  for (const make of [() => new VM({ distDir, jit: true, shareJit: true }), () => new SnapshotVM({ distDir, manifest, jit: true, shareJit: true })]) {
     const vm = make().start();
     try {
       await vm.ready;
@@ -130,4 +131,9 @@ test("VMs of one process share a store", { timeout: 10000 }, async t => {
     } finally { await vm.terminate(); }
   }
   assert.deepEqual(counts, [1, 2]);
+  const alone = new VM({ distDir, jit: true }).start();
+  try {
+    await alone.ready;
+    assert.equal(await alone.jit(), "alone");
+  } finally { await alone.terminate(); }
 });

@@ -50,7 +50,9 @@ test("guest changes are disposable", async t => {
   A restore keeps the saved size.
 - `save` and `restore` with `jit: true` translate the guest code that runs
   most, like `tinydock --jit`. `TINYDOCK_JIT=1` sets it for all VMs, and
-  `jit: false` turns it off for one.
+  `jit: false` turns it off for one. Restored VMs of one process share what they
+  translated, which helps when short VMs follow each other. Shared code is about
+  4% slower in itself, so set `shareJit: false` for a single VM that runs long.
 - `save` with `docker: true` and `disk: FILE` keeps Docker's data on a disk
   image instead of in RAM, for data that does not fit there. The file is
   created if new (`diskSize`, default `"20G"`), or continues from an earlier
