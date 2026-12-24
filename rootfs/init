@@ -46,9 +46,8 @@ printf '127.0.0.1 localhost %s\n::1 localhost\n' "$host" > /etc/hosts
 hostname -F /etc/hostname
 ip link set lo up
 
-# Clock: the emulator's TSC counts instructions, not time, so the cfg boots with
-# tsc=unstable (jiffies clocksource). Resync periodically in case timer ticks
-# get lost under load. tdio asks the launcher for its time in milliseconds;
+# Clock: the emulator's TSC follows the host's clock. Resync periodically, as
+# the host's time of day can be set. tdio asks the launcher for its time in milliseconds;
 # the emulated RTC (hwclock) is the fallback but only has whole seconds, so
 # each resync could step the clock by up to a second. Only correct real drift.
 tdio clock 2>/dev/null || hwclock -s -u 2>/dev/null
