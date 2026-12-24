@@ -18,6 +18,14 @@ import { chooseNameserver, chooseSearch, readResolvConf } from "../lib/host-dns.
 if (process.argv[2] === "snapshot") {
   process.argv.splice(2, 1);
   useEnvProxy();
+  // VMs that start together load their memory with Node's file threads, by
+  // default only 4 for all of them. Node reads the number at the first use, so
+  // the commands that we start do not see it.
+  if (!process.env.UV_THREADPOOL_SIZE) {
+    process.env.UV_THREADPOOL_SIZE = Math.max(4, os.availableParallelism());
+    await fs.promises.stat(".").catch(() => {});
+    delete process.env.UV_THREADPOOL_SIZE;
+  }
   await import("../lib/snapshot/cli.mjs");
   // Drain piped JSON and guest output before stopping the launcher.
   await Promise.all([process.stdout, process.stderr].map(stream =>
