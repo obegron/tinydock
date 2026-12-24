@@ -30,6 +30,7 @@ export async function start() {
   const vm = await restore(process.env.TD_PG_SNAPSHOT, {
     packDigest: process.env.TD_PG_PACK_DIGEST,
     publish: [port + ":25432"],
+    keepMemory: process.env.TD_PG_KEEP !== "0",
     onTiming(event) {
       if (event.phase === "port-forwarding" && event.status === "start") release();
       if (!timed) return;

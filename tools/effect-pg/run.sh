@@ -37,6 +37,7 @@ if [[ ${TD_PG_SERIAL:-0} == 1 ]]; then
   echo "Diagnostic run with serial test scheduling" >&2
   args+=(--sequence.concurrent=false --maxConcurrency=1)
 fi
+if [[ -n ${TD_PG_PATTERN:-} ]]; then args+=(-t "$TD_PG_PATTERN"); fi
 files=()
 for name in "$@"; do
   [[ $name =~ ^[A-Za-z0-9]+$ ]] || exit 2
