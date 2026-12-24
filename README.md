@@ -538,9 +538,9 @@ tinydock snapshot restore ./ready --exec 'cat /tmp/marker && rm /tmp/marker'
 tinydock snapshot restore ./ready --exec 'cat /tmp/marker'
 ```
 
-Snapshot image lookup works offline. A checkout uses its own `dist/` build
-first, then the cached image for the same tinydock version. To select a
-specific image directory, pass `--dist DIR` or set `TD_DIST`.
+`save`, `restore` and `test` use the same VM image as `tinydock` itself, and
+download it once if it is missing. A checkout uses its own `dist/` build first.
+To select a specific image directory, pass `--dist DIR` or set `TD_DIST`.
 
 From a checkout, save a running PostgreSQL container and restore it in a
 fresh Node process.
@@ -657,8 +657,7 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
 
 Tinydock runs on [tinydock-bochs](https://github.com/obegron/tinydock-bochs),
 an open Bochs x86_64 build for WebAssembly that uses TinyEMU's VirtIO and 9p
-code. Snapshots require the exact build used at capture. Snapshot commands run
-offline, so launch tinydock once to cache the pinned release.
+code. Snapshots require the exact build used at capture.
 
 The earlier JSLinux engine was retired on 2026-12-20, along with format 2
 snapshots and `snapshot migrate`. Recreate snapshots from that engine on Bochs.

@@ -37,13 +37,13 @@ test("offline image lookup uses the package build or the exact release cache", a
   await assert.rejects(resolveDist({ ...options, explicit: path.join(root, "missing") }), /no tinydock image/);
 });
 
-test("snapshot --dist overrides TD_DIST and reports a missing image offline", () => {
+test("snapshot --dist overrides TD_DIST and reports a missing image", () => {
   const cli = path.resolve(import.meta.dirname, "../bin/tinydock.mjs");
   const result = spawnSync(process.execPath, [cli, "snapshot", "save", "unused", "--dist", "missing-image"], {
     encoding: "utf8", env: { ...process.env, TD_DIST: "other-image" },
   });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /No VM image at .*missing-image.*--dist DIR/);
+  assert.match(result.stderr, /missing-image has no tinydock image/);
 });
 
 test("the Bochs emulator comes from TINYDOCK_BOCHS_DIR or the pinned, verified release", async t => {
