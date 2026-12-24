@@ -33,6 +33,11 @@ ln -sf /proc/self/fd/0 /dev/stdin; ln -sf /proc/self/fd/1 /dev/stdout; ln -sf /p
 mkdir -p /var/run /var/log /.td
 ln -sfn /run /var/run 2>/dev/null
 
+# Limits as on a usual Docker host. The kernel's own are too low for some images:
+# containers could open at most 4096 files, and Elasticsearch checks both.
+ulimit -Hn 524288
+echo 1048576 > /proc/sys/vm/max_map_count
+
 # docker export captures the build container's hosts/hostname/resolv.conf: rewrite them.
 host=tinydock${TD_NODE:+-$TD_NODE}
 echo "$host" > /etc/hostname
@@ -92,6 +97,8 @@ if [ "$DATA" = tmpfs ]; then
     # The root fs is 9p (no xattrs/whiteouts), so overlay2 needs another filesystem.
     mnt tmpfs docker     /var/lib/docker     mode=0711
     mnt tmpfs containerd /var/lib/containerd mode=0711
+    # Linux mounts ready-made image layers (rootfs/dockerd.patch) only from here.
+    mnt ramfs layers     /run/tinydock-layers mode=0700
 fi
 
 SHARE=""

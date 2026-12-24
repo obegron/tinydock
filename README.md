@@ -171,7 +171,6 @@ and don't replace existing containers. The dashboard doesn't send registry
 credentials. With fast pull, the page shows three steps: the download on the
 host, the copy into the VM and the extraction there. Each has a bar in bytes
 and an estimate of the time left. Open **Layers** to follow every layer.
-Extraction speed depends on the number of files, so the estimate can jump.
 `docker pull` in a terminal shows the same steps per layer. The page also
 follows pulls made by other clients, such as `docker run` or Testcontainers.
 Ctrl-C cancels a pull; an import that has begun in the VM still completes.
@@ -435,6 +434,13 @@ default seccomp profile (`node tools/exec-bench.mjs`).
 Before v0.4.0, `dockerd` checked every layer in the VM. Now the host does that,
 and `dockerd` reads the layers straight from it. Unpacking takes 1.8 to 3.2
 times less time, and the Db2 image (3.2 GB) under 4 minutes instead of 10 to 11.
+
+Now the host also turns each layer into an EROFS image, a read-only file system
+(`lib/erofs.mjs`), and the VM mounts that instead of creating every file. This
+happens for pulls through the launcher, on a disk and in RAM. Docker still unpacks
+layers from `docker load`, and the few that an image cannot hold. On a disk, with
+`--jit`, the Nextcloud image (1.4 GB, 49,000 files and folders) is ready in the VM
+in 48 s instead of 174 s, and removed in 5 s instead of 22 s.
 
 On the PostgreSQL fixture tools with a virtio-blk disk, random 4 KiB writes
 with `fdatasync` reach about 2,300-2,900 per second, against 250-280 on NBD.
