@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# All 256 tests in about 47 s on 8 cores (16 threads). Run from the checkout:
+# All 256 tests in about 43 s on 8 cores (16 threads). Run from the checkout:
 #   TINYDOCK_JIT=1 divided.sh SNAPSHOT_DIR
 # The same tests as "run.sh snapshot", unchanged. The groups of the two slowest
 # files run in processes of their own, because Vitest runs them one after another.
