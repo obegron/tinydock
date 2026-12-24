@@ -16,10 +16,32 @@ docker compose up -d
   `DIR` for `--disk` holds one image per VM. Images, containers, volumes and
   networks are still there after a restart. A cluster can grow with `--nodes`,
   but not shrink. Keep the images together: they belong to one cluster.
+- `--type k3s` makes it a [Kubernetes cluster](kubernetes.md) as well.
 - `--web` or `--app` opens the dashboard. It shows all containers with their
   VM, the load of each VM, and a terminal for each VM.
 - `--verbose` shows which VM each container gets.
 - It needs the VM image from v0.3.7 or later.
+
+## Add and shut down VMs while it runs
+
+Use the buttons on the dashboard, or these commands in another terminal:
+
+```sh
+tinydock cluster ls
+tinydock cluster add       # ready after about 25 s
+tinydock cluster stop 3    # VM 3 and its containers
+tinydock cluster start 3
+```
+
+- New containers can use an added VM at once. Those that run already stay where
+  they are.
+- With `--disk`, a VM that is shut down keeps its containers, volumes and images
+  on its disk. They are back after `start`, and the containers are stopped then.
+  Until then, tinydock refuses to create containers or volumes with the same
+  names. The next `tinydock cluster --disk DIR` starts all VMs.
+- Without `--disk`, everything on that VM is lost.
+- VM 1 manages the cluster and runs as long as the cluster does. A cluster has
+  at most 8 VMs.
 
 ## How it works
 

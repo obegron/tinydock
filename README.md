@@ -504,7 +504,8 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 
 A VM has one CPU core. `tinydock cluster` runs several VMs behind one Docker API,
 which helps when several containers are busy at once. See the
-[cluster guide](docs/cluster.md). Experimental.
+[cluster guide](docs/cluster.md). With `--type k3s` it is a Kubernetes cluster for
+`kubectl` and `helm` on your computer; see [Kubernetes](docs/kubernetes.md). Experimental.
 
 ## Experimental VM snapshots
 

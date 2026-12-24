@@ -1,0 +1,172 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { once } from "node:events";
+import { clusterType } from "../lib/cluster/cluster.mjs";
+import { findBackend, startIngress } from "../lib/cluster/ingress.mjs";
+import { hashPassword, Kubernetes, ready } from "../lib/cluster/k3s.mjs";
+
+const to = (name, number = 80) => ({ service: { name, port: { number } } });
+const ingress = (namespace, rules, defaultBackend) => ({ metadata: { namespace, name: "web", uid: namespace }, spec: { defaultBackend, rules: rules.map(([host, ...paths]) =>
+  ({ host, http: { paths: paths.map(([path, name, pathType = "Prefix"]) => ({ path, pathType, backend: to(name) })) } })) } });
+
+test("an ingress chooses the service by host and path", () => {
+  const list = [ingress("a", [["app.localhost", ["/", "web"], ["/api", "api"], ["/api", "exact", "Exact"]], ["*.example.test", ["/", "any"]]]),
+    ingress("b", [[undefined, ["/shared", "shared"]]], to("fallback"))];
+  const find = (host, url) => findBackend(list, host, url)?.name;
+  assert.equal(find("app.localhost:8080", "/"), "web");
+  assert.equal(find("APP.localhost", "/api/users?x=/"), "api");
+  assert.equal(find("app.localhost", "/api"), "exact");
+  assert.equal(find("app.localhost", "/apis"), "web");
+  assert.equal(find("one.example.test", "/x"), "any");
+  assert.equal(find("example.test", "/x"), "fallback");
+  assert.equal(find("two.one.example.test", "/x"), "fallback");
+  assert.equal(find("other", "/shared"), "shared");
+  assert.equal(findBackend(list, "other", "/shared").namespace, "b");
+  assert.equal(findBackend([list[0]], "other", "/"), undefined);
+});
+
+test("the ingress passes requests on with their host name, and WebSockets", async t => {
+  const connections = new Set();
+  const app = http.createServer((req, res) => {
+    connections.add(req.socket);
+    let body = "";
+    req.on("data", data => { body += data; }).on("end", () => res.end(`${req.method} ${req.headers.host} ${req.url} ${body}`));
+  });
+  app.on("upgrade", (req, socket) => { socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n"); socket.pipe(socket); });
+  app.listen(0, "127.0.0.1");
+  await once(app, "listening");
+  const server = await startIngress({ port: 0, lookup: host => host.startsWith("app.") ? { port: app.address().port } : host.startsWith("broken.") ? { error: "service x does not exist" } : undefined });
+  t.after(() => { for (const item of [app, server]) { item.closeAllConnections(); item.close(); } });
+  const { port } = server.address();
+  const ask = (host, options = {}, body) => new Promise((resolve, reject) => http.request({ host: "127.0.0.1", port, path: "/p?q=1", headers: { host }, ...options }, res => {
+    let text = "";
+    res.on("data", data => { text += data; }).on("end", () => resolve([res.statusCode, text]));
+  }).on("error", reject).end(body));
+  assert.deepEqual(await ask("app.localhost:8080", { method: "POST" }, "data"), [200, "POST app.localhost:8080 /p?q=1 data"]);
+  await ask("app.localhost");
+  assert.equal(connections.size, 2, "each request can reach another pod");
+  assert.equal((await ask("broken.localhost"))[0], 503);
+  assert.equal((await ask("none.localhost"))[0], 404);
+  const socket = net.connect(port, "127.0.0.1", () => socket.write("GET / HTTP/1.1\r\nHost: app.localhost\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n"));
+  let seen = "";
+  socket.on("data", data => { seen += data; });
+  while (!seen.includes("\r\n\r\n")) await once(socket, "data");
+  assert.match(seen, /^HTTP\/1.1 101/);
+  socket.write("ping");
+  while (!seen.endsWith("ping")) await once(socket, "data");
+  socket.destroy();
+});
+
+test("services get ports on this computer, also those behind an ingress", async () => {
+  const calls = [], rules = [], kube = new Kubernetes({ relay: { api: async (method, url, [rule]) => { rules.push(rule); return [{ id: rules.length, host_port: rule.host_port }]; }, unforward: async id => { rules[id - 1] = null; } } });
+  kube.api = async (method, url, body) => { calls.push([method, url.split("?")[0], body]); };
+  const service = (name, spec) => ({ metadata: { namespace: "default", name, uid: name }, spec: { selector: { app: name }, ...spec } });
+  await kube.setService(service("inside", { type: "ClusterIP", ports: [{ port: 80, targetPort: 8000 }] }));
+  await kube.setService(service("node", { type: "NodePort", ports: [{ port: 80, nodePort: 31999 }] }));
+  assert.deepEqual(rules.map(rule => [rule.port, rule.host_port]), [[31999, 31999]]);
+  await kube.publish("node", []);
+  assert.deepEqual(rules, [null]);
+  assert.equal(calls.length, 0);
+
+  await kube.setIngress(ingress("default", [["app.localhost", ["/", "inside"]]]));
+  assert.match(kube.lookup("app.localhost", "/").error, /inside/);
+  const [status, companion] = calls;
+  assert.match(status[1], /ingresses\/web\/status$/);
+  assert.equal(companion[1], "/api/v1/namespaces/default/services/td-inside");
+  assert.deepEqual(companion[2].spec, { type: "NodePort", selector: { app: "inside" }, ports: [{ name: undefined, port: 80, targetPort: 8000, protocol: undefined }] });
+  await kube.setService(service("td-inside", { type: "NodePort", ports: [{ port: 80, nodePort: 31998 }] }));
+  assert.deepEqual(kube.lookup("app.localhost", "/"), { port: 31998 });
+  assert.equal(calls.length, 2, "the second service is made once");
+
+  const other = ingress("nginx", [["app.localhost", ["/", "x"]]]);
+  other.spec.ingressClassName = "nginx";
+  await kube.setIngress(other);
+  assert.deepEqual(kube.lookup("app.localhost", "/"), { port: 31998 });
+});
+
+test("a directory with disks keeps its type of cluster", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-type-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(clusterType(undefined, undefined), "swarm");
+  assert.equal(clusterType(dir, "k3s"), "k3s");
+  fs.writeFileSync(path.join(dir, "vm1.img"), "");
+  assert.equal(clusterType(dir), "swarm");
+  assert.throws(() => clusterType(dir, "k3s"), /type swarm, not k3s/);
+  fs.writeFileSync(path.join(dir, "cluster.json"), '{"type":"k3s"}');
+  assert.equal(clusterType(dir), "k3s");
+});
+
+test("a node's password has a hash that k3s reads, at a low cost", () => {
+  assert.equal(hashPassword("secret", Buffer.from("0102030405060708", "hex")).split(":").slice(0, 5).join(":"), "$1:0102030405060708:1:8:1");
+  assert.equal(Buffer.from(hashPassword("secret").split(":")[5], "base64").length, 64);
+});
+
+test("Kubernetes is started again when it ends while starting", async () => {
+  const vm = states => ({ starts: 0, async run(script) {
+    if (script.includes("docker start")) { this.starts++; return { rc: 0, output: "123\r\n" }; }
+    return { rc: 0, output: script.includes("--tail 40") ? "last words" : states[Math.min(this.starts, states.length - 1)] };
+  } });
+  const seen = [], once = vm(["false", "true"]);
+  await ready(once, "k3s-server", "VM 1", 1, async since => { seen.push(since); return seen.length > 1; }, 5, { wait: 0 });
+  assert.equal(once.starts, 1);
+  assert.deepEqual(seen, [123, 123], "only what the new start did counts");
+  await assert.rejects(ready(vm(["false"]), "k3s-server", "VM 1", 1, async () => true, 5, { retries: 2, wait: 0 }),
+    error => /stopped 3 times/.test(error.message) && error.log === "last words");
+  await assert.rejects(ready(vm(["true"]), "k3s-server", "VM 1", 1, async () => false, 0.01, { wait: 5 }), /not ready after/);
+});
+
+test("a node that comes back is ready only once it reports again", async () => {
+  const kube = new Kubernetes({});
+  let status = "True", renewTime = "2026-12-24T00:00:10.000000Z";
+  kube.api = async (method, url) => url.includes("/leases/") ? { spec: { renewTime } } : { status: { conditions: [{ type: "Ready", status }] } };
+  const start = Date.parse("2026-12-24T00:01:00Z") / 1000;
+  assert.equal(await kube.isReady(1), true);
+  assert.equal(await kube.isReady(1, start), false);
+  renewTime = "2026-12-24T00:01:05.000000Z";
+  assert.equal(await kube.isReady(1, start), true);
+  status = "False";
+  assert.equal(await kube.isReady(1, start), false);
+});
+
+test("the dashboard sees deployments, scales and restarts them", async () => {
+  const calls = [], kube = new Kubernetes({});
+  kube.api = async (method, url, body) => { calls.push([method, url, body]); };
+  const metadata = { namespace: "default", name: "web", generation: 2, creationTimestamp: "2026-12-24T00:00:00Z" };
+  const template = { spec: { containers: [{ image: "nginx" }] } };
+  kube.workloads.set("a", { kind: "Deployment", metadata, spec: { replicas: 3, template }, status: { observedGeneration: 2, readyReplicas: 1, updatedReplicas: 3 } });
+  kube.workloads.set("b", { kind: "DaemonSet", metadata: { ...metadata, name: "agent" }, spec: { template }, status: { observedGeneration: 1, desiredNumberScheduled: 2, numberReady: 2 } });
+  const [agent, web] = kube.summary().workloads;
+  assert.deepEqual([web.name, web.ready, web.wanted, web.current, web.image], ["web", 1, 3, true, "nginx"]);
+  assert.deepEqual([agent.name, agent.ready, agent.wanted, agent.current], ["agent", 2, 2, false]);
+  await kube.workloadAction({ action: "scale", id: "Deployment/default/web", replicas: 2 });
+  await kube.workloadAction({ action: "restart", id: "DaemonSet/default/agent" });
+  assert.deepEqual(calls[0], ["PATCH", "/apis/apps/v1/namespaces/default/deployments/web/scale", { spec: { replicas: 2 } }]);
+  assert.equal(calls[1][1], "/apis/apps/v1/namespaces/default/daemonsets/agent");
+  for (const bad of [{ action: "scale", id: "Deployment/default/web", replicas: -1 }, { action: "scale", id: "DaemonSet/default/agent", replicas: 1 },
+    { action: "restart", id: "Deployment/../web" }, { action: "restart", id: "constructor/default/web" }, { action: "delete", id: "Deployment/default/web" }]) {
+    await assert.rejects(kube.workloadAction(bad), /Unknown workload/);
+  }
+  assert.equal(calls.length, 2);
+});
+
+test("the ingress asks again when a pod stops, but only if that is safe", async t => {
+  let connections = 0;
+  const app = net.createServer(socket => {
+    socket.on("error", () => {});
+    if (++connections % 3) return socket.destroy();
+    socket.once("data", () => socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
+  }).listen(0, "127.0.0.1");
+  await once(app, "listening");
+  const server = await startIngress({ port: 0, lookup: () => ({ port: app.address().port }) });
+  t.after(() => { app.close(); server.closeAllConnections(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const page = await fetch(url);
+  assert.deepEqual([page.status, await page.text(), connections], [200, "ok", 3]);
+  assert.equal((await fetch(url, { method: "POST", body: "order" })).status, 502);
+  assert.equal(connections, 4);
+});

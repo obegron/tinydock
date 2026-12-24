@@ -34,7 +34,7 @@
   <main id="terminal"></main>
   <main id="detail" hidden>
     <div class="detailbar">
-      <button id="back">← Containers</button>
+      <button id="back">← Back</button>
       <span class="spacer"></span>
       <button id="logs" aria-pressed="false">Logs</button>
       <button id="exec" aria-pressed="false">Shell</button>
@@ -45,7 +45,7 @@
   </main>
   <main id="dashboard" hidden>
     <section>
-      <div class="heading"><h1>Docker Engine</h1></div>
+      <div class="heading"><h1 id="title">Docker Engine</h1></div>
       <p id="meta"><span id="version"></span> · up <span id="uptime">—</span> · <span id="memory">—</span> RAM · <span id="ip">—</span> · data in <span id="storage">—</span></p>
       <small id="notice" role="status" hidden></small>
       <dl class="usage" hidden>
@@ -57,6 +57,9 @@
       <dl class="usage" id="vms" hidden></dl>
       <div class="heading" id="resources">
         <div role="tablist" aria-label="Docker objects">
+          <button id="showWorkloads" role="tab" aria-selected="false" hidden>Deployments</button>
+          <button id="showPods" role="tab" aria-selected="false" hidden>Pods</button>
+          <button id="showServices" role="tab" aria-selected="false" hidden>Services</button>
           <button id="showContainers" role="tab" aria-selected="true">Containers</button>
           <button id="showImages" role="tab" aria-selected="false" hidden>Images</button>
         </div>
@@ -81,6 +84,27 @@
           <tbody id="containerRows"></tbody>
         </table>
         <p id="empty">Connecting…</p>
+      </div>
+      <div class="table" id="workloads" hidden>
+        <table>
+          <thead><tr><th>Name</th><th>Namespace</th><th>Image</th><th>Pods ready</th><th>Created</th><th>Actions</th></tr></thead>
+          <tbody id="workloadRows"></tbody>
+        </table>
+        <p id="noWorkloads">No deployments yet. Create one with kubectl or helm.</p>
+      </div>
+      <div class="table" id="pods" hidden>
+        <table>
+          <thead><tr><th>Name</th><th>Namespace</th><th>Image</th><th>Status</th><th>Created</th><th>Console</th></tr></thead>
+          <tbody id="podRows"></tbody>
+        </table>
+        <p id="noPods">No pods yet.</p>
+      </div>
+      <div class="table" id="services" hidden>
+        <table>
+          <thead><tr><th>Name</th><th>Namespace</th><th>Type</th><th>Ports or services</th><th>Address on this computer</th></tr></thead>
+          <tbody id="serviceRows"></tbody>
+        </table>
+        <p id="noServices">No services yet.</p>
       </div>
       <div class="table" id="images" hidden>
         <table>
