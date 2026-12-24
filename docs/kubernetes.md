@@ -11,8 +11,8 @@ kubectl apply -f app.yaml
 
 - VM 1 runs the Kubernetes server, and pods like the other VMs. There is only
   ever one server. `--nodes 1` works too.
-- The first start prepares a snapshot, which took 9 minutes on a laptop. Later
-  starts take about 25 s.
+- The first start prepares a snapshot, which took 11 minutes on a laptop. Later
+  starts take about 20 s.
 - `KUBECONFIG` is a file of its own; `~/.kube/config` stays as it is. With
   another `--docker-port`, its name ends in that port. It disappears when the
   cluster stops.
