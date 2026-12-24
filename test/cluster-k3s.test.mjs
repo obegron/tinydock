@@ -153,3 +153,20 @@ test("the dashboard sees deployments, scales and restarts them", async () => {
   }
   assert.equal(calls.length, 2);
 });
+
+test("the ingress asks again when a pod stops, but only if that is safe", async t => {
+  let connections = 0;
+  const app = net.createServer(socket => {
+    socket.on("error", () => {});
+    if (++connections % 3) return socket.destroy();
+    socket.once("data", () => socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
+  }).listen(0, "127.0.0.1");
+  await once(app, "listening");
+  const server = await startIngress({ port: 0, lookup: () => ({ port: app.address().port }) });
+  t.after(() => { app.close(); server.closeAllConnections(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const page = await fetch(url);
+  assert.deepEqual([page.status, await page.text(), connections], [200, "ok", 3]);
+  assert.equal((await fetch(url, { method: "POST", body: "order" })).status, 502);
+  assert.equal(connections, 4);
+});
