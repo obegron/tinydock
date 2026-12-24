@@ -11,7 +11,7 @@ kubectl apply -f app.yaml
 
 - VM 1 runs the Kubernetes server, and pods like the other VMs. There is only
   ever one server. `--nodes 1` works too.
-- The first start prepares a snapshot, which took 11 minutes on a laptop. Later
+- The first start prepares a snapshot, which took 7 minutes on a laptop. Later
   starts take about 20 s.
 - `KUBECONFIG` is a file of its own; `~/.kube/config` stays as it is. With
   another `--docker-port`, its name ends in that port. It disappears when the
@@ -55,7 +55,7 @@ dashboard, work as [described for swarm](cluster.md#add-and-shut-down-vms-while-
 
 With `--disk DIR`, Kubernetes keeps its objects, images and volumes in `DIR`.
 Everything is back after a restart. Such a cluster boots without a snapshot: on a
-laptop, the first start took 10 minutes and the next one 6 minutes.
+laptop, the first start took 7 minutes and the next one 6 minutes.
 
 A `PersistentVolumeClaim` works without a storage class of your own. Its volume
 is a folder on the VM where the pod first runs, so the pod always runs there. While
