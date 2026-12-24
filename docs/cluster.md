@@ -16,6 +16,7 @@ docker compose up -d
   `DIR` for `--disk` holds one image per VM. Images, containers, volumes and
   networks are still there after a restart. A cluster can grow with `--nodes`,
   but not shrink. Keep the images together: they belong to one cluster.
+- `--type k3s` makes it a [Kubernetes cluster](kubernetes.md) as well.
 - `--web` or `--app` opens the dashboard. It shows all containers with their
   VM, the load of each VM, and a terminal for each VM.
 - `--verbose` shows which VM each container gets.
