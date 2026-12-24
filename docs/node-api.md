@@ -58,6 +58,10 @@ test("guest changes are disposable", async t => {
   a third of the CPU. It needs as much memory as the snapshot has unpacked, 0.9 GB
   for a small PostgreSQL, until a minute after the last VM. `snapshot test --each`
   does this by itself.
+- When several VMs start at once in your own program, set the environment variable
+  `UV_THREADPOOL_SIZE` to the number of cores before you start Node. By default, 4
+  threads load the memory of all of them. The `tinydock snapshot` commands do this
+  by themselves.
 - `save` with `docker: true` and `disk: FILE` keeps Docker's data on a disk
   image instead of in RAM, for data that does not fit there. The file is
   created if new (`diskSize`, default `"20G"`), or continues from an earlier

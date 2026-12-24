@@ -11,6 +11,15 @@ import { keepMemory } from "../lib/snapshot/kept.mjs";
 
 const linux = { skip: process.platform !== "linux" && "needs /dev/shm" };
 
+// A VM image, as far as it matters here.
+function image(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-image-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "rootfs/files"), { recursive: true });
+  for (const name of ["tinydock.cfg", "kernel-tinydock.bin", "rootfs/head", "rootfs/files/0000000000000001"]) fs.writeFileSync(path.join(dir, name), "1");
+  return dir;
+}
+
 // Four blocks: data, zeros, data that starts with zeros, and a short last one.
 function snapshot(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-kept-"));
@@ -34,41 +43,53 @@ async function restore({ dir, manifest }, keep, dirty = 0) {
 }
 
 test("a second restore uses the kept memory", linux, async t => {
-  const s = snapshot(t), first = keepMemory(s.manifest, "dist");
+  const s = snapshot(t), dist = image(t), first = keepMemory(s.manifest, dist);
   assert.equal(first.data.index, undefined);
-  assert.equal(keepMemory(s.manifest, "dist"), undefined, "one that starts meanwhile restores as usual");
+  assert.equal(keepMemory(s.manifest, dist), undefined, "one that starts meanwhile restores as usual");
   assert.ok((await restore(s, first)).equals(s.heap));
   // It does not read the snapshot's memory again.
   fs.writeFileSync(path.join(s.dir, "memory"), "gone");
-  const second = keepMemory(s.manifest, "dist", { idle: 20 });
+  const second = keepMemory(s.manifest, dist, { idle: 20 });
   assert.deepEqual([...second.data.index], [0, -1, 1, 2]);
   assert.ok((await restore(s, second, 2 * block)).equals(s.heap));
-  assert.equal(keepMemory(s.manifest, "other image").data.index, undefined);
+  assert.equal(keepMemory(s.manifest, image(t)).data.index, undefined);
+  // A changed image has to be checked again, also with the same size.
+  const file = path.join(dist, "rootfs/files/0000000000000001"), { atime, mtime } = fs.statSync(file);
+  fs.writeFileSync(file, "2");
+  assert.equal(keepMemory(s.manifest, dist).data.index, undefined);
+  fs.writeFileSync(file, "1");
+  fs.utimesSync(file, atime, mtime);
   first.release(); first.release(); second.release();
   await sleep(60);
-  const later = keepMemory(s.manifest, "dist");
+  const later = keepMemory(s.manifest, dist);
   assert.equal(later.data.index, undefined, "forgotten after the last VM");
   later.release();
 });
 
 test("nothing is kept of a snapshot with an error, or without room", linux, async t => {
-  const s = snapshot(t), file = path.join(s.dir, "memory"), bytes = fs.readFileSync(file);
+  const s = snapshot(t), dist = image(t), file = path.join(s.dir, "memory"), bytes = fs.readFileSync(file);
   bytes[bytes.length - 1] ^= 1;
   fs.writeFileSync(file, bytes);
-  const keep = keepMemory(s.manifest, "dist");
+  const keep = keepMemory(s.manifest, dist);
   await assert.rejects(restore(s, keep));
   assert.equal(keep.data.done, undefined);
   keep.release();
-  const again = keepMemory(s.manifest, "dist");
+  const again = keepMemory(s.manifest, dist);
   assert.equal(again.data.index, undefined);
   again.release();
-  assert.equal(keepMemory(s.manifest, "dist", { free: s.manifest.heap }), undefined);
+  assert.equal(keepMemory(s.manifest, dist, { free: s.manifest.heap }), undefined);
 });
 
 test("a file that cannot be written does not stop the restore", linux, async t => {
-  const s = snapshot(t), fd = fs.openSync("/dev/full", "w"), keep = { data: { fd } };
+  const s = snapshot(t), dist = image(t), fd = fs.openSync("/dev/full", "w"), keep = { data: { fd } };
   try {
     assert.ok((await restore(s, keep)).equals(s.heap));
     assert.equal(keep.data.done, undefined);
+    assert.equal(keep.data.finished, true);
   } finally { fs.closeSync(fd); }
+  // It is not tried again. This stays so, therefore the last test.
+  const first = keepMemory(s.manifest, dist);
+  first.filled(undefined);
+  first.release();
+  assert.equal(keepMemory(s.manifest, dist), undefined);
 });

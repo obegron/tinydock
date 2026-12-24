@@ -352,6 +352,12 @@ Some things differ from Docker on the host:
   first `RUN` step with `exec format error`; the VM has no emulators for
   other architectures.
 
+MySQL's image loads a table of all time zones at the first start, which alone
+takes minutes here. If you do not use named time zones in SQL, set
+`MYSQL_INITDB_SKIP_TZINFO=1`. The first start of `mysql:8.4` still took 3 to 5
+minutes in our tests. A [snapshot](#experimental-vm-snapshots) of the running
+database avoids it.
+
 ### Testcontainers
 
 Set `DOCKER_HOST=tcp://127.0.0.1:2375`. Testcontainers for Java may also need
@@ -538,9 +544,9 @@ tinydock snapshot restore ./ready --exec 'cat /tmp/marker && rm /tmp/marker'
 tinydock snapshot restore ./ready --exec 'cat /tmp/marker'
 ```
 
-Snapshot image lookup works offline. A checkout uses its own `dist/` build
-first, then the cached image for the same tinydock version. To select a
-specific image directory, pass `--dist DIR` or set `TD_DIST`.
+`save`, `restore` and `test` use the same VM image as `tinydock` itself, and
+download it once if it is missing. A checkout uses its own `dist/` build first.
+To select a specific image directory, pass `--dist DIR` or set `TD_DIST`.
 
 From a checkout, save a running PostgreSQL container and restore it in a
 fresh Node process.
@@ -657,8 +663,7 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
 
 Tinydock runs on [tinydock-bochs](https://github.com/obegron/tinydock-bochs),
 an open Bochs x86_64 build for WebAssembly that uses TinyEMU's VirtIO and 9p
-code. Snapshots require the exact build used at capture. Snapshot commands run
-offline, so launch tinydock once to cache the pinned release.
+code. Snapshots require the exact build used at capture.
 
 The earlier JSLinux engine was retired on 2026-12-20, along with format 2
 snapshots and `snapshot migrate`. Recreate snapshots from that engine on Bochs.
@@ -699,8 +704,9 @@ Node API takes `jit: true`.
 - Snapshots hold no translated code. They can be saved and restored with and
   without `--jit`, and the guest speeds up again after a restore.
 - With `snapshot test --each`, a VM uses what earlier ones translated. Eight
-  database test files, one after another, took 36 s instead of 41 s, and with
-  four VMs at a time 14 s instead of 16 s.
+  database test files, one after another, take 33 s, and with four VMs at a
+  time 12 s. Without sharing translated code and memory it was 42 s and 16 s,
+  measured with v0.7.0.
 
 ## License
 
