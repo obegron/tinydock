@@ -54,8 +54,19 @@ dashboard, work as [described for swarm](cluster.md#add-and-shut-down-vms-while-
 ## Keep the data
 
 With `--disk DIR`, Kubernetes keeps its objects, images and volumes in `DIR`.
-Everything is back after a restart. Such a cluster boots without a snapshot: on a
-laptop, the first start took 7 minutes and the next one 6 minutes.
+
+- The first start takes several minutes (7 on a laptop).
+- When you stop the cluster, it goes to sleep: tinydock saves the memory of the
+  VMs in `DIR`, a few hundred MB, and the next start goes on from there. That
+  took about 10 s to stop and 7 to 17 s to start. Pods do not notice, except
+  that time has passed and connections to other computers are gone.
+- The saved memory is used once, and only if the disks have not changed since.
+  Otherwise Kubernetes starts anew from the disks, which takes minutes. So it is
+  after an update of tinydock or Node.js, after a crash, with another `--mem` or
+  `--nodes`, with `--share`, when a VM was shut down on its own, and every six
+  months, to renew certificates.
+- `--reboot` starts Kubernetes anew, for example when something hangs.
+- The saved memory can hold passwords and keys of your apps, as the disks do.
 
 A `PersistentVolumeClaim` works without a storage class of your own. Its volume
 is a folder on the VM where the pod first runs, so the pod always runs there. While
