@@ -53,6 +53,11 @@ test("guest changes are disposable", async t => {
   `jit: false` turns it off for one. Restored VMs of one process share what they
   translated, which helps when short VMs follow each other. Shared code is about
   4% slower in itself, so set `shareJit: false` for a single VM that runs long.
+- `restore` with `keepMemory: true` keeps the unpacked memory of the snapshot for
+  later restores in this process, on Linux. They then take about half the time and
+  a third of the CPU. It needs as much memory as the snapshot has unpacked, 0.9 GB
+  for a small PostgreSQL, until a minute after the last VM. `snapshot test --each`
+  does this by itself.
 - `save` with `docker: true` and `disk: FILE` keeps Docker's data on a disk
   image instead of in RAM, for data that does not fit there. The file is
   created if new (`diskSize`, default `"20G"`), or continues from an earlier
