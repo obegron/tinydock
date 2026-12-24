@@ -14,6 +14,7 @@ function fixture(t, script) {
   const distDir = path.join(root, "dist"), bochsDir = path.join(root, "bochs");
   fs.mkdirSync(distDir);
   fs.mkdirSync(bochsDir);
+  fs.mkdirSync(path.join(distDir, "rootfs/files"), { recursive: true });
   fs.writeFileSync(path.join(distDir, "tinydock.cfg"), 'kernel: "kernel", cmdline: "", fs0: { file: "rootfs" }');
   fs.writeFileSync(path.join(distDir, "kernel"), "");
   for (const name of BOCHS_FILES) fs.writeFileSync(path.join(bochsDir, name), "");
