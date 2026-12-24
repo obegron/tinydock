@@ -1,9 +1,134 @@
 Load layers faster that tinydock has checked on the host. Docker's own check of
 a layer takes longer than writing its files. Archives from elsewhere are still
-checked.
+checked. Such a layer can also be an EROFS image (lib/erofs.mjs), which is
+mounted instead of unpacked.
 
+diff --git a/daemon/graphdriver/overlay2/overlay.go b/daemon/graphdriver/overlay2/overlay.go
+index e1ca174..991bf53 100644
+--- a/daemon/graphdriver/overlay2/overlay.go
++++ b/daemon/graphdriver/overlay2/overlay.go
+@@ -74,6 +74,9 @@ const (
+ 	mergedDirName = "merged"
+ 	lowerFile     = "lower"
+ 	maxDepth      = 128
++	imageName     = "diff.erofs"
++	// Linux cannot mount an image from a tmpfs, but it can from this ramfs.
++	imagesInRAM = "/run/tinydock-layers"
+ 
+ 	// idLength represents the number of random characters
+ 	// which can be used to create the unique link identifier
+@@ -185,6 +188,7 @@ func Init(home string, options []string, idMap user.IdentityMapping) (graphdrive
+ 	}
+ 
+ 	d.naiveDiff = graphdriver.NewNaiveDiffDriver(d, idMap)
++	d.mountImages()
+ 
+ 	if backingFs == "xfs" {
+ 		// Try to enable project quota support over xfs.
+@@ -500,9 +504,15 @@ func (d *Driver) Remove(id string) error {
+ 		}
+ 	}
+ 
++	image, imageErr := os.Readlink(path.Join(dir, imageName))
+ 	if err := containerfs.EnsureRemoveAll(dir); err != nil && !os.IsNotExist(err) {
+ 		return err
+ 	}
++	if imageErr == nil {
++		if err := os.Remove(image); err != nil && !os.IsNotExist(err) {
++			return err
++		}
++	}
+ 	return nil
+ }
+ 
+@@ -695,6 +705,85 @@ func (d *Driver) ApplyDiff(id string, parent string, diff io.Reader) (size int64
+ 	return directory.Size(context.TODO(), applyDir)
+ }
+ 
++// ApplyImage stores a layer that tinydock has made into an EROFS image of size
++// bytes, and mounts it in place of the files. Remove unmounts it.
++func (d *Driver) ApplyImage(id string, image io.Reader, size int64) error {
++	// Get must not use it as the writable layer of a mount.
++	if err := atomicwriter.WriteFile(path.Join(d.dir(id), "committed"), []byte{}, 0o600); err != nil {
++		return err
++	}
++	file := path.Join(d.dir(id), imageName)
++	if backingFs == "tmpfs" {
++		if err := fitsInRAM(size); err != nil {
++			return err
++		}
++		link := file
++		file = path.Join(imagesInRAM, id)
++		if err := os.Symlink(file, link); err != nil {
++			return err
++		}
++	}
++	f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
++	if err != nil {
++		return err
++	}
++	written, err := io.Copy(f, image)
++	if err == nil && written != size {
++		// It comes through a pipe, which can also end early.
++		err = fmt.Errorf("the image of a layer has %d bytes instead of %d", written, size)
++	}
++	if err == nil {
++		// A computer that stops now must not leave half an image behind.
++		err = f.Sync()
++	}
++	if closeErr := f.Close(); err == nil {
++		err = closeErr
++	}
++	if err != nil {
++		return err
++	}
++	return mountImage(file, d.getDiffPath(id))
++}
++
++// fitsInRAM keeps some memory free, as a ramfs has no limit of its own.
++func fitsInRAM(size int64) error {
++	info, err := os.ReadFile("/proc/meminfo")
++	if err != nil {
++		return err
++	}
++	var total, available int64
++	for line := range strings.Lines(string(info)) {
++		_, _ = fmt.Sscanf(line, "MemTotal: %d kB", &total)
++		_, _ = fmt.Sscanf(line, "MemAvailable: %d kB", &available)
++	}
++	if size/1024 > available-total/10 {
++		return fmt.Errorf("a layer of %d MiB does not fit in the %d MiB of free memory: %w", size>>20, available>>10, unix.ENOSPC)
++	}
++	return nil
++}
++
++func mountImage(file, dir string) error {
++	// Without directio, Linux caches the data twice: of the image and of its files.
++	if err := unix.Mount(file, dir, "erofs", unix.MS_RDONLY, "directio"); err != nil {
++		return fmt.Errorf("error mounting layer %s: %w", file, err)
++	}
++	return nil
++}
++
++// mountImages mounts the layers of ApplyImage again after a restart.
++func (d *Driver) mountImages() {
++	files, _ := filepath.Glob(path.Join(d.home, "*", imageName))
++	for _, file := range files {
++		dir := path.Join(path.Dir(file), diffDirName)
++		if magic, err := fstype.GetFSMagic(dir); err == nil && magic == unix.EROFS_SUPER_MAGIC_V1 {
++			continue
++		}
++		if err := mountImage(file, dir); err != nil {
++			logger.Error(err)
++		}
++	}
++}
++
+ func (d *Driver) getDiffPath(id string) string {
+ 	dir := d.dir(id)
+ 
 diff --git a/daemon/internal/image/tarexport/load.go b/daemon/internal/image/tarexport/load.go
-index ee1efd7..85a68bb 100644
+index ee1efd7..a5f6b29 100644
 --- a/daemon/internal/image/tarexport/load.go
 +++ b/daemon/internal/image/tarexport/load.go
 @@ -10,6 +10,7 @@ import (
@@ -81,7 +206,7 @@ index ee1efd7..85a68bb 100644
  	ctx, span := tracing.StartSpan(ctx, "loadLayer")
  	span.SetAttributes(tracing.Attribute("image.id", id))
  	defer span.End()
-@@ -211,6 +240,25 @@ func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS ima
+@@ -211,6 +240,31 @@ func (l *tarexporter) loadLayer(ctx context.Context, filename string, rootFS ima
  		span.SetStatus(outErr)
  	}()
  
@@ -93,8 +218,14 @@ index ee1efd7..85a68bb 100644
 +				if v.Size, err = strconv.ParseInt(string(size), 10, 64); err != nil {
 +					return nil, err
 +				}
++				if unpacked, err := os.ReadFile(base + ".unpacked"); err == nil {
++					v.Image = true
++					if v.Unpacked, err = strconv.ParseInt(string(unpacked), 10, 64); err != nil {
++						return nil, err
++					}
++				}
 +				// A pipe, which tdio fills from the host.
-+				archive, err := os.Open(base + ".tar")
++				archive, err := os.Open(base + ".data")
 +				if err != nil {
 +					return nil, err
 +				}
@@ -128,10 +259,10 @@ index e61654a..1d118e2 100644
  	return ioutils.NewWriteCloserWrapper(wc, func() error {
  		wc.Close()
 diff --git a/daemon/internal/layer/layer.go b/daemon/internal/layer/layer.go
-index 0c7c322..9551575 100644
+index 0c7c322..c191a64 100644
 --- a/daemon/internal/layer/layer.go
 +++ b/daemon/internal/layer/layer.go
-@@ -179,6 +179,21 @@ type DescribableStore interface {
+@@ -179,6 +179,25 @@ type DescribableStore interface {
  	RegisterWithDescriptor(io.Reader, ChainID, distribution.Descriptor) (Layer, error)
  }
  
@@ -140,8 +271,12 @@ index 0c7c322..9551575 100644
 +	DiffID DiffID
 +	// TarSplit is the path of the layer's gzipped tar-split data.
 +	TarSplit string
-+	// Size is the size of the layer's archive.
++	// Size is the size of the layer's archive or image.
 +	Size int64
++	// Image is true if the layer comes as an EROFS image instead of an archive.
++	Image bool
++	// Unpacked is the size of the files in the image.
++	Unpacked int64
 +}
 +
 +// VerifiedStore registers layers without reading their digest or tar-split
@@ -154,10 +289,10 @@ index 0c7c322..9551575 100644
  // store, logging any error and release metadata
  func ReleaseAndLog(ls Store, l Layer) {
 diff --git a/daemon/internal/layer/layer_store.go b/daemon/internal/layer/layer_store.go
-index e66a29b..a4f6582 100644
+index e66a29b..1a970b3 100644
 --- a/daemon/internal/layer/layer_store.go
 +++ b/daemon/internal/layer/layer_store.go
-@@ -255,11 +255,59 @@ func (ls *layerStore) applyTar(tx *fileMetadataTransaction, ts io.Reader, parent
+@@ -255,11 +255,70 @@ func (ls *layerStore) applyTar(tx *fileMetadataTransaction, ts io.Reader, parent
  	return nil
  }
  
@@ -177,6 +312,17 @@ index e66a29b..a4f6582 100644
 +	}
 +	if err != nil {
 +		return err
++	}
++	if verified.Image {
++		driver, ok := ls.driver.(interface {
++			ApplyImage(id string, image io.Reader, size int64) error
++		})
++		if !ok {
++			return fmt.Errorf("storage driver %s cannot use images of layers", ls.driver)
++		}
++		layer.size = verified.Unpacked
++		layer.diffID = verified.DiffID
++		return driver.ApplyImage(layer.cacheID, ts, verified.Size)
 +	}
 +	counted := &countingReader{Reader: ts}
 +	layer.size, err = ls.driver.ApplyDiff(layer.cacheID, parent, counted)
@@ -219,7 +365,7 @@ index e66a29b..a4f6582 100644
  	// cErr is used to hold the error which will always trigger
  	// cleanup of creates sources but may not be an error returned
  	// to the caller (already exists).
-@@ -323,7 +371,12 @@ func (ls *layerStore) registerWithDescriptor(ts io.Reader, parent ChainID, descr
+@@ -323,7 +382,12 @@ func (ls *layerStore) registerWithDescriptor(ts io.Reader, parent ChainID, descr
  		}
  	}()
  

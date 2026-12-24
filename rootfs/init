@@ -97,6 +97,8 @@ if [ "$DATA" = tmpfs ]; then
     # The root fs is 9p (no xattrs/whiteouts), so overlay2 needs another filesystem.
     mnt tmpfs docker     /var/lib/docker     mode=0711
     mnt tmpfs containerd /var/lib/containerd mode=0711
+    # Linux mounts ready-made image layers (rootfs/dockerd.patch) only from here.
+    mnt ramfs layers     /run/tinydock-layers mode=0700
 fi
 
 SHARE=""

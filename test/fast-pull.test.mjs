@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { retry } from "../lib/fast-pull.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { removeOldImages, retry } from "../lib/fast-pull.mjs";
 
 test("a download survives short network problems, but not a permanent one", async () => {
   let calls = 0;
@@ -15,4 +18,15 @@ test("a download survives short network problems, but not a permanent one", asyn
   const cancel = new AbortController();
   setTimeout(() => cancel.abort(), 20);
   await assert.rejects(retry(async () => { throw new Error("down"); }, cancel.signal, 60000), { name: "AbortError" });
+});
+
+test("a pull removes what a killed one has left behind, and nothing else", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-images-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const old = new Date(Date.now() - 48 * 3600 * 1000);
+  for (const name of ["images-abc123", "images-def456", "images-of-mine"]) fs.mkdirSync(path.join(dir, name));
+  fs.writeFileSync(path.join(dir, "a.tar"), "");
+  for (const name of ["images-abc123", "images-of-mine", "a.tar"]) fs.utimesSync(path.join(dir, name), old, old);
+  await removeOldImages(dir);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["a.tar", "images-def456", "images-of-mine"]);
 });
