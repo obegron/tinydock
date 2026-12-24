@@ -70,5 +70,11 @@ test("a file that cannot be written does not stop the restore", linux, async t =
   try {
     assert.ok((await restore(s, keep)).equals(s.heap));
     assert.equal(keep.data.done, undefined);
+    assert.equal(keep.data.finished, true);
   } finally { fs.closeSync(fd); }
+  // It is not tried again. This stays so, therefore the last test.
+  const first = keepMemory(s.manifest, "full");
+  first.filled(undefined);
+  first.release();
+  assert.equal(keepMemory(s.manifest, "full"), undefined);
 });

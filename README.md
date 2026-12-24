@@ -699,7 +699,7 @@ Node API takes `jit: true`.
 - Snapshots hold no translated code. They can be saved and restored with and
   without `--jit`, and the guest speeds up again after a restore.
 - With `snapshot test --each`, a VM uses what earlier ones translated. Eight
-  database test files, one after another, took 36 s instead of 41 s, and with
+  database test files, one after another, took 36 s instead of 42 s, and with
   four VMs at a time 14 s instead of 16 s.
 
 ## License
