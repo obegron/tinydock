@@ -3,6 +3,9 @@ a layer takes longer than writing its files. Archives from elsewhere are still
 checked. Such a layer can also be an EROFS image (lib/erofs.mjs), which is
 mounted instead of unpacked.
 
+It also fixes a race: a container could fail to join an overlay network when two
+nodes exchanged their entries at the same moment, or one did so twice.
+
 diff --git a/daemon/graphdriver/overlay2/overlay.go b/daemon/graphdriver/overlay2/overlay.go
 index e1ca174..991bf53 100644
 --- a/daemon/graphdriver/overlay2/overlay.go
@@ -390,3 +393,94 @@ index 1276a91..2bebc76 100644
 -	return ls.registerWithDescriptor(ts, parent, descriptor)
 +	return ls.registerWithDescriptor(ts, parent, descriptor, nil)
  }
+diff --git a/daemon/libnetwork/networkdb/cluster.go b/daemon/libnetwork/networkdb/cluster.go
+index 3c7ceb7..891f7ee 100644
+--- a/daemon/libnetwork/networkdb/cluster.go
++++ b/daemon/libnetwork/networkdb/cluster.go
+@@ -594,6 +594,16 @@ func (nDB *NetworkDB) bulkSync(nodes []string, all bool) ([]string, error) {
+ 	return nil, err
+ }
+ 
++// Called with the lock held.
++func (nDB *NetworkDB) stopWaiting(node string, ch chan struct{}) {
++	left := slices.DeleteFunc(nDB.bulkSyncAckTbl[node], func(c chan struct{}) bool { return c == ch })
++	if len(left) == 0 {
++		delete(nDB.bulkSyncAckTbl, node)
++	} else {
++		nDB.bulkSyncAckTbl[node] = left
++	}
++}
++
+ // Bulk sync all the table entries belonging to a set of networks to a
+ // single peer node. It can be unsolicited or can be in response to an
+ // unsolicited bulk sync
+@@ -663,17 +673,22 @@ func (nDB *NetworkDB) bulkSyncNode(networks []string, node string, unsolicited b
+ 		return fmt.Errorf("failed to encode bulk sync message: %v", err)
+ 	}
+ 
+-	nDB.Lock()
++	// Several syncs can wait for the same node, and each gets an answer. A
++	// response gets none.
+ 	ch := make(chan struct{})
+-	nDB.bulkSyncAckTbl[node] = ch
+-	nDB.Unlock()
+-
+-	err = nDB.memberlist.SendReliable(&mnode.Node, buf)
+-	if err != nil {
++	if unsolicited {
+ 		nDB.Lock()
+-		delete(nDB.bulkSyncAckTbl, node)
++		nDB.bulkSyncAckTbl[node] = append(nDB.bulkSyncAckTbl[node], ch)
+ 		nDB.Unlock()
++		defer func() {
++			nDB.Lock()
++			nDB.stopWaiting(node, ch)
++			nDB.Unlock()
++		}()
++	}
+ 
++	err = nDB.memberlist.SendReliable(&mnode.Node, buf)
++	if err != nil {
+ 		return fmt.Errorf("failed to send a TCP message during bulk sync: %v", err)
+ 	}
+ 
+diff --git a/daemon/libnetwork/networkdb/delegate.go b/daemon/libnetwork/networkdb/delegate.go
+index 9b363eb..8ed0087 100644
+--- a/daemon/libnetwork/networkdb/delegate.go
++++ b/daemon/libnetwork/networkdb/delegate.go
+@@ -360,10 +360,9 @@ func (nDB *NetworkDB) handleBulkSync(buf []byte) {
+ 	// Don't respond to a bulk sync which was not unsolicited
+ 	if !bsm.Unsolicited {
+ 		nDB.Lock()
+-		ch, ok := nDB.bulkSyncAckTbl[bsm.NodeName]
+-		if ok {
+-			close(ch)
+-			delete(nDB.bulkSyncAckTbl, bsm.NodeName)
++		if waiting := nDB.bulkSyncAckTbl[bsm.NodeName]; len(waiting) > 0 {
++			close(waiting[0])
++			nDB.stopWaiting(bsm.NodeName, waiting[0])
+ 		}
+ 		nDB.Unlock()
+ 
+diff --git a/daemon/libnetwork/networkdb/networkdb.go b/daemon/libnetwork/networkdb/networkdb.go
+index c30076d..514762b 100644
+--- a/daemon/libnetwork/networkdb/networkdb.go
++++ b/daemon/libnetwork/networkdb/networkdb.go
+@@ -81,7 +81,7 @@ type NetworkDB struct {
+ 
+ 	// A table of ack channels for every node from which we are
+ 	// waiting for an ack.
+-	bulkSyncAckTbl map[string]chan struct{}
++	bulkSyncAckTbl map[string][]chan struct{}
+ 
+ 	// Broadcast queue for network event gossip.
+ 	networkBroadcasts *memberlist.TransmitLimitedQueue
+@@ -310,7 +310,7 @@ func newNetworkDB(c *Config) *NetworkDB {
+ 		failedNodes:      make(map[string]*node),
+ 		leftNodes:        make(map[string]*node),
+ 		networkNodes:     make(map[string][]string),
+-		bulkSyncAckTbl:   make(map[string]chan struct{}),
++		bulkSyncAckTbl:   make(map[string][]chan struct{}),
+ 		broadcaster:      events.NewBroadcaster(),
+ 		rng:              rand.New(rand.NewChaCha8(rngSeed)), //gosec:disable G404 -- not used in a security sensitive context
+ 	}
