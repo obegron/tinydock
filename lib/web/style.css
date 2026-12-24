@@ -258,3 +258,4 @@ dialog label.check input { width: 17px; height: 17px; margin: 0; accent-color: v
 #vms .off { color: var(--muted) }
 #vms .off button { margin-top: 8px }
 #vms .add { display: flex; align-items: center; justify-content: center; border-style: dashed }
+tr.system { opacity: .65 }
