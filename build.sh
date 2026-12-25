@@ -9,7 +9,9 @@ set -eu
 cd "$(dirname "$0")"
 TOP=$(pwd)
 WEB=$TOP/dist  # output directory
-KVER=6.19.3
+# A long-term version. MongoDB 8 does not start on Linux 6.19.0 to 7.0.13.
+KVER=6.18.71
+KSUM=d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536
 KSRC=$TOP/kernel/linux-$KVER
 what=${1:-all}
 
@@ -18,7 +20,12 @@ mkdir -p "$WEB"
 build_kernel() {
     if [ ! -d "$KSRC" ]; then
         echo ">> downloading linux-$KVER"
-        curl -fSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz" | tar xJ -C "$TOP/kernel"
+        archive=$TOP/kernel/linux-$KVER.tar.xz
+        [ -f "$archive" ] || curl -fSL -o "$archive" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz"
+        echo "$KSUM  $archive" | sha256sum -c - || { rm "$archive"; exit 1; }
+        tar xJ -C "$TOP/kernel" -f "$archive"
+        rm "$archive"
+        patch -s -d "$KSRC" -p1 <"$TOP/kernel/9p-cache.patch"
     fi
     echo ">> configuring kernel"
     make -C "$KSRC" -s allnoconfig
@@ -62,9 +69,9 @@ under its own licenses, among them the GNU GPL v2 (Linux, BusyBox, e2fsprogs)
 and Apache-2.0 (Docker Engine, containerd, runc).
 
 kernel-tinydock.bin
-  Linux $KVER, unmodified source from
+  Linux $KVER, source from
   https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz
-  built with kernel/config-$KVER-tinydock and build.sh from the v$version tag
+  with kernel/9p-cache.patch, built with kernel/config-$KVER-tinydock and build.sh from the v$version tag
   of the tinydock repository.
 
 rootfs/

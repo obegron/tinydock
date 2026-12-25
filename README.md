@@ -520,7 +520,7 @@ CLI, then attaches the bundle to the GitHub release. The bundle's `NOTICE` lists
 third-party sources (Linux, Alpine package versions in `packages.txt`).
 
 - `kernel/tinydock.config`: config fragment on top of `allnoconfig`.
-  `kernel/config-6.19.3-tinydock` is the resolved config.
+  `kernel/config-6.18.71-tinydock` is the resolved config.
 - `rootfs/`: Dockerfile, `init` (PID 1), `tdio.c`, `td-agent`,
   `td-shutdown`, and the dockerd/containerd configs.
 - `tools/tar2vfsync.py`: converts `docker export` output to TinyEMU's 9p file layout.
@@ -675,7 +675,7 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
 
 ## Emulator notes
 
-- **Kernel**: Linux 6.19.3, built for the
+- **Kernel**: Linux 6.18.71 with `kernel/9p-cache.patch`, built for the
   emulator (virtio-pci, 9p root, hvc console, no ACPI/SMP/modules). It adds the
   BPF syscall, seccomp, veth, bridge, netfilter and NBD.
 - **No 9p ACLs**: the emulator's 9p server has no xattrs. With

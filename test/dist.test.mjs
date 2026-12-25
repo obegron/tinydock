@@ -40,7 +40,7 @@ test("offline image lookup uses the package build or the exact release cache", a
 
 test("a changed VM image gets the version of the coming release", () => {
   const root = path.resolve(import.meta.dirname, "..");
-  const files = ["build.sh", "kernel/tinydock.config", "tools/tar2vfsync.py", ...fs.readdirSync(path.join(root, "rootfs")).sort().map(name => "rootfs/" + name)];
+  const files = ["build.sh", "kernel/9p-cache.patch", "kernel/tinydock.config", "tools/tar2vfsync.py", ...fs.readdirSync(path.join(root, "rootfs")).sort().map(name => "rootfs/" + name)];
   const hash = createHash("sha256");
   // Git on Windows can change the line ends.
   for (const file of files) hash.update(JSON.stringify([file, fs.readFileSync(path.join(root, file), "utf8").replaceAll("\r\n", "\n")]));

@@ -1,0 +1,15 @@
+Accept cache=2 (CACHE_META) for 9p. The option parser of Linux 6.18.71 only
+knows names, and none of them stands for this mode. Linux 6.18.60, 6.19.3 and
+7.3.11 take numbers too. 0x2 is what /proc/mounts shows, and a remount passes.
+
+--- a/fs/9p/v9fs.c
++++ b/fs/9p/v9fs.c
+@@ -79,6 +79,8 @@
+ 	{ "mmap",	CACHE_SC_MMAP },
+ 	{ "readahead",	CACHE_SC_READAHEAD },
+ 	{ "none",	CACHE_SC_NONE },
++	{ "2",		CACHE_META },
++	{ "0x2",	CACHE_META },
+ 	{}
+ };
+ 

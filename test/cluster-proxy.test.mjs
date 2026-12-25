@@ -6,11 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import { dockerClient } from "../lib/docker-proxy.mjs";
 import { clusterDisks } from "../lib/cluster/cluster.mjs";
+import { hostPaths } from "../lib/host-paths.mjs";
 import { startClusterProxy } from "../lib/cluster/proxy.mjs";
 
 // Enough of a Docker API to see what each VM was asked to do.
 async function fakeDocker(t, number, containers = []) {
-  const created = [], seen = [], starts = [], images = new Set(["app"]), volumes = new Map();
+  const created = [], seen = [], tasks = [], images = new Set(["app"]), volumes = new Map();
   const server = http.createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -29,7 +30,6 @@ async function fakeDocker(t, number, containers = []) {
       const found = containers.find(({ Id, Names }) => Id === id || Names[0] === "/" + id);
       if (!found) return reply(404, { message: "No such container" });
       if (req.method === "DELETE") { containers.splice(containers.indexOf(found), 1); return reply(204); }
-      if (action === "start" && starts.length) return reply(500, { message: starts.shift() });
       if (action === "start") return reply(204);
       return action === "exec" ? reply(201, { Id: "exec" + number }) : reply(200, { Id: found.Id, vm: number, HostConfig: found.HostConfig });
     }
@@ -39,6 +39,7 @@ async function fakeDocker(t, number, containers = []) {
       if (!images.has(id)) return reply(404, { message: "No such image" });
       return action === "get" ? res.end(id) : reply(200, { Id: id });
     }
+    if (kind === "networks" && req.method === "DELETE") return tasks.length ? reply(403, { message: tasks.shift() }) : reply(204);
     if (target === "POST /networks/create") return reply(201, JSON.parse(text));
     if (target === "GET /volumes") return reply(200, { Volumes: [...volumes.values()] });
     if (target === "POST /volumes/create") {
@@ -54,7 +55,7 @@ async function fakeDocker(t, number, containers = []) {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  return { port: server.address().port, created, seen, starts, images, volumes };
+  return { port: server.address().port, created, seen, tasks, images, volumes };
 }
 
 async function cluster(t, { saved = [], forwards = [], guests = [], mapMounts } = {}) {
@@ -181,7 +182,6 @@ test("a new container avoids a busy or full VM", async t => {
 });
 
 test("a container that mounts the shared folder can run on every VM", async t => {
-  const { hostPaths } = await import("../lib/host-paths.mjs");
   const { vms, create, names } = await cluster(t, { mapMounts: hostPaths("/home/me/shop", { windows: false }) });
   await create("first");
   await create("second", { HostConfig: { Binds: ["/home/me/shop/conf:/conf"] } });
@@ -189,17 +189,27 @@ test("a container that mounts the shared folder can run on every VM", async t =>
   assert.deepEqual(vms[1].created[0].HostConfig.Binds, ["/mnt/host/conf:/conf"]);
 });
 
-test("a start is tried again when Docker connects the networks in the wrong order", async t => {
-  const { vms, docker, create } = await cluster(t);
+test("a container that asks for Docker's socket reaches all VMs", async t => {
+  const { vms, create, names } = await cluster(t, { mapMounts: hostPaths("/", { windows: false }) });
+  await create("first");
+  await create("proxy", { HostConfig: { Binds: ["/var/run/docker.sock:/var/run/docker.sock:ro", "data:/data"],
+    Mounts: [{ Type: "bind", Source: "/run/docker.sock", Target: "/s" }, { Type: "volume", Source: "/run/docker.sock" }] } });
+  assert.deepEqual(names(), [["first"], ["proxy"]]);
+  const { Binds, Mounts } = vms[1].created[0].HostConfig;
+  assert.deepEqual(Binds, ["/run/tinydock/docker.sock:/var/run/docker.sock:ro", "data:/data"]);
+  assert.deepEqual(Mounts.map(({ Source }) => Source), ["/run/tinydock/docker.sock", "/run/docker.sock"]);
+});
+
+test("a network is removed when the swarm has noticed that its containers are gone", async t => {
+  const { vms: [manager], docker, create } = await cluster(t);
+  const busy = "rpc error: network n is in use by task t", tries = () => manager.seen.filter(target => target === "DELETE /networks/n").length;
+  manager.tasks.push(busy, busy);
+  assert.equal((await docker("DELETE", "/v1.50/networks/n")).status, 204);
+  assert.equal(tries(), 3);
   await create("web");
-  const problem = "could not find a network matching network mode back: network back not found";
-  const starts = () => vms[0].seen.filter(target => target === "POST /containers/web/start").length;
-  vms[0].starts.push(problem, problem);
-  assert.equal((await docker("POST", "/v1.50/containers/web/start")).status, 204);
-  assert.equal(starts(), 3);
-  vms[0].starts.push("no space left on device");
-  const other = await docker("POST", "/v1.50/containers/web/start");
-  assert.deepEqual([other.status, other.json.message, starts()], [500, "no space left on device", 4]);
+  manager.tasks.push(busy);
+  const refused = await docker("DELETE", "/v1.50/networks/n");
+  assert.deepEqual([refused.status, refused.json.message, tries()], [403, busy, 4]);
 });
 
 test("VMs join and leave while the cluster runs", async t => {

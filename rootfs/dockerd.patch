@@ -11,6 +11,30 @@ second one often asks before the first one listens, and Docker then waits a minu
 before it asks again. Until then, containers on different nodes do not find each
 other by name.
 
+A container also joins its main network first. Docker takes a random one, and does
+not start the container if a node does not know the main network yet.
+
+diff --git a/daemon/container_operations.go b/daemon/container_operations.go
+index 80079ed..fb0f34d 100644
+--- a/daemon/container_operations.go
++++ b/daemon/container_operations.go
+@@ -430,7 +430,15 @@ func (daemon *Daemon) allocateNetwork(ctx context.Context, cfg *config.Config, c
+ 	// An intermediate map is necessary because "connectToNetwork" modifies "container.NetworkSettings.Networks"
+ 	networks := make(map[string]*network.EndpointSettings)
+ 	maps.Copy(networks, ctr.NetworkSettings.Networks)
+-	for netName, epConf := range networks {
++	// An overlay network is not known on this node before its first container
++	// joins it. connectToNetwork then fails for all others.
++	netNames := slices.Collect(maps.Keys(networks))
++	main := ctr.HostConfig.NetworkMode.NetworkName()
++	if i := slices.Index(netNames, main); i > 0 {
++		netNames[0], netNames[i] = main, netNames[0]
++	}
++	for _, netName := range netNames {
++		epConf := networks[netName]
+ 		cleanOperationalData(epConf)
+ 		if err := daemon.connectToNetwork(ctx, cfg, ctr, netName, epConf); err != nil {
+ 			return err
 diff --git a/daemon/graphdriver/overlay2/overlay.go b/daemon/graphdriver/overlay2/overlay.go
 index e1ca174..991bf53 100644
 --- a/daemon/graphdriver/overlay2/overlay.go

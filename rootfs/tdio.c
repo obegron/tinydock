@@ -17,6 +17,7 @@
  *   tdio get <path> <out-file>        one request, response to a file (9p-relative path)
  *   tdio post <path>                  POST stdin to http://tinydock.local/<path>, print reply
  *   tdio share <mountpoint>           FUSE mount of the launcher's --share directory
+ *   tdio socket <path> <ip> <port>    unix socket whose connections go to ip:port
  *   tdio clock [min-step-ms]          set the wall clock from the launcher's clock
  *   tdio reseed                       reseed the kernel RNG (after a restore)
  */
@@ -41,6 +42,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -1076,6 +1078,57 @@ static int cmd_share(const char *mnt)
     return fuse_main(6, args, &sh_ops, NULL);
 }
 
+/* Copy one way until the end, and pass the end on: docker attach sends its
+ * own while output still comes. */
+static void copy_way(int from, int to)
+{
+    char buf[65536];
+    ssize_t n;
+    while ((n = read(from, buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR))
+        if (n > 0 && write_full(to, buf, n))
+            break;
+    if (n)
+        shutdown(from, SHUT_RDWR);
+    shutdown(to, SHUT_WR);
+}
+
+static int cmd_socket(const char *path, const char *ip, int port)
+{
+    struct sockaddr_un un = { .sun_family = AF_UNIX };
+    struct sockaddr_in in = { .sin_family = AF_INET, .sin_port = htons(port) };
+    int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (strlen(path) >= sizeof(un.sun_path) || inet_pton(AF_INET, ip, &in.sin_addr) != 1)
+        die("bad address");
+    strcpy(un.sun_path, path);
+    unlink(path);
+    if (listener < 0 || bind(listener, (struct sockaddr *)&un, sizeof(un)) || listen(listener, 128))
+        die("%s: %s", path, strerror(errno));
+    signal(SIGCHLD, SIG_IGN);
+    signal(SIGPIPE, SIG_IGN);
+    for (;;) {
+        int client = accept(listener, NULL, NULL);
+        if (client < 0) {
+            nap(10000000);
+            continue;
+        }
+        if (fork() == 0) {
+            int server = socket(AF_INET, SOCK_STREAM, 0);
+            close(listener);
+            if (server < 0 || connect(server, (struct sockaddr *)&in, sizeof(in)))
+                _exit(1);
+            pid_t back = fork();
+            if (back < 0)
+                _exit(1);
+            if (back)
+                copy_way(client, server);
+            else
+                copy_way(server, client);
+            _exit(0);
+        }
+        close(client);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && (!strcmp(argv[1], "gzip") || !strcmp(argv[1], "gunzip")))
@@ -1095,9 +1148,11 @@ int main(int argc, char **argv)
         return cmd_clock(argc >= 3 ? strtod(argv[2], NULL) : 0);
     if (argc >= 3 && !strcmp(argv[1], "share"))
         return cmd_share(argv[2]);
+    if (argc == 5 && !strcmp(argv[1], "socket"))
+        return cmd_socket(argv[2], argv[3], atoi(argv[4]));
     if (argc == 2 && !strcmp(argv[1], "reseed"))
         return cmd_reseed();
     fprintf(stderr,
-            "usage: tdio gzip | gunzip | nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | agent <poll-path> | clock [min-step-ms] | reseed\n");
+            "usage: tdio gzip | gunzip | nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | socket <path> <ip> <port> | agent <poll-path> | clock [min-step-ms] | reseed\n");
     return 2;
 }

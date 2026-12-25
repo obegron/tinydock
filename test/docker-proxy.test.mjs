@@ -86,6 +86,18 @@ test("one busy port does not take the container's other ports with it", async ()
   assert.equal(warnings.length, 1, "reported once, not on every retry");
 });
 
+test("a port that is published for this computer only stays closed to others", async () => {
+  const rules = [], relay = { api: async (m, p, batch) => batch.map(rule => rules.push(rule) && { ...rule, id: rule.port }) };
+  const Ports = [[80, "127.0.0.1"], [81, "0.0.0.0"], [82, "127.0.0.1"], [82, "0.0.0.0"], [83, "::1"]].map(([PublicPort, IP]) => ({ PublicPort, IP, Type: "tcp" }));
+  const addresses = async bind => {
+    rules.length = 0;
+    await new AutoForward({ relay, vmIp: "x", bind }).add("a", { Ports });
+    return rules.map(rule => rule.bind_address);
+  };
+  assert.deepEqual(await addresses("0.0.0.0"), ["127.0.0.1", "0.0.0.0", "0.0.0.0", "127.0.0.1"]);
+  assert.deepEqual(await addresses("127.0.0.2"), Array(4).fill("127.0.0.2"));
+});
+
 test("the dashboard can follow pulls made by other clients", { timeout: 15000 }, async t => {
   const events = ['{"status":"Pulling fs layer","id":"a"}', '{"status":"Downloading","id":"a","progressDetail":{"current":1,"total":4}}'];
   const upstream = http.createServer((req, res) => {

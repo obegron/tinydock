@@ -111,6 +111,8 @@ The VMs are nodes of a Docker swarm on one relay. A proxy
   folder from `--share` is on all of them, so with `--share .` a compose file
   can mount `./config` and still use every VM.
 - Networks become attachable overlay networks, which reach across the VMs.
+- A container that mounts `/var/run/docker.sock`, such as Traefik, gets a socket that
+  leads to this proxy, so it sees the containers on all VMs.
 - Pulled images go to every VM. Others are copied when a container needs them.
 
 ## Results
@@ -133,5 +135,4 @@ the same time:
 - A published port does not reach a program that listens only on its container's
   address in the project network, because it arrives through a second one, as in
   any Docker swarm. SeaweedFS does this: start it with `-ip.bind=0.0.0.0`.
-- A container that mounts `/var/run/docker.sock` sees only the first VM.
 - `docker service` and `docker stack` are not supported: the kernel has no IPVS.

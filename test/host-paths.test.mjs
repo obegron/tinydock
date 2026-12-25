@@ -40,3 +40,11 @@ test("a folder that the VM cannot see is reported once", { skip: process.platfor
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /--share/);
 });
+
+test("Docker's socket is the one in the VM, also when the shared folder contains one", () => {
+  const mapMounts = hostPaths("/", { windows: false });
+  const config = { HostConfig: { Binds: ["/var/run/docker.sock:/var/run/docker.sock", "/srv:/srv"], Mounts: [{ Type: "bind", Source: "/run/docker.sock" }] } };
+  mapMounts(config);
+  assert.deepEqual(config.HostConfig.Binds, ["/var/run/docker.sock:/var/run/docker.sock", "/mnt/host/srv:/srv"]);
+  assert.equal(config.HostConfig.Mounts[0].Source, "/run/docker.sock");
+});

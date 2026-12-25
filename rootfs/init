@@ -142,6 +142,27 @@ if [ "$NODOCKER" != "1" ]; then
     ) &
 fi
 
+# A port published as 127.0.0.1:8080:80 is open on the VM's own 127.0.0.1 only, while the
+# relay (10.0.2.2) connects to eth0. Docker's rules come first and take the other ports.
+if [ "$NODOCKER" != "1" ]; then
+    echo 1 >/proc/sys/net/ipv4/conf/eth0/route_localnet
+    nft -f - <<-EOF 2>>/var/log/docker.log &
+	table ip tinydock {
+	  chain published {
+	    type nat hook prerouting priority -99;
+	    iifname "eth0" ip saddr 10.0.2.2 ip protocol { tcp, udp } th dport != { 68, 2375 } dnat to 127.0.0.1
+	  }
+	}
+	EOF
+fi
+
+# In a cluster, containers that ask for Docker's socket get this one, which leads to
+# the Docker API for all VMs (lib/cluster/cluster.mjs).
+if [ -n "$TD_NODE" ]; then
+    mkdir -p /run/tinydock
+    ( umask 111; exec tdio socket /run/tinydock/docker.sock 10.0.2.2 2375 ) >>/var/log/tdio.log 2>&1 &
+fi
+
 [ "$TD_AGENT" = "1" ] && setsid td-agent "$DATA" >/var/log/td-agent.log 2>&1 &
 
 ttyname=$(cat /sys/class/tty/console/active 2>/dev/null)
