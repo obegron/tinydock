@@ -1906,7 +1906,7 @@ jemalloc fixtures.
 
 ## Docker exec and PostgreSQL dump time (2026-12-21)
 
-The [streaming compression trial](../ROADMAP.md#streaming-postgresql-trial-2026-12-21)
+The [streaming compression trial](#streaming-postgresql-trial-2026-12-21)
 took about ten seconds to send a 3.36 MB dump through the uncompressed
 pipeline. To separate startup, transfer and SQL work, capture the same
 25,000-row sample once and restore a fresh copy for each round. The guest
@@ -2023,3 +2023,80 @@ One run per setting, three rounds each, MiB/s:
 the jemalloc fixture passed 256/256 at concurrency 3 in 193.61 s, against
 208.06 s with 16 segments. The 65,536-ID batch took 45.23 s instead of
 48.32 s.
+
+## Guest compression (2026-12-21)
+
+### Compression trial, 2026-12-21
+
+On Bochs v0.5.4 and Node 26.15.1, the median of three runs on the first
+64 KiB and 4 MiB of the guest Docker CLI gave these wall times.
+
+| Input size before compression | Operation | Guest BusyBox | Node via share |
+| --- | --- | ---: | ---: |
+| 64 KiB | gzip | 106 ms | 81 ms |
+| 64 KiB | gunzip | 51 ms | 76 ms |
+| 4 MiB | gzip | 6,511 ms | 721 ms |
+| 4 MiB | gunzip | 1,514 ms | 525 ms |
+
+Both paths request level 6. The 4 MiB gzip outputs were 1,771,724 bytes
+in the guest and 1,767,375 bytes on the host. Both decompression paths
+read the same BusyBox stream. Every output passed byte comparison outside
+the timed region. The host route includes two guest commands, a temporary
+RAM-backed share and whole-buffer zlib. Some trials overlapped a separate
+Effect test rerun. These results justify testing a streaming filter on a
+real backup. They do not predict Docker pull times or the cost of a new
+device.
+
+### Streaming PostgreSQL trial, 2026-12-21
+
+`tools/compression-postgres.mjs` ran PostgreSQL 14 Alpine in Docker on
+a RAM-backed guest with Bochs v0.5.4 and Node 26.15.1. The fixture has
+25,000 rows of repetitive text with a distinct suffix per row. The plain
+SQL dump was 3,364,909 bytes. Guest gzip produced 597,513 bytes and
+`tdio gzip` produced 595,265 bytes. Compression ratios depend on the data.
+
+The filter comparison used the same dump on stdin. Both decompressors
+read the same guest gzip file. Each decoded result matched the original
+byte for byte. Times below are medians and ranges over three trials,
+including a guest command round trip. Both paths slowed down late in
+the run. The cause remains open.
+
+| Filter | Guest, ms | Via Node, ms |
+| --- | ---: | ---: |
+| gzip | 2,359 (2,244–4,317) | 210 (210–591) |
+| gunzip | 1,586 (766–1,604) | 167 (156–884) |
+
+For the complete pipelines the benchmark rotated the order of the three
+paths over three rounds. Each backup included `docker exec`, `pg_dump`,
+the filter and writing the result to guest tmpfs. Restore included the
+filter and piping SQL to `docker exec -i` running `psql`. The uncompressed
+control used `cat`. Dropping the table and verifying the restored row
+count and ordered payload checksum were outside the timed regions.
+
+| Pipeline | Backup median (range), ms | Restore median (range), ms |
+| --- | ---: | ---: |
+| Guest gzip | 12,428 (11,486–16,626) | 4,981 (4,602–5,454) |
+| Node via 9p | 9,986 (9,595–10,306) | 4,079 (3,841–4,368) |
+| Plain | 10,134 (9,619–16,338) | 4,160 (3,630–4,239) |
+
+All nine restores matched. Relative to guest gzip, Node reduced median
+backup time by 20% and restore time by 18%. Its medians were within 2%
+of the uncompressed control. With three observations and overlapping
+ranges, treat the small difference from plain as noise.
+
+### Streaming file comparison, 2026-12-21
+
+Repeating the Docker CLI prefix experiment with `--stream` removed the
+host share and timed one guest command per operation. These are medians
+of three runs. CPU time covers the Node process including its workers.
+
+| Input before compression | Filter | Guest wall / CPU, ms | Via Node wall / CPU, ms |
+| --- | --- | ---: | ---: |
+| 64 KiB | gzip | 115 / 117 | 41 / 42 |
+| 64 KiB | gunzip | 53 / 54 | 42 / 44 |
+| 4 MiB | gzip | 7,227 / 7,238 | 442 / 455 |
+| 4 MiB | gunzip | 1,584 / 1,581 | 230 / 238 |
+
+Peak process RSS reached 321 MiB during the combined run. This includes
+the emulated guest and both filter paths, so it cannot isolate the
+incremental memory used by zlib.
