@@ -89,6 +89,27 @@ test("services get ports on this computer, also those behind an ingress", async 
   assert.deepEqual(kube.lookup("app.localhost", "/"), { port: 31998 });
 });
 
+test("an ingress does not send requests to another cluster that has the port", async t => {
+  const other = net.createServer().listen(0, "127.0.0.1");
+  await once(other, "listening");
+  t.after(() => other.close());
+  const { port } = other.address(), rules = [], warnings = [];
+  const kube = new Kubernetes({ relay: { api: async (method, url, [rule]) => { rules.push(rule); return [{ id: 1 }]; } }, warn: text => warnings.push(text) });
+  kube.api = async () => {};
+  await kube.setService({ metadata: { namespace: "default", name: "web", uid: "web" }, spec: { type: "NodePort", ports: [{ port: 80, nodePort: port }] } });
+  await kube.setIngress(ingress("default", [["app.localhost", ["/", "web"]]]));
+  assert.match(kube.lookup("app.localhost", "/").error, /is in use/);
+  assert.deepEqual(rules, []);
+  assert.match(warnings[0], /the port is in use/);
+});
+
+test("the ingress takes another port when its own is in use", async t => {
+  const first = await startIngress({ port: 0, lookup: () => undefined }), { port } = first.address();
+  const second = await startIngress({ port, lookup: () => undefined });
+  t.after(() => { first.close(); second.close(); });
+  assert.notEqual(second.address().port, port);
+});
+
 test("a directory with disks keeps its type of cluster", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-type-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
