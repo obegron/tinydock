@@ -63,7 +63,7 @@ With `--disk DIR`, Kubernetes keeps its objects, images and volumes in `DIR`.
 - The saved memory is used once, and only if the disks have not changed since.
   Otherwise Kubernetes starts anew from the disks, which takes minutes. So it is
   after an update of tinydock or Node.js, after a crash, with another `--mem` or
-  `--nodes`, with `--share`, when a VM was shut down on its own, and every six
+  `--nodes`, with another `--share`, when a VM was shut down on its own, and every six
   months, to renew certificates.
 - `--reboot` starts Kubernetes anew, for example when something hangs.
 - The saved memory can hold passwords and keys of your apps, as the disks do.
@@ -73,6 +73,19 @@ is a folder on the VM where the pod first runs, so the pod always runs there. Wh
 that VM is shut down, the pod waits. Without `--disk`, volumes are lost at exit.
 
 A directory belongs to one type of cluster.
+
+## Use files from your computer
+
+With `--share DIR`, pods on every VM can mount that folder, or one inside it, from
+`/mnt/host`:
+
+```yaml
+volumes:
+  - name: site
+    hostPath: { path: /mnt/host/site }
+```
+
+Changes on either side show up on the other within about a second.
 
 ## How it works
 
