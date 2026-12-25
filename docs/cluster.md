@@ -36,14 +36,15 @@ with PostgreSQL, for example, answers 2.4 s after the start. Its first start too
 - The saved memory is used once, and only if the disks have not changed since.
   Otherwise the VMs boot from their disks, and containers without a restart policy
   are stopped then. So it is after an update of Node.js, of the emulator or of the
-  VM image, after a crash, with another `--mem` or `--nodes`, and when a VM was
+  VM image, after a crash, with another `--mem`, `--nodes` or `--share`, and when a VM was
   shut down on its own.
 - For the apps, such a boot is like one after a power cut. Databases are made for
   that, and repair themselves. To avoid it before an update, run
   `docker compose stop` first.
 - `--reboot` boots the VMs, for example when something hangs.
-- With `--share`, or with more than 3072 MiB for each VM, the cluster shuts down
-  instead.
+- Files in the `--share` folder can change while the cluster sleeps. Containers
+  see the new ones. Another folder needs a boot.
+- With more than 3072 MiB for each VM, the cluster shuts down instead.
 - The saved memory can hold passwords and keys of your apps, as the disks do.
 
 ## Add and shut down VMs while it runs
