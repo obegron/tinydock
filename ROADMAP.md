@@ -12,6 +12,7 @@ says what seems most useful now; nothing here is a promise.
 - [Several VMs as one Docker](docs/cluster.md), and [Kubernetes](docs/kubernetes.md). With `--disk`
   both sleep when you stop them and wake up in seconds, and you can start
   [copies](docs/cluster.md#start-an-app-once-and-use-copies-of-it) of what runs in them
+- [Checkpoints](README.md#go-back-to-a-checkpoint): go back to an earlier state of the running VM in about 0.3 s
 - [Limits on what containers can reach](README.md#limit-the-network), such as only some sites
 - Effect's 256 PostgreSQL tests in about 42 s on a laptop with 8 cores
 
@@ -39,8 +40,6 @@ says what seems most useful now; nothing here is a promise.
 
 ## Ideas to look into
 
-- **Go back to a checkpoint in the running VM**, for example to reset a database between
-  tests without starting another VM.
 - **Load snapshot memory on demand**, with the integrity check before use. Measure
   the first useful answer, later page faults and peak memory with real programs.
 - **Save only changed memory.** Track changes while the VM runs, so that saving does not

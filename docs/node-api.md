@@ -75,6 +75,12 @@ test("guest changes are disposable", async t => {
   revision digest. For a pack directory, also pass `{ packDigest: revision }`.
 - `vm.exec(script)` returns untrimmed text. A nonzero exit rejects with
   `error.exitCode` and `error.output`. You can still run another command.
+- `await vm.checkpoint()` remembers the VM as it is now, and `await vm.reset()`
+  goes back to that, as often as you like, in about 0.25 s for a small PostgreSQL.
+  Endpoints and ports stay the same. Connections to the VM end both times, so close
+  database clients before and connect again after. A command that `vm.exec`
+  still runs is an error for a checkpoint, and a reset ends it. See
+  [Go back to a checkpoint](../README.md#go-back-to-a-checkpoint).
 - `await vm.close()` stops the guest and waits for the relay to exit. You
   can call it more than once. Use `try/finally`, a test cleanup hook or
   `await using` on runtimes that support it.

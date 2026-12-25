@@ -614,6 +614,30 @@ The development branch supports [encrypted backups and transfers](docs/snapshot-
 with a separate key file. Use `push-encrypted` and `pull-encrypted` for OCI
 and S3. Normal saves and `push` still contain plaintext guest data.
 
+### Go back to a checkpoint
+
+Remember a running VM as it is now, and go back to that whenever you like. For
+example, fill a database once and reset it between tests:
+
+```sh
+tinydock                 # in one terminal
+docker compose up -d     # in another one, and prepare your data
+tinydock checkpoint
+npm test
+tinydock reset           # as after the checkpoint, in about 0.3 s
+```
+
+- Containers, their files, volumes, memory and running programs go back, also with
+  `--disk`. New containers are gone, and removed ones are there again.
+- `DOCKER_HOST` and the published ports stay the same. Open connections to the VM
+  end at a checkpoint and at a reset, so clients have to connect again.
+- There is one checkpoint at a time. It lasts until the next one, or until tinydock ends.
+- It needs memory, for example 0.3 to 0.6 GB with a small PostgreSQL. With `--disk`, the
+  old content of blocks that change is kept in a file without a name beside the image.
+- Files of a `--share` folder are on your computer and do not go back.
+- It works for one VM with at most 3 GiB of memory, not for clusters.
+- For VMs from snapshots there are [`vm.checkpoint()` and `vm.reset()`](docs/node-api.md) in Node.js.
+
 ### Keep a started Compose project
 
 Large apps start slowly in a VM. Start them once, keep them in a snapshot, and

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DiskUndo, SavedMemory } from "../lib/checkpoint.mjs";
+import { checkpoints, dockerAddress } from "../lib/checkpoints.mjs";
 
 const page = 64 << 10;
 
@@ -39,4 +40,40 @@ test("the disk goes back, again and again", t => {
     assert.ok(disk.equals(before));
   }
   undo.close();
+});
+
+// A VM that only records what it is asked to do.
+function fakes() {
+  const did = [];
+  const vm = { jobs: new Map(), run: async script => { did.push(/tw_buckets/.test(script) ? "forget closed" : /netstat/.test(script) ? "check connections" : "update guest"); return { rc: 0, output: "" }; },
+    checkpoint: async undo => { did.push("checkpoint" + (undo ? " with disk" : "")); return { bytes: 5 }; },
+    revert: async () => { did.push("revert"); return { changed: 3 }; } };
+  const relay = { closeConnections: async () => { did.push("close ports"); return async () => { did.push("open ports"); }; },
+    forgetIP: () => did.push("forget address"), waitForIP: async () => { did.push("wait for address"); } };
+  return { did, vm, relay, ip: "10.0.2.15", forwards: () => ({ reconcile: async () => { did.push("update ports"); } }) };
+}
+
+test("a checkpoint has no open connections, and a reset updates the VM", async () => {
+  const { did, ...options } = fakes();
+  const { checkpoint, reset } = checkpoints(options);
+  await assert.rejects(reset(), /no checkpoint yet/);
+  assert.equal((await checkpoint()).bytes, 5);
+  assert.deepEqual(did.splice(0), ["forget closed", "close ports", "check connections", "checkpoint", "open ports"]);
+  assert.equal((await reset()).changed, 3);
+  assert.deepEqual(did.splice(0), ["forget address", "revert", "update guest", "wait for address", "update ports"]);
+  // The ports open again when a checkpoint fails.
+  options.vm.checkpoint = async () => { throw new Error("busy"); };
+  await assert.rejects(checkpoint(), /busy/);
+  assert.equal(did.at(-1), "open ports");
+  // The earlier checkpoint is still there. After a failed reset nobody knows the state.
+  await reset();
+  options.vm.revert = async () => { throw new Error("broken"); };
+  await assert.rejects(reset(), /broken/);
+  await assert.rejects(reset(), /Start the VM again/);
+});
+
+test("the commands find the VM", () => {
+  assert.deepEqual(dockerAddress({}, {}), { host: "127.0.0.1", port: "2375" });
+  assert.deepEqual(dockerAddress({}, { DOCKER_HOST: "tcp://127.0.0.2:23" }), { host: "127.0.0.2", port: "23" });
+  assert.deepEqual(dockerAddress({ "docker-port": "9" }, { DOCKER_HOST: "tcp://[::1]:23" }), { host: "::1", port: "9" });
 });
