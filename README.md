@@ -81,6 +81,7 @@ node bin/tinydock.mjs [options]
   --share DIR           host directory, mounted read-write at /mnt/host in the guest
   --no-docker           plain Alpine machine: no dockerd, ready in about 3.5 s
   --mem MIB             guest RAM (default 1536, max 8192)
+  --network LIST        what containers can reach: none, public, lan, ranges, names
   --jit                 faster long work, for more memory (experimental)
   --docker-port PORT    host port for the Docker API (default 2375)
   --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
@@ -274,6 +275,29 @@ disk. An explicit `--disk-driver virtio` fails on builds without
 virtio-blk (tinydock-bochs before v0.5.4, or an older guest image). Without
 `--disk-driver`, those builds fall back to NBD with a note. Diskless guests
 and snapshots don't attach a block device.
+
+### Limit the network
+
+Containers can reach everything that this computer can: the internet, and also your
+local network. `--network` limits that:
+
+```sh
+tinydock --network none                                  # nothing
+tinydock --network public                                # the internet, not the local network
+tinydock --network 'public,192.168.1.20:5432'            # and one database
+tinydock --network 'pypi.org:443,*.pythonhosted.org:443' # only these sites
+```
+
+- It works for `tinydock cluster` and for `tinydock snapshot save`, `restore` and `test`, too.
+- The limits hold for the VM and all its containers, also those with `--privileged`.
+  Published ports and traffic between containers work as before.
+- `docker pull` still works, because tinydock pulls images on this computer. `RUN` in a
+  Dockerfile runs in the VM, so it needs a rule.
+- Names that are not allowed do not exist. An allowed name opens the addresses that DNS
+  gives for it, so other sites at the same address, such as a shared CDN, are open as well.
+- This computer itself (127.0.0.1) and cloud metadata (169.254.169.254) stay closed.
+- In a cluster, containers can use the Docker API and have tinydock pull images. There the
+  limits help against mistakes, not against a hostile program.
 
 ### Plain machine and host share
 

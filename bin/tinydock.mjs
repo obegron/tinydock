@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { Relay } from "../lib/relay.mjs";
+import { Relay, networkRules } from "../lib/relay.mjs";
 import { chooseDiskDriver, prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { hostPaths } from "../lib/host-paths.mjs";
 import { VM } from "../lib/vm.mjs";
@@ -62,6 +62,9 @@ const HELP = `usage: tinydock [options]\n       tinydock cluster --help\n       
   --app                 launch the web console in a standalone browser window
   --web                 access the VM console and Docker dashboard via a local browser URL
   --no-console          do not attach the VM console (log it to ~/.tinydock/console.log)
+  --network LIST        what the VM and its containers can reach: none, or a comma-separated list of
+                        public (the internet), lan, IPv4 ranges and names such as *.example.com,
+                        each with an optional :port. Without it, everything this computer can
   --dns ADDR            IPv4 DNS server for the VM (default: the host's resolver)
   --dns-search LIST     comma-separated DNS search domains (default: the host's; "" for none)
   --resolv-conf FILE    take the VM's DNS server and search domains from this file
@@ -97,6 +100,7 @@ try {
     web: { type: "boolean" },
     "no-console": { type: "boolean", default: false },
     "relay-env": { type: "string", multiple: true, default: [] },
+    network: { type: "string" },
     dns: { type: "string" },
     "dns-search": { type: "string" },
     "resolv-conf": { type: "string" },
@@ -114,6 +118,8 @@ if (opt.help) {
   console.log(HELP);
   process.exit(0);
 }
+
+try { networkRules(opt.network); } catch (error) { usageError(`--network: ${error.message}`); }
 
 if (opt["disk-driver"] !== undefined && (!opt.disk || !["nbd", "virtio"].includes(opt["disk-driver"]))) {
   console.error("--disk-driver requires --disk and must be nbd or virtio");
@@ -235,6 +241,7 @@ try {
   process.exit(2);
 }
 relayEnv.DNS_SERVER_IP = nameserver.ip;
+Object.assign(relayEnv, networkRules(opt.network));
 if (nameserver.source === "fallback") {
   say(`no usable host DNS server (${nameserver.found.join(", ") || "none listed"}); the VM uses ${nameserver.ip}. Set one with --dns.`);
 } else {

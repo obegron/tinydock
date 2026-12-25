@@ -53,6 +53,9 @@ test("guest changes are disposable", async t => {
   `jit: false` turns it off for one. Restored VMs of one process share what they
   translated, which helps when short VMs follow each other. Shared code is about
   4% slower in itself, so set `shareJit: false` for a single VM that runs long.
+- `save` and `restore` with `network` limit what a Docker VM can reach, like
+  `tinydock --network`: `network: "none"` or `network: "public,*.example.com:443"`.
+  It is not saved in the snapshot.
 - `restore` with `keepMemory: true` keeps the unpacked memory of the snapshot for
   later restores in this process, on Linux. They then take about half the time and
   a third of the CPU. It needs as much memory as the snapshot has unpacked, 0.9 GB
