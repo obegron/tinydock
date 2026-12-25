@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { checkpoints } from "../lib/checkpoints.mjs";
 import { Relay, networkRules } from "../lib/relay.mjs";
 import { chooseDiskDriver, prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { hostPaths } from "../lib/host-paths.mjs";
@@ -40,7 +41,30 @@ if (process.argv[2] === "cluster") {
   process.exit(process.exitCode ?? 0);
 }
 
+if (["checkpoint", "reset"].includes(process.argv[2])) {
+  const { ask, dockerAddress } = await import("../lib/checkpoints.mjs");
+  const command = process.argv[2];
+  let opt;
+  try {
+    ({ values: opt } = parseArgs({ args: process.argv.slice(3), options: { "docker-port": { type: "string" }, "docker-host": { type: "string" } } }));
+  } catch (error) {
+    console.error(`tinydock ${command}: ${error.message.split(/\. |\n/)[0]}`);
+    process.exit(2);
+  }
+  const at = dockerAddress(opt), { status, text, answer } = await ask({ ...at, path: "/tinydock/" + command });
+  if (status !== 200) {
+    console.error("[tinydock] " + (status && status !== 404 ? answer?.message ?? text
+      : `no VM with checkpoints found at ${at.host}:${at.port}${status ? "" : ` (${text})`}. Set DOCKER_HOST or --docker-port.`));
+    process.exit(1);
+  }
+  console.error(command === "checkpoint" ? `[tinydock] checkpoint made in ${(answer.ms / 1000).toFixed(1)} s, which takes ${Math.round(answer.bytes / 2 ** 20)} MiB of memory`
+    : `[tinydock] back at the checkpoint after ${(answer.ms / 1000).toFixed(1)} s`);
+  process.exit(0);
+}
+
 const HELP = `usage: tinydock [options]\n       tinydock cluster --help\n       tinydock snapshot --help
+       tinydock checkpoint   remember the running VM as it is now: containers, their data and memory
+       tinydock reset        go back to that, as often as you like. Both use DOCKER_HOST or --docker-port
 
   --disk FILE           persistent data disk image (Docker images, containers, volumes);
                         created sparse if missing. Without it, Docker data lives in RAM.
@@ -364,6 +388,7 @@ async function onReady(info) {
         fastPullEnabled: !opt["no-fast-pull"], cacheDir, log,
         checkPorts: async id => autoforward?.portProblem(id),
         mapMounts: hostPaths(shareDir, { warn: say }),
+        checkpoints: checkpoints({ vm, relay, ip: info.ip, disk, forwards: () => autoforward }),
       });
     } catch (e) {
       say(`cannot listen on ${opt["docker-host"]}:${dockerPort}: ${e.message} (use --docker-port)`);
