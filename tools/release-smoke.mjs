@@ -32,12 +32,12 @@ try {
   for (const guide of ["tools/snapshot-probe.md", "docs/oci-snapshots.md", "docs/snapshot-benchmarks.md"]) {
     assert.ok(fs.statSync(path.join(pkg, guide)).size, guide);
   }
-  const { localBochs, resolveDist, RELEASE_URL, BOCHS } = await import(pathToFileURL(path.join(pkg, "lib/dist.mjs")));
+  const { localBochs, resolveDist, RELEASE_URL, BOCHS, IMAGE } = await import(pathToFileURL(path.join(pkg, "lib/dist.mjs")));
   const { version } = JSON.parse(fs.readFileSync(path.join(pkg, "package.json")));
-  const bundle = "tinydock-dist-" + version + ".tar.zst";
+  const bundle = "tinydock-dist-" + IMAGE.version + ".tar.zst";
   const files = new Map();
   for (const file of [bundle, bundle + ".sha256"]) {
-    files.set(RELEASE_URL + "/v" + version + "/" + file, path.join(out, file));
+    files.set(RELEASE_URL + "/v" + IMAGE.version + "/" + file, path.join(out, file));
   }
   // Seed only the isolated emulator cache from the build step.
   delete env.TINYDOCK_BOCHS_DIR;
@@ -50,7 +50,7 @@ try {
     files.delete(url);
     return new Response(Readable.toWeb(fs.createReadStream(file)));
   };
-  await resolveDist({ packageRoot: pkg, version, cacheBase: path.join(home, ".cache", "tinydock", "dist") });
+  await resolveDist({ packageRoot: pkg, version: IMAGE.version, cacheBase: path.join(home, ".cache", "tinydock", "dist") });
   assert.equal(files.size, 0, "Missing release downloads");
 
   // Bare imports from a consumer, including a file worker launched from -e.

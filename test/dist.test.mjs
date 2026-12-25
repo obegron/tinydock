@@ -1,11 +1,12 @@
 import { freePort } from "../lib/relay.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { BOCHS_FILES, checkEmulator, localDist, resolveDist } from "../lib/dist.mjs";
+import { BOCHS_FILES, checkEmulator, IMAGE, localDist, resolveDist } from "../lib/dist.mjs";
 import { chooseDiskDriver } from "../lib/disk.mjs";
 
 test("Bochs is the only emulator and a leftover JSLinux setting fails loudly", () => {
@@ -35,6 +36,15 @@ test("offline image lookup uses the package build or the exact release cache", a
   assert.equal(await resolveDist(options), build);
   assert.equal(localDist({ ...options, explicit: cached }), cached);
   await assert.rejects(resolveDist({ ...options, explicit: path.join(root, "missing") }), /no tinydock image/);
+});
+
+test("a changed VM image gets the version of the coming release", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const files = ["build.sh", "kernel/tinydock.config", "tools/tar2vfsync.py", ...fs.readdirSync(path.join(root, "rootfs")).sort().map(name => "rootfs/" + name)];
+  const hash = createHash("sha256");
+  // Git on Windows can change the line ends.
+  for (const file of files) hash.update(JSON.stringify([file, fs.readFileSync(path.join(root, file), "utf8").replaceAll("\r\n", "\n")]));
+  assert.equal(hash.digest("hex"), IMAGE.inputs, "The VM image has changed. Update IMAGE in lib/dist.mjs");
 });
 
 test("snapshot --dist overrides TD_DIST and reports a missing image", () => {

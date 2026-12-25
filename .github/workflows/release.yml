@@ -1,5 +1,7 @@
 # Builds the VM image (kernel + Alpine/Docker rootfs) and attaches it to a
 # GitHub release, so `npx tinydock` works without Docker or a compiler.
+# A release that does not change the image uses the last one (IMAGE in
+# lib/dist.mjs), so that snapshots stay valid.
 # Push a tag matching package.json's version, e.g. `git tag v0.1.0 && git push --tags`.
 name: release
 
@@ -28,13 +30,32 @@ jobs:
           node-version: "24"
       - run: npm ci
 
+      - name: Choose the VM image
+        id: image
+        run: |
+          v=$(node -p 'require("./package.json").version')
+          image=$(node --input-type=module -e 'import { IMAGE } from "./lib/dist.mjs"; console.log(IMAGE.version)')
+          echo "version=$image" >> "$GITHUB_OUTPUT"
+          [ "$image" = "$v" ] && echo "new=true" >> "$GITHUB_OUTPUT" || echo "new=false" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the published VM image and the emulator
+        if: steps.image.outputs.new == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v${{ steps.image.outputs.version }}" -D out
+          node --input-type=module -e 'import { resolveBochs } from "./lib/dist.mjs"; await resolveBochs({ say: console.log })'
+
       - name: Kernel build tools
+        if: steps.image.outputs.new == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential flex bison bc libelf-dev libssl-dev lz4 zstd
 
       - name: Build VM and fetch emulator for local testing
+        if: steps.image.outputs.new == 'true'
         run: ./build.sh
 
       - name: Bundle
+        if: steps.image.outputs.new == 'true'
         run: ./build.sh bundle
 
       - name: Check packaged CLI against the release bundle
@@ -52,6 +73,15 @@ jobs:
         run: |
           v=${GITHUB_REF_NAME#v}
           notes=out/NOTICE.txt
+          if [ "${{ steps.image.outputs.new }}" = false ]; then
+            # Its bundle, notice and source offer stay with that release.
+            notes="$RUNNER_TEMP/release.md"
+            cat "releases/$GITHUB_REF_NAME.md" > "$notes"
+            printf '\nThis version uses the VM image of [v%s](https://github.com/%s/releases/tag/v%s).\n' \
+              "${{ steps.image.outputs.version }}" "$GITHUB_REPOSITORY" "${{ steps.image.outputs.version }}" >> "$notes"
+            gh release create "$GITHUB_REF_NAME" --title "tinydock $GITHUB_REF_NAME" --notes-file "$notes"
+            exit
+          fi
           if [ -f "releases/$GITHUB_REF_NAME.md" ]; then
             notes="$RUNNER_TEMP/release.md"
             cat "releases/$GITHUB_REF_NAME.md" > "$notes"

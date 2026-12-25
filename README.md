@@ -358,6 +358,17 @@ takes minutes here. If you do not use named time zones in SQL, set
 a minute with `--jit`, and several minutes on a busy computer. A [snapshot](#experimental-vm-snapshots) of the running
 database avoids it.
 
+`mariadb:11.4` makes a TLS key at its first start, although its entrypoint asks
+for none. That takes a random time here, and the entrypoint gives up after about
+30 seconds. This image leaves it out, and starts in 30 to 45 seconds. It also
+turns TLS off in the database, so use it for tests only:
+
+```dockerfile
+FROM mariadb:11.4
+RUN sed -i "s/ --ssl-cert='' --ssl-key='' --ssl-ca=''//" /usr/local/bin/docker-entrypoint.sh \
+ && printf "[client]\nskip-ssl\n[mariadbd]\nskip-ssl\n" > /etc/mysql/conf.d/no-ssl.cnf
+```
+
 ### Testcontainers
 
 Set `DOCKER_HOST=tcp://127.0.0.1:2375`. Testcontainers for Java may also need
@@ -521,8 +532,9 @@ which helps when several containers are busy at once. See the
 
 ## Experimental VM snapshots
 
-Each snapshot needs the exact emulator and VM image it was saved with, so save
-it again after an update of tinydock.
+Each snapshot needs the exact emulator, VM image and Node.js version it was
+saved with. Many updates of tinydock keep the first two. The release notes say
+when you have to save your snapshots again.
 
 Use a new directory for each save. The following commands create a file inside the
 guest and read it back twice. Each restore starts from the saved state.
