@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.16.0, and ideas for what comes next. What each
+Where tinydock stands after v0.17.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -17,11 +17,12 @@ says what seems most useful now; nothing here is a promise.
 ## Next
 
 1. **Faster first starts of large programs.** Programs that run for a while are
-   fine, but the first start of n8n or Elasticsearch takes 10 to 15 minutes.
+   fine, but the first start of n8n, Keycloak or Elasticsearch takes 10 minutes and more.
    Most of the work is in the [emulator](https://github.com/obegron/tinydock-bochs).
    Until then, keep the started project in a snapshot or a sleeping cluster.
 2. **More real Compose projects.** Tried so far: Gitea, Nextcloud, WordPress,
-   Grafana with Prometheus, RabbitMQ, n8n, Elasticsearch and SeaweedFS.
+   Grafana with Prometheus, RabbitMQ, n8n, Elasticsearch, SeaweedFS, MongoDB,
+   Kafka, Vaultwarden and Traefik. Keycloak starts too slowly.
 3. **Windows and macOS.** The unit tests run on real Windows for each change, and on macOS
    when asked for. VMs, snapshots and clusters have been tried with Node.js for
    Windows, but under Wine. Longer use on real computers is missing.
