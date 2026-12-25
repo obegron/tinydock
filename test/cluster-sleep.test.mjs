@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { forget, keepMemory, memoryOf, takeMemory, whyBoot } from "../lib/cluster/sleep.mjs";
+import { forget, keepMemory, memoryOf, sleeping, takeMemory, whyBoot } from "../lib/cluster/sleep.mjs";
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-sleep-"));
@@ -63,4 +63,17 @@ test("a save that fails leaves nothing behind", async t => {
   await assert.rejects(keepMemory(dir, { key: "a", disks, booted }, async () => { throw new Error("no space"); }), /no space/);
   assert.equal(whyBoot(dir, { key: "a", disks }), undefined);
   assert.deepEqual(fs.readdirSync(dir).sort(), ["vm1.img", "vm2.img"]);
+});
+
+test("a copy finds the settings of a sleeping cluster, and leaves it asleep", async t => {
+  const { dir, disks, booted } = setup(t);
+  assert.equal(sleeping(dir), undefined);
+  const key = JSON.stringify({ mem: 1536, shareDir: "/work" });
+  await keepMemory(dir, { key, disks, booted }, async partial => {
+    for (const n of [1, 2]) fs.writeFileSync(memoryOf(partial, n), `memory ${n}`);
+  });
+  assert.deepEqual(sleeping(dir), { dir: path.join(dir, "asleep"), nodes: 2, mem: 1536, shareDir: "/work" });
+  assert.equal(whyBoot(dir, { key, disks }), null);
+  fs.writeFileSync(path.join(dir, "asleep", "cluster.json"), "{");
+  assert.throws(() => sleeping(dir), /damaged/);
 });

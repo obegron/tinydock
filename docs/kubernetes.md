@@ -14,8 +14,8 @@ kubectl apply -f app.yaml
 - The first start prepares a snapshot, which took 7 minutes on a laptop. Later
   starts take about 20 s.
 - `KUBECONFIG` is a file of its own; `~/.kube/config` stays as it is. With
-  another `--docker-port`, its name ends in that port. It disappears when the
-  cluster stops.
+  another `--docker-port` or `--docker-host`, its name ends in those. It disappears
+  when the cluster stops.
 - `DOCKER_HOST` works as for the [other type of cluster](cluster.md). Images from
   `docker build` are not in Kubernetes: push them to a registry first.
 - Each VM gets 3 GiB of RAM by default, and `--jit` is on. `TINYDOCK_JIT=0` turns
@@ -73,6 +73,21 @@ is a folder on the VM where the pod first runs, so the pod always runs there. Wh
 that VM is shut down, the pod waits. Without `--disk`, volumes are lost at exit.
 
 A directory belongs to one type of cluster.
+
+## Use copies of a cluster
+
+Set up a cluster once, stop it, and start copies of it with everything that runs
+in it. Their changes stay in RAM, so each begins from the same state:
+
+```sh
+tinydock cluster --type k3s --disk ./my-cluster        # apply your apps, then Ctrl-C
+tinydock cluster --from ./my-cluster -- ./run-tests.sh
+```
+
+The command gets `KUBECONFIG` and `DOCKER_HOST`. Several copies can run at the same
+time, each with an address of its own: `--docker-host 127.0.0.2` and so on. Ports of
+services are at that address. The ingress stays on `127.0.0.1`, and takes another port
+when 8080 is in use. [More about copies](cluster.md#start-an-app-once-and-use-copies-of-it)
 
 ## Use files from your computer
 

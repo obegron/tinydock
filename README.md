@@ -622,8 +622,9 @@ On a laptop with 8 cores, from the command to the first answer:
   To keep data, use [`tinydock --disk`](#persistent-storage).
 - Folders from this computer are not available in a snapshot. Use volumes, or
   copy the files into an image.
-- For several VMs, or to keep your changes too, use a
-  [cluster with disks](docs/cluster.md#sleep). It goes on where you stopped it.
+- For several VMs, [start copies of a cluster](docs/cluster.md#start-an-app-once-and-use-copies-of-it).
+- To keep your changes too, use a [cluster with disks](docs/cluster.md#sleep). It
+  goes on where you stopped it.
 
 ### Snapshots from Node.js
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.15.0, and ideas for what comes next. What each
+Where tinydock stands after v0.16.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -10,7 +10,8 @@ says what seems most useful now; nothing here is a promise.
 - [Snapshots](README.md#experimental-vm-snapshots) that start in about a second, also of a
   [started Compose project](README.md#keep-a-started-compose-project)
 - [Several VMs as one Docker](docs/cluster.md), and [Kubernetes](docs/kubernetes.md). With `--disk`
-  both sleep when you stop them and wake up in seconds
+  both sleep when you stop them and wake up in seconds, and you can start
+  [copies](docs/cluster.md#start-an-app-once-and-use-copies-of-it) of what runs in them
 - Effect's 256 PostgreSQL tests in about 42 s on a laptop with 8 cores
 
 ## Next
@@ -18,12 +19,10 @@ says what seems most useful now; nothing here is a promise.
 1. **Faster first starts of large programs.** Programs that run for a while are
    fine, but the first start of n8n or Elasticsearch takes 10 to 15 minutes.
    Most of the work is in the [emulator](https://github.com/obegron/tinydock-bochs).
-   Until then, keep the started project in a snapshot.
+   Until then, keep the started project in a snapshot or a sleeping cluster.
 2. **More real Compose projects.** Tried so far: Gitea, Nextcloud, WordPress,
    Grafana with Prometheus, RabbitMQ, n8n, Elasticsearch and SeaweedFS.
-3. **Keep a started project on a cluster** and start copies of it, as a single VM
-   can already do. A sleeping cluster wakes up once, on its own disks.
-4. **Windows and macOS.** The unit tests run on real Windows for each change, and on macOS
+3. **Windows and macOS.** The unit tests run on real Windows for each change, and on macOS
    when asked for. VMs, snapshots and clusters have been tried with Node.js for
    Windows, but under Wine. Longer use on real computers is missing.
 

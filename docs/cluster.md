@@ -47,6 +47,38 @@ with PostgreSQL, for example, answers 2.4 s after the start. Its first start too
 - With more than 3072 MiB for each VM, the cluster shuts down instead.
 - The saved memory can hold passwords and keys of your apps, as the disks do.
 
+## Start an app once, and use copies of it
+
+Large apps start slowly in a VM. Start one once, let the cluster sleep, and
+begin from there every time:
+
+```sh
+tinydock cluster --disk ./my-app --jit -- docker compose up -d --wait
+tinydock cluster --from ./my-app --jit
+```
+
+- The command after `--` runs on this computer, with `DOCKER_HOST` set. When it
+  ends, tinydock stops the cluster and exits with its result. It can also be a
+  script that waits for the app, logs in or loads data. Without a command, use the
+  cluster as long as you like, and stop it with Ctrl-C.
+- A copy has the same running containers, data and published ports. Its changes stay
+  in RAM and are gone when it stops. `./my-app` is not changed.
+- Several copies can run at the same time. They publish the same ports, so give
+  each an address of its own. On Linux, 127.0.0.2 and so on work without setup:
+
+  ```sh
+  tinydock cluster --from ./my-app --docker-host 127.0.0.2 -- ./run-tests.sh
+  ```
+
+- While copies run, `./my-app` itself cannot start, and the other way round.
+- To begin from the same state and keep your changes, duplicate the folder while the
+  cluster sleeps, and start that: `cp -a my-app mine`, then `--disk ./mine`. Without
+  `-a` the files get new times, and the VMs boot.
+- Number and size of the VMs and the `--share` folder are those of the original.
+  Copies use the same folder on this computer, and can change its files.
+- A copy needs the memory of the original, so after an update of tinydock or
+  Node.js, start the original once with `--disk`, start its containers, and stop it.
+
 ## Add and shut down VMs while it runs
 
 Use the buttons on the dashboard, or these commands in another terminal:
