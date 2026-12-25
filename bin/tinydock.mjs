@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { checkpoints } from "../lib/checkpoints.mjs";
+import { checkpoints, forgetClosed } from "../lib/checkpoints.mjs";
 import { Relay, networkRules } from "../lib/relay.mjs";
 import { chooseDiskDriver, prepareDisk, lockDisk } from "../lib/disk.mjs";
 import { hostPaths } from "../lib/host-paths.mjs";
@@ -377,6 +377,7 @@ async function onReady(info) {
     say(`ready in ${elapsed()}s: VM ${info.ip}${shareDir ? `, ${shareDir} at /mnt/host` : ""}`);
   } else {
     if (!info.docker || info.docker === "none") throw new Error("Docker did not start in the guest");
+    vm.run(forgetClosed).catch(() => {});
     const { host_port: upstreamPort } = await relay.forwardLocal(info.ip, 2375);
 
     if (!opt["no-autoforward"]) {
