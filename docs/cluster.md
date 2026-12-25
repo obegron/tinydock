@@ -12,15 +12,39 @@ docker compose up -d
 
 - Without `--disk` or `--share`, the first start prepares a snapshot in
   `~/.cache/tinydock/cluster` (about 45 s). Later starts take about 2 s.
-- With `--disk DIR` or `--share DIR` the VMs boot, which takes about 33 s.
+- With `--disk DIR` or `--share DIR` the VMs boot, which takes about 30 s.
   `DIR` for `--disk` holds one image per VM. Images, containers, volumes and
   networks are still there after a restart. A cluster can grow with `--nodes`,
   but not shrink. Keep the images together: they belong to one cluster.
+- With `--disk`, the cluster [goes to sleep](#sleep) when you stop it, and the
+  next start goes on from there in about 2 s.
 - `--type k3s` makes it a [Kubernetes cluster](kubernetes.md) as well.
 - `--web` or `--app` opens the dashboard. It shows all containers with their
   VM, the load of each VM, and a terminal for each VM.
 - `--verbose` shows which VM each container gets.
 - It needs the VM image from v0.3.7 or later.
+
+## Sleep
+
+When you stop a cluster with `--disk`, tinydock saves the memory of the VMs in
+`DIR`. The next start goes on from there, and your containers still run. Gitea
+with PostgreSQL, for example, answers 2.4 s after the start. Its first start took
+164 s. Stopping takes about 10 s, and the memory about 300 MB for each VM.
+
+- Containers do not notice, except that time has passed and connections to other
+  computers are gone.
+- The saved memory is used once, and only if the disks have not changed since.
+  Otherwise the VMs boot from their disks, and containers without a restart policy
+  are stopped then. So it is after an update of Node.js, of the emulator or of the
+  VM image, after a crash, with another `--mem` or `--nodes`, and when a VM was
+  shut down on its own.
+- For the apps, such a boot is like one after a power cut. Databases are made for
+  that, and repair themselves. To avoid it before an update, run
+  `docker compose stop` first.
+- `--reboot` boots the VMs, for example when something hangs.
+- With `--share`, or with more than 3072 MiB for each VM, the cluster shuts down
+  instead.
+- The saved memory can hold passwords and keys of your apps, as the disks do.
 
 ## Add and shut down VMs while it runs
 

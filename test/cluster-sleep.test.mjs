@@ -44,8 +44,10 @@ test("memory that does not fit the disks or the program is not used", async t =>
   assert.match(whyBoot(dir, { key: "b", disks }), /changed/);
   assert.match(whyBoot(dir, { key: "a", disks: disks.slice(1) }), /number of VMs/);
   assert.match(whyBoot(dir, { key: "a", disks: [...disks].reverse() }), /disks have changed/);
-  assert.match(whyBoot(dir, { key: "a", disks, now: booted + 200 * 86400000 }), /certificates/);
-  assert.match(whyBoot(dir, { key: "a", disks, now: booted - 86400000 }), /certificates/);
+  assert.match(whyBoot(dir, { key: "a", disks, k3s: true, now: booted + 200 * 86400000 }), /certificates/);
+  assert.match(whyBoot(dir, { key: "a", disks, k3s: true, now: booted - 86400000 }), /certificates/);
+  // Docker's certificates last ten years.
+  assert.equal(whyBoot(dir, { key: "a", disks, now: booted + 200 * 86400000 }), null);
   // Another version of tinydock mounts the disk, and keeps the file's time.
   const { atime, mtime } = fs.fstatSync(disks[1].fd);
   fs.writeSync(disks[1].fd, "x", 1024 + 0x34);
