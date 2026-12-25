@@ -354,8 +354,8 @@ Some things differ from Docker on the host:
 
 MySQL's image loads a table of all time zones at the first start, which alone
 takes minutes here. If you do not use named time zones in SQL, set
-`MYSQL_INITDB_SKIP_TZINFO=1`. The first start of `mysql:8.4` still took 3 to 5
-minutes in our tests. A [snapshot](#experimental-vm-snapshots) of the running
+`MYSQL_INITDB_SKIP_TZINFO=1`. Then the first start of `mysql:8.4` takes about
+a minute with `--jit`, and several minutes on a busy computer. A [snapshot](#experimental-vm-snapshots) of the running
 database avoids it.
 
 ### Testcontainers
@@ -638,13 +638,12 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
   BPF syscall, seccomp, veth, bridge, netfilter and NBD.
 - **No 9p ACLs**: the emulator's 9p server has no xattrs. With
   `CONFIG_9P_FS_POSIX_ACL`, every exec fails with `-ENOTSUPP` (-524).
-- The emulated TSC counts instructions, so the guest boots with
-  `tsc=unstable` (jiffies). Bochs also uses `noapictimer` to select the
-  host-synchronized PIT. If a previous Bochs snapshot runs timers too fast,
-  recreate it from a fresh boot. Restore preserves the captured timer
-  choice. Every two minutes, init checks the host clock with `tdio clock`
-  and falls back to the RTC if needed. The answer leaves out timer ticks
-  that the emulator still owes the guest, so they are not counted twice.
+- The emulated TSC follows the host's clock at 1 GHz (since tinydock-bochs
+  0.13), so the guest boots with `tsc=reliable tsc_early_khz=1000000`. Its clock
+  is exact, but sleeps still end at the next 10 ms tick: `highres=off nohz=off`,
+  because finer timers made Docker commands about 10% slower and MySQL's first
+  start about 20%. `noapictimer` selects the PIT for timers. Every two minutes,
+  init checks the time of day with `tdio clock`, or the RTC if that fails.
 - **NBD** (`--disk-driver nbd`): `tdio` sets up `/dev/nbd0` with ioctls over a socketpair and holds
   it read-only. A read-write holder blocks mounting, because `BLK_DEV_WRITE_MOUNTED` is off.
 - **`.fscmd`**: the 9p server holds a read of `/.fscmd` until the request
