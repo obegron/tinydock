@@ -60,6 +60,10 @@ test("the mirror hands out notes, and shares the layers with the VM that asks", 
   }
   assert.equal(asked.length, 3, "names of the VM's own network are not looked up here");
   assert.equal((await get("/vm/1/v2/")).status, 200);
+
+  // Another tinydock made room in the cache.
+  fs.rmSync(path.join(cacheDir, `${sha256(layers[0]).slice(7)}.tar`));
+  assert.equal((await get(`/vm/1/v2/library/app/manifests/${head.digest}`)).status, 404, "the VM then asks the registry itself");
 });
 
 test("containerd gets the mirror of its own VM", () => {

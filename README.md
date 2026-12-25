@@ -412,6 +412,10 @@ If the image is already in the VM, the pull just re-tags it. If anything fails,
 the pull falls back to a normal pull inside the VM. Pulls by digest also use the
 in-VM path, because `docker load` can't record repo digests.
 
+After a pull, tinydock keeps the layers in `~/.cache/tinydock/layers` below 10 GB.
+Those used longest ago go first, except any used within the last hour. Set
+`TINYDOCK_LAYER_CACHE_GB` for another limit. You can also delete the folder.
+
 ## Numbers
 
 Measured on 2026-12-23 with `node tools/readme-numbers.mjs` on tinydock-bochs

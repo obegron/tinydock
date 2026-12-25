@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { removeOldImages, retry } from "../lib/fast-pull.mjs";
+import { fetchLayer, removeOldImages, removeOldLayers, retry } from "../lib/fast-pull.mjs";
 
 test("a download survives short network problems, but not a permanent one", async () => {
   let calls = 0;
@@ -29,4 +29,27 @@ test("a pull removes what a killed one has left behind, and nothing else", async
   for (const name of ["images-abc123", "images-of-mine", "a.tar"]) fs.utimesSync(path.join(dir, name), old, old);
   await removeOldImages(dir);
   assert.deepEqual(fs.readdirSync(dir).sort(), ["a.tar", "images-def456", "images-of-mine"]);
+});
+
+test("the layer cache stays below its limit, without the layers used last", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-layers-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const id = n => String(n).repeat(64), hours = n => new Date(Date.now() - n * 3600 * 1000);
+  const add = (name, size, age) => { fs.writeFileSync(path.join(dir, name), Buffer.alloc(size)); fs.utimesSync(path.join(dir, name), hours(age), hours(age)); };
+  for (const n of [1, 2, 3, 4]) {
+    add(`${id(n)}.tar`, 90, 10 - n);
+    add(`${id(n)}.split.gz`, 10, 20);
+  }
+  add("notes.txt", 500, 50);
+  // A layer from the cache counts as used now.
+  assert.equal(await fetchLayer({}, {}, `sha256:${id(1)}`, dir, () => {}), path.join(dir, `${id(1)}.tar`));
+  const left = () => fs.readdirSync(dir).filter(name => name.endsWith(".tar")).map(name => Number(name[0])).sort();
+  await removeOldLayers(dir, 400);
+  assert.deepEqual(left(), [1, 2, 3, 4]);
+  await removeOldLayers(dir, 250);
+  assert.deepEqual(left(), [1, 4]);
+  assert.equal(fs.existsSync(path.join(dir, `${id(2)}.split.gz`)), false, "its list goes too");
+  await removeOldLayers(dir, 0);
+  assert.deepEqual(left(), [1], "another tinydock can still read it");
+  assert.ok(fs.existsSync(path.join(dir, "notes.txt")));
 });
