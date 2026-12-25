@@ -1,6 +1,6 @@
 {
   "name": "tinydock",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Docker Engine in an emulated x86_64 PC (Bochs WebAssembly emulator), run headless from Node: no root, no KVM, no host kernel features",
   "keywords": [
     "docker",
