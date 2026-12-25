@@ -6,6 +6,11 @@ mounted instead of unpacked.
 It also fixes a race: a container could fail to join an overlay network when two
 nodes exchanged their entries at the same moment, or one did so twice.
 
+And it lets nodes that start at the same moment find each other within seconds. The
+second one often asks before the first one listens, and Docker then waits a minute
+before it asks again. Until then, containers on different nodes do not find each
+other by name.
+
 diff --git a/daemon/graphdriver/overlay2/overlay.go b/daemon/graphdriver/overlay2/overlay.go
 index e1ca174..991bf53 100644
 --- a/daemon/graphdriver/overlay2/overlay.go
@@ -394,10 +399,46 @@ index 1276a91..2bebc76 100644
 +	return ls.registerWithDescriptor(ts, parent, descriptor, nil)
  }
 diff --git a/daemon/libnetwork/networkdb/cluster.go b/daemon/libnetwork/networkdb/cluster.go
-index 3c7ceb7..891f7ee 100644
+index 3c7ceb7..6742184 100644
 --- a/daemon/libnetwork/networkdb/cluster.go
 +++ b/daemon/libnetwork/networkdb/cluster.go
-@@ -594,6 +594,16 @@ func (nDB *NetworkDB) bulkSync(nodes []string, all bool) ([]string, error) {
+@@ -195,6 +195,35 @@ func (nDB *NetworkDB) retryJoin(ctx context.Context, members []string) {
+ 	}
+ }
+ 
++// joinSoon keeps trying until rejoinClusterBootStrap does. Nodes that start at
++// the same moment are often not listening yet, and would otherwise not know
++// each other's containers for a minute.
++func (nDB *NetworkDB) joinSoon(members []string) {
++	ctx, cancel := context.WithTimeout(nDB.ctx, nDB.config.rejoinClusterInterval)
++	defer cancel()
++	nDB.retryJoin(ctx, members)
++
++	// Containers can be on their networks already. Let the others see the join
++	// first, then exchange the entries now instead of at the next periodic sync.
++	select {
++	case <-ctx.Done():
++		return
++	case <-time.After(retryInterval):
++	}
++	nDB.RLock()
++	var peers []string
++	for nid, network := range nDB.thisNodeNetworks {
++		if !network.leaving {
++			peers = append(peers, nDB.networkNodes[nid]...)
++		}
++	}
++	nDB.RUnlock()
++	slices.Sort(peers)
++	if _, err := nDB.bulkSync(slices.Compact(peers), true); err != nil {
++		log.G(ctx).Warnf("bulk sync after a late join failed: %v", err)
++	}
++}
++
+ func (nDB *NetworkDB) clusterJoin(members []string) error {
+ 	mlist := nDB.memberlist
+ 
+@@ -594,6 +623,16 @@ func (nDB *NetworkDB) bulkSync(nodes []string, all bool) ([]string, error) {
  	return nil, err
  }
  
@@ -414,7 +455,7 @@ index 3c7ceb7..891f7ee 100644
  // Bulk sync all the table entries belonging to a set of networks to a
  // single peer node. It can be unsolicited or can be in response to an
  // unsolicited bulk sync
-@@ -663,17 +673,22 @@ func (nDB *NetworkDB) bulkSyncNode(networks []string, node string, unsolicited b
+@@ -663,17 +702,22 @@ func (nDB *NetworkDB) bulkSyncNode(networks []string, node string, unsolicited b
  		return fmt.Errorf("failed to encode bulk sync message: %v", err)
  	}
  
@@ -463,7 +504,7 @@ index 9b363eb..8ed0087 100644
  		nDB.Unlock()
  
 diff --git a/daemon/libnetwork/networkdb/networkdb.go b/daemon/libnetwork/networkdb/networkdb.go
-index c30076d..514762b 100644
+index c30076d..e02ce00 100644
 --- a/daemon/libnetwork/networkdb/networkdb.go
 +++ b/daemon/libnetwork/networkdb/networkdb.go
 @@ -81,7 +81,7 @@ type NetworkDB struct {
@@ -484,3 +525,16 @@ index c30076d..514762b 100644
  		broadcaster:      events.NewBroadcaster(),
  		rng:              rand.New(rand.NewChaCha8(rngSeed)), //gosec:disable G404 -- not used in a security sensitive context
  	}
+@@ -323,7 +323,11 @@ func (nDB *NetworkDB) Join(members []string) error {
+ 	nDB.bootStrapIP = append([]string(nil), members...)
+ 	log.G(context.TODO()).Infof("The new bootstrap node list is:%v", nDB.bootStrapIP)
+ 	nDB.Unlock()
+-	return nDB.clusterJoin(members)
++	err := nDB.clusterJoin(members)
++	if err != nil && len(members) > 0 {
++		go nDB.joinSoon(members)
++	}
++	return err
+ }
+ 
+ // Close destroys this NetworkDB instance by leave the cluster,
