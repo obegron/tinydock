@@ -521,20 +521,10 @@ which helps when several containers are busy at once. See the
 
 ## Experimental VM snapshots
 
-Run `tinydock` once to cache the VM image and emulator, then exit the guest.
-Tinydock uses [tinydock-bochs v0.5.4](https://github.com/obegron/tinydock-bochs/releases/tag/v0.5.4)
-with trace linking and a 256K trace index. Each
-snapshot pins its exact emulator build and guest image. For example, to
-restore a v0.5.3 snapshot with its original cached emulator and matching
-guest image, run
+Each snapshot needs the exact emulator and VM image it was saved with, so save
+it again after an update of tinydock.
 
-```sh
-TINYDOCK_BOCHS_DIR="$HOME/.cache/tinydock/bochs/0.5.3" \
-  tinydock snapshot restore ./old-snapshot --dist /path/to/original/dist --exec 'uname -a'
-```
-
-To move a fixture to Bochs or a new Bochs release, repeat its setup and save a new snapshot. Use a new
-directory for each save. The following commands create a file inside the
+Use a new directory for each save. The following commands create a file inside the
 guest and read it back twice. Each restore starts from the saved state.
 
 ```sh
@@ -583,6 +573,40 @@ The [cache guide](docs/oci-snapshots.md#snapshot-cache) covers verification and 
 The development branch supports [encrypted backups and transfers](docs/snapshot-encryption.md)
 with a separate key file. Use `push-encrypted` and `pull-encrypted` for OCI
 and S3. Normal saves and `push` still contain plaintext guest data.
+
+### Keep a started Compose project
+
+Large apps start slowly in a VM. Start them once, keep them in a snapshot, and
+begin from there every time:
+
+```sh
+tinydock snapshot save ./my-app --jit --mem 3072 --docker --disk ./my-app.img -- \
+  docker compose up -d --wait
+tinydock snapshot restore ./my-app --jit
+```
+
+On a laptop with 8 cores, from the command to the first answer:
+
+| | First start | From the snapshot |
+|---|---|---|
+| n8n with PostgreSQL and Redis | 15 min | 2.9 s |
+| Elasticsearch 9.2 | 14 min | 2.7 s |
+| WordPress with MySQL 8.4 | 3 min | 6.1 s |
+
+- `--wait` waits for the health checks of the project. Without them it returns
+  as soon as the containers run, so let a script wait for the app instead. The
+  script can also log in or load data, which is then part of the snapshot.
+- Use the app once before the snapshot is saved. Elasticsearch, for example,
+  needs over a minute for its first document.
+- `--disk` keeps Docker's data on a disk image, as the images of large apps do
+  not fit in the VM's memory. These snapshots take about 2.5 GB. You can delete
+  the disk image afterwards.
+- Ports are the same as in the Compose file. Change one with `-p HOST:VM`.
+- Every restore begins from the saved state, and changes are gone after Ctrl-C.
+  To keep data, use [`tinydock --disk`](#persistent-storage).
+- Folders from this computer are not available in a snapshot. Use volumes, or
+  copy the files into an image.
+- This works with a single VM, not with a cluster.
 
 ### Snapshots from Node.js
 

@@ -287,8 +287,8 @@ be opened, the VM copies blocks directly. Both paths write all bytes of
 each changed block from the verified snapshot stream.
 
 The save option `setupTimeoutMs` sets the guest setup deadline. It requires
-`exec` and accepts integer milliseconds from 1 to 2147483647. The default
-is 600000. Image loading has a separate deadline. In setup scripts,
+`exec` or `prepare` and accepts integer milliseconds from 1 to 2147483647. The
+default is 600000 for `exec`, and no limit for `prepare`. Image loading has a separate deadline. In setup scripts,
 `td_progress LABEL` emits a progress event with a `marker` field. Use 1–64
 ASCII letters, digits, periods, underscores or hyphens. Other labels are
 ignored. A timeout identifies the phase, duration and last valid setup
@@ -505,7 +505,7 @@ static final RabbitMQContainer rabbit =
 ```
 
 ```sh
-tinydock snapshot save ./rabbit --docker --setup-timeout-ms 900000 -- mvn test -Dtest=RabbitMqTest
+tinydock snapshot save ./rabbit --docker -- mvn test -Dtest=RabbitMqTest
 tinydock snapshot test ./rabbit -- mvn test -Dtest=RabbitMqTest
 ```
 
