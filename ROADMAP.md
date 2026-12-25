@@ -23,7 +23,12 @@ says what seems most useful now; nothing here is a promise.
 2. **More real Compose projects.** Tried so far: Gitea, Nextcloud, WordPress,
    Grafana with Prometheus, RabbitMQ, n8n, Elasticsearch, SeaweedFS, MongoDB,
    Kafka, Vaultwarden and Traefik. Keycloak starts too slowly.
-3. **Windows and macOS.** The unit tests run on real Windows for each change, and on macOS
+3. **Network rules.** Containers can reach the internet and the network of this
+   computer. An option should turn that off, or allow only some names, such as
+   `pypi.org`. Good for code that you do not trust and for tests that must not
+   depend on the internet. Part of it belongs in
+   [rootlessRelay](https://github.com/obegron/rootlessRelay).
+4. **Windows and macOS.** The unit tests run on real Windows for each change, and on macOS
    when asked for. VMs, snapshots and clusters have been tried with Node.js for
    Windows, but under Wine. Longer use on real computers is missing.
 
@@ -38,6 +43,8 @@ says what seems most useful now; nothing here is a promise.
 
 ## Ideas to look into
 
+- **Go back to a checkpoint in the running VM**, for example to reset a database between
+  tests without starting another VM.
 - **Load snapshot memory on demand**, with the integrity check before use. Measure
   the first useful answer, later page faults and peak memory with real programs.
 - **Save only changed memory.** Track changes while the VM runs, so that saving does not
