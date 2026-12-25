@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.17.0, and ideas for what comes next. What each
+Where tinydock stands after v0.18.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -12,6 +12,7 @@ says what seems most useful now; nothing here is a promise.
 - [Several VMs as one Docker](docs/cluster.md), and [Kubernetes](docs/kubernetes.md). With `--disk`
   both sleep when you stop them and wake up in seconds, and you can start
   [copies](docs/cluster.md#start-an-app-once-and-use-copies-of-it) of what runs in them
+- [Limits on what containers can reach](README.md#limit-the-network), such as only some sites
 - Effect's 256 PostgreSQL tests in about 42 s on a laptop with 8 cores
 
 ## Next
@@ -23,12 +24,7 @@ says what seems most useful now; nothing here is a promise.
 2. **More real Compose projects.** Tried so far: Gitea, Nextcloud, WordPress,
    Grafana with Prometheus, RabbitMQ, n8n, Elasticsearch, SeaweedFS, MongoDB,
    Kafka, Vaultwarden and Traefik. Keycloak starts too slowly.
-3. **Network rules.** Containers can reach the internet and the network of this
-   computer. An option should turn that off, or allow only some names, such as
-   `pypi.org`. Good for code that you do not trust and for tests that must not
-   depend on the internet. Part of it belongs in
-   [rootlessRelay](https://github.com/obegron/rootlessRelay).
-4. **Windows and macOS.** The unit tests run on real Windows for each change, and on macOS
+3. **Windows and macOS.** The unit tests run on real Windows for each change, and on macOS
    when asked for. VMs, snapshots and clusters have been tried with Node.js for
    Windows, but under Wine. Longer use on real computers is missing.
 
