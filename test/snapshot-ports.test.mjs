@@ -164,3 +164,14 @@ test("remember host ports in use until they can be bound", async () => {
   assert.deepEqual([...f.busy], []);
   await f.stop();
 });
+
+test("ports of containers that run already are open when start() returns", async () => {
+  const added = [];
+  const f = new AutoForward({ relay: { api: async (method, path, batch) => batch.map(rule => ({ id: added.push(rule.host_port) })) } });
+  f.watch = () => {};
+  f.get = async path => path === "/containers/json" ? [{ Id: "web" }] : { NetworkSettings: { Ports: { "80/tcp": [{ HostPort: "8080" }] } } };
+  await f.start();
+  assert.deepEqual(added, [8080]);
+  f.get = async () => { throw new Error("not ready"); };
+  await f.start(); // the event stream tries again
+});
