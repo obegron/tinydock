@@ -372,6 +372,11 @@ Some things differ from Docker on the host:
 - **Health checks get more time.** Failures in the first 5 minutes do not make
   a container unhealthy, or in 10 times its own start period if that is
   longer. Programs start slowly here. A check that succeeds counts at once.
+- **Java servers start faster with one option.** For tests and development, give the
+  container `JAVA_TOOL_OPTIONS=-XX:TieredStopAtLevel=1`, for example under `environment:`
+  in Compose. It turns off Java's second compiler, which costs more than it gives during
+  a start. With `--jit`, Kafka 3.9 started in 57 s instead of 92 s, and Keycloak 26 in
+  about 9 minutes instead of 15. A server that runs for long under load is slower with it.
 - **Only x86_64 images run.** `--platform linux/arm64` builds fail at the
   first `RUN` step with `exec format error`; the VM has no emulators for
   other architectures.
