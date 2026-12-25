@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.14.0, and ideas for what comes next. What each
+Where tinydock stands after v0.15.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -16,7 +16,7 @@ says what seems most useful now; nothing here is a promise.
 ## Next
 
 1. **Faster first starts of large programs.** Programs that run for a while are
-   fine, but the first start of n8n or Elasticsearch takes about 15 minutes.
+   fine, but the first start of n8n or Elasticsearch takes 10 to 15 minutes.
    Most of the work is in the [emulator](https://github.com/obegron/tinydock-bochs).
    Until then, keep the started project in a snapshot.
 2. **More real Compose projects.** Tried so far: Gitea, Nextcloud, WordPress,
