@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { AutoForward } from "../lib/autoforward.mjs";
 import { DiskUndo, SavedMemory } from "../lib/checkpoint.mjs";
 import { checkpoints, dockerAddress } from "../lib/checkpoints.mjs";
 
@@ -50,7 +53,7 @@ function fakes() {
     revert: async () => { did.push("revert"); return { changed: 3 }; } };
   const relay = { closeConnections: async () => { did.push("close ports"); return async () => { did.push("open ports"); }; },
     forgetIP: () => did.push("forget address"), waitForIP: async () => { did.push("wait for address"); } };
-  return { did, vm, relay, ip: "10.0.2.15", forwards: () => ({ reconcile: async () => { did.push("update ports"); } }) };
+  return { did, vm, relay, ip: "10.0.2.15", forwards: () => ({ rewatch: async () => { did.push("update ports"); } }) };
 }
 
 test("a checkpoint has no open connections, and a reset updates the VM", async () => {
@@ -58,13 +61,13 @@ test("a checkpoint has no open connections, and a reset updates the VM", async (
   const { checkpoint, reset } = checkpoints(options);
   await assert.rejects(reset(), /no checkpoint yet/);
   assert.equal((await checkpoint()).bytes, 5);
-  assert.deepEqual(did.splice(0), ["forget closed", "close ports", "check connections", "checkpoint", "open ports"]);
+  assert.deepEqual(did.splice(0), ["forget closed", "close ports", "check connections", "checkpoint", "open ports", "update ports"]);
   assert.equal((await reset()).changed, 3);
   assert.deepEqual(did.splice(0), ["forget address", "revert", "update guest", "wait for address", "update ports"]);
   // The ports open again when a checkpoint fails.
   options.vm.checkpoint = async () => { throw new Error("busy"); };
   await assert.rejects(checkpoint(), /busy/);
-  assert.equal(did.at(-1), "open ports");
+  assert.deepEqual(did.slice(-2), ["open ports", "update ports"]);
   // The earlier checkpoint is still there. After a failed reset nobody knows the state.
   await reset();
   options.vm.revert = async () => { throw new Error("broken"); };
@@ -76,4 +79,32 @@ test("the commands find the VM", () => {
   assert.deepEqual(dockerAddress({}, {}), { host: "127.0.0.1", port: "2375" });
   assert.deepEqual(dockerAddress({}, { DOCKER_HOST: "tcp://127.0.0.2:23" }), { host: "127.0.0.2", port: "23" });
   assert.deepEqual(dockerAddress({ "docker-port": "9" }, { DOCKER_HOST: "tcp://[::1]:23" }), { host: "::1", port: "9" });
+});
+
+test("after a reset, ports of new containers open at once", async t => {
+  const streams = new Set(), forwarded = [];
+  const server = http.createServer((req, res) => {
+    if (!req.url.startsWith("/events")) return res.end("[]");
+    res.writeHead(200).flushHeaders();
+    streams.add(res);
+    res.on("close", () => streams.delete(res));
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const forwards = new AutoForward({ relay: {}, vmIp: "10.0.2.15", upstreamPort: server.address().port });
+  forwards.add = async id => { forwarded.push(id); };
+  await forwards.start();
+  t.after(() => forwards.stop());
+  for (let round = 1; round <= 3; round++) {
+    const begin = performance.now();
+    await forwards.rewatch();
+    assert.ok(performance.now() - begin < 900);
+    while (streams.size > 1) await new Promise(resolve => setTimeout(resolve, 5));
+    for (const stream of streams) stream.write(JSON.stringify({ id: "new" + round, Action: "start" }) + "\n");
+    while (forwarded.length < round) await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  // Old streams do not come back.
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  assert.equal(streams.size, 1);
+  assert.deepEqual(forwarded, ["new1", "new2", "new3"]);
 });
