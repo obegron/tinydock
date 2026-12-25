@@ -734,10 +734,6 @@ second thread, while the guest runs. The option works for `tinydock`,
 `tinydock cluster` and `tinydock snapshot save`, `restore` and `test`; the
 Node API takes `jit: true`.
 
-On Linux with a Node.js that has `node:ffi`, such as 26.15, tinydock also asks for
-2 MB memory pages for the VM. That makes work 2 to 7% faster, also without
-`--jit`. `TINYDOCK_LARGE_PAGES=0` turns it off.
-
 - Long work gains most. Code that runs only once stays as fast as without.
 - Nothing new is translated while the computer has no core to spare, for
   instance when many VMs start at once. On a computer that other programs keep
@@ -751,6 +747,10 @@ On Linux with a Node.js that has `node:ffi`, such as 26.15, tinydock also asks f
   database test files, one after another, take 33 s, and with four VMs at a
   time 12 s. Without sharing translated code and memory it was 42 s and 16 s,
   measured with v0.7.0.
+
+On Linux with a Node.js that has `node:ffi`, such as 26.15, tinydock also asks for
+2 MB memory pages for the VM. That makes work 2 to 7% faster, also without
+`--jit`. `TINYDOCK_LARGE_PAGES=0` turns it off.
 
 ## License
 
