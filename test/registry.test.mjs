@@ -4,6 +4,8 @@ import { choose } from "../lib/registry.mjs";
 
 const vm = (name, port) => ({ name, dockerHost: port && `tcp://127.0.0.1:${port}`, vms: [{ state: "ready" }] });
 
+delete process.env.DOCKER_HOST; // of whoever runs the tests
+
 test("a command is never for a VM that was not meant", () => {
   const first = vm("first", 2375), both = [first, vm("second", 2376)];
   assert.equal(choose([first], undefined, undefined).entry, first);
