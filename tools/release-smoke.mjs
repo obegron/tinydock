@@ -29,7 +29,7 @@ try {
   }
   // Use the checkout's locked dependencies without a second registry install.
   fs.symlinkSync(path.join(root, "node_modules"), path.join(pkg, "node_modules"), "dir");
-  for (const guide of ["tools/snapshot-probe.md", "docs/oci-snapshots.md", "docs/snapshot-benchmarks.md"]) {
+  for (const guide of ["tools/snapshot-probe.md", "docs/oci-snapshots.md", "docs/agents.md"]) {
     assert.ok(fs.statSync(path.join(pkg, guide)).size, guide);
   }
   const { localBochs, resolveDist, RELEASE_URL, BOCHS, IMAGE } = await import(pathToFileURL(path.join(pkg, "lib/dist.mjs")));

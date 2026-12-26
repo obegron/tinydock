@@ -1,7 +1,7 @@
 {
   "name": "tinydock",
-  "version": "0.20.0",
-  "description": "Docker Engine in an emulated x86_64 PC (Bochs WebAssembly emulator), run headless from Node: no root, no KVM, no host kernel features",
+  "version": "0.21.0",
+  "description": "A Linux computer with Docker in a Node.js process: no admin rights, no virtualization. For Testcontainers, locked-down PCs, and agents",
   "keywords": [
     "docker",
     "wasm",
@@ -9,7 +9,11 @@
     "bochs",
     "testcontainers",
     "rootless",
-    "userland"
+    "userland",
+    "sandbox",
+    "agent",
+    "kubernetes",
+    "wsl"
   ],
   "homepage": "https://github.com/obegron/tinydock",
   "repository": {
@@ -37,6 +41,9 @@
     "lib/",
     "ROADMAP.md",
     "docs/*.md",
+    "!docs/effect-postgres.md",
+    "!docs/snapshot-benchmarks.md",
+    "!docs/snapshot-security-review.md",
     "tools/snapshot-probe.md"
   ],
   "engines": {

@@ -1,15 +1,43 @@
-# Experimental Node.js snapshot API
+# The Node.js API (experimental)
 
-Use Node.js 22.15 or newer. This API ships in v0.3.0.
-From a checkout run `npm ci`, then launch `node bin/tinydock.mjs`
-once and exit the guest to cache the image and Bochs emulator. You can also use an existing
-build in `dist/`. Save the examples as `.mjs` files in the checkout, or
-install that checkout into another project with `npm install /path/to/tinydock`.
+Use Node.js 22.15 or newer, and `npm install --save-dev tinydock`. The package has TypeScript
+types. Until version 1.0, names and options can change.
+
+## Start a VM
+
+```js
+import { start } from "tinydock";
+
+const vm = await start({ share: "." });
+try {
+  execFileSync("docker", ["compose", "up", "-d", "--wait"], { env: { ...process.env, DOCKER_HOST: vm.dockerHost } });
+  const { host, port } = await vm.endpoint("shop-web-1", 80);
+  await vm.checkpoint();
+  // ... tests, with await vm.reset() between them
+} finally {
+  await vm.close();
+}
+```
+
+- Options: `docker` (default `true`), `mem` in MiB, `disk`, `diskSize`, `share`, `network`, `jit`, `name`,
+  `bind`, `port` (default: a free one), `log(message)` and `signal`. They mean the same as for the
+  `tinydock` command.
+- `vm.exec(script)` runs a shell script as root in the VM and returns its output. If it fails, the
+  error has `exitCode` and `output`.
+- `vm.endpoint(container, port)` opens a free port on this computer for a published port.
+- `vm.checkpoint()`, `vm.reset()`, `vm.pause()` and `vm.resume()` work like the commands with these
+  names, and `vm.close()` stops the VM. `await using vm = await start()` does that by itself.
+- The VM has a process of its own, and ends with your program. `tinydock list`, `exec` and `inspect`
+  see it, so you can look into a test that hangs.
+- The first call downloads the VM image and the emulator.
+
+## Before you use snapshots
+
 
 Only restore trusted, disposable snapshots. They contain guest memory,
 credentials and random state. Commands run as root in the guest. Keep the
 same Node version, platform, architecture, VM image and emulator for save
-and restore. Image lookup works offline. Pass `dist` or set `TINYDOCK_DIST` to
+and restore. `save` and `restore` use the VM image and emulator that are there: run `tinydock` or `start()` once before. Pass `dist` or set `TINYDOCK_DIST` to
 choose a specific image directory. Set `TINYDOCK_BOCHS_DIR` to use a local
 Bochs build.
 
@@ -80,7 +108,7 @@ test("guest changes are disposable", async t => {
   Endpoints and ports stay the same. Connections to the VM end both times, so close
   database clients before and connect again after. A command that `vm.exec`
   still runs is an error for a checkpoint, and a reset ends it. See
-  [Go back to a checkpoint](../README.md#go-back-to-a-checkpoint).
+  [Go back to a checkpoint](snapshots.md#go-back-to-a-checkpoint).
 - `await vm.close()` stops the guest and waits for the relay to exit. You
   can call it more than once. Use `try/finally`, a test cleanup hook or
   `await using` on runtimes that support it.

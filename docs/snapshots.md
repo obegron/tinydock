@@ -1,0 +1,146 @@
+# Go back and start again: checkpoints and snapshots
+
+| | Checkpoint | Snapshot |
+|---|---|---|
+| What it is | The running VM, remembered in memory | A VM saved in files |
+| Going back | The same VM, in about 0.2 s | A new VM, in about a second |
+| Lasts | Until tinydock stops | Until you delete it |
+| Several at once | No | Yes, as many VMs as you like |
+| Good for | Resetting a database between tests | Tests in parallel, large apps that start slowly |
+
+Both hold everything: containers, their data, memory and running programs.
+
+## Go back to a checkpoint
+
+Remember a running VM as it is now, and go back to that whenever you like. For
+example, fill a database once and reset it between tests:
+
+```sh
+tinydock                 # in one terminal
+docker compose up -d     # in another one, and prepare your data
+tinydock checkpoint
+npm test
+tinydock reset           # as after the checkpoint, in about 0.2 s
+```
+
+- Containers, their files, volumes, memory and running programs go back, also with
+  `--disk`. New containers are gone, and removed ones are there again.
+- `DOCKER_HOST` and the published ports stay the same. Open connections to the VM
+  end at a checkpoint and at a reset, so clients have to connect again.
+- There is one checkpoint at a time. It lasts until the next one, or until tinydock ends.
+- It needs memory on your computer: 0.3 to 0.6 GB with a small PostgreSQL, and up to
+  the VM's own memory after much work, because Linux keeps files that it has read. With `--disk`, the
+  old content of blocks that change is kept in a file without a name beside the image.
+- Files of a `--share` folder are on your computer and do not go back.
+- It works for one VM with at most 3 GiB of memory, not for clusters.
+- For VMs from snapshots there are [`vm.checkpoint()` and `vm.reset()`](node-api.md) in Node.js.
+
+## Keep a started Compose project
+
+Large apps start slowly in a VM. Start them once, keep them in a snapshot, and
+begin from there every time:
+
+```sh
+tinydock snapshot save ./my-app --jit --mem 3072 --docker --disk ./my-app.img -- \
+  docker compose up -d --wait
+tinydock snapshot restore ./my-app --jit
+```
+
+On a laptop with 8 cores, from the command to the first answer:
+
+| | First start | From the snapshot |
+|---|---|---|
+| n8n with PostgreSQL and Redis | 15 min | 2.9 s |
+| Elasticsearch 9.2 | 14 min | 2.7 s |
+| WordPress with MySQL 8.4 | 3 min | 6.1 s |
+
+- `--wait` waits for the health checks of the project. Without them it returns
+  as soon as the containers run, so let a script wait for the app instead. The
+  script can also log in or load data, which is then part of the snapshot.
+- Use the app once before the snapshot is saved. Elasticsearch, for example,
+  needs over a minute for its first document.
+- `--disk` keeps Docker's data on a disk image, as the images of large apps do
+  not fit in the VM's memory. These snapshots take about 2.5 GB. You can delete
+  the disk image afterwards.
+- Ports are the same as in the Compose file. Change one with `-p HOST:VM`.
+- Every restore begins from the saved state, and changes are gone after Ctrl-C.
+  To keep data, use [`tinydock --disk`](docker.md#keep-your-data).
+- Folders from this computer are not available in a snapshot. Use volumes, or
+  copy the files into an image.
+- For several VMs, [start copies of a cluster](cluster.md#start-an-app-once-and-use-copies-of-it).
+- To keep your changes too, use a [cluster with disks](cluster.md#sleep). It
+  goes on where you stopped it.
+
+## Snapshots in detail
+
+Each snapshot needs the exact emulator, VM image and Node.js version it was
+saved with. Many updates of tinydock keep the first two. The release notes say
+when you have to save your snapshots again.
+
+Use a new directory for each save. The following commands create a file inside the
+guest and read it back twice. Each restore starts from the saved state.
+
+```sh
+tinydock snapshot save ./ready --exec 'echo hello >/tmp/marker'
+tinydock snapshot verify ./ready
+tinydock snapshot restore ./ready --exec 'cat /tmp/marker && rm /tmp/marker'
+tinydock snapshot restore ./ready --exec 'cat /tmp/marker'
+```
+
+`save`, `restore` and `test` use the same VM image as `tinydock` itself, and
+download it once if it is missing. A checkout uses its own `dist/` build first.
+To select a specific image directory, pass `--dist DIR` or set `TINYDOCK_DIST`.
+
+Each restore starts from the saved data. Use only trusted, disposable
+guests. Snapshots contain secrets. Each restore reseeds the guest kernel's
+random number generator from the host, so two VMs restored from one snapshot
+get different values from `/dev/urandom`. Processes that were already running
+at capture time, such as PostgreSQL or anything using OpenSSL, keep the random
+state they had then. Restart them after restore if they generate keys or
+tokens. See the [snapshot guide](../tools/snapshot-probe.md)
+for PostgreSQL login, port mapping, tests and compatibility limits.
+
+Use `tinydock snapshot --help` for storage commands. Native
+snapshots can be inspected, verified and copied without booting the guest. The
+[storage guide](oci-snapshots.md) covers local OCI layouts and digest-pinned transfers through OCI registries and
+[S3-compatible storage](oci-snapshots.md#s3-compatible-storage).
+
+For related local captures, [experimental snapshot packs](oci-snapshots.md#direct-restore-from-local-packs)
+share unchanged data and restore directly into WASM memory. [Packed S3 transfers](oci-snapshots.md#packed-s3-transfers)
+skip matching remote objects on push and can reuse a previous local download.
+Shared packs can retain secrets from earlier guests.
+
+Use `tinydock snapshot cache ls` to see cached revisions and disk usage.
+The [cache guide](oci-snapshots.md#snapshot-cache) covers verification and removal.
+
+There are also [encrypted backups and transfers](snapshot-encryption.md)
+with a separate key file. Use `push-encrypted` and `pull-encrypted` for OCI
+and S3. Normal saves and `push` still contain plaintext guest data.
+
+## Snapshots from Node.js
+
+Save a guest once and restore a fresh copy for each test.
+
+```js
+import { save, restore } from "tinydock";
+
+const saved = await save("./fixture", { exec: "echo hello >/tmp/marker" });
+const vm = await restore(saved.path);
+try {
+  console.log(await vm.exec("cat /tmp/marker"));
+} finally {
+  await vm.close();
+}
+```
+
+For Docker data that does not fit in RAM, save
+[a snapshot with a disk](node-api.md#snapshots-with-a-disk) (`--disk FILE`).
+
+Use `--timings` with snapshot save, restore or test to see phase durations
+on stderr. The [Node.js guide](node-api.md) covers
+[progress markers and readiness checks](node-api.md#snapshot-timings-and-setup-progress),
+Docker endpoints, cancellation
+and [naming native, cached and packed snapshots](node-api.md#local-aliases)
+so you can use `restore("@demo")` from any directory.
+
+See the [roadmap](../ROADMAP.md) for what works and what comes next.

@@ -1,19 +1,20 @@
 # Roadmap
 
-Where tinydock stands after v0.20.0, and ideas for what comes next. What each
+Where tinydock stands after v0.21.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
 ## What works
 
 - Docker in a VM without root, with Compose, `docker build` and Testcontainers
-- [Snapshots](README.md#experimental-vm-snapshots) that start in about a second, also of a
-  [started Compose project](README.md#keep-a-started-compose-project)
+- [Snapshots](docs/snapshots.md) that start in about a second, also of a
+  [started Compose project](docs/snapshots.md#keep-a-started-compose-project)
 - [Several VMs as one Docker](docs/cluster.md), and [Kubernetes](docs/kubernetes.md). With `--disk`
   both sleep when you stop them and wake up in seconds, and you can start
   [copies](docs/cluster.md#start-an-app-once-and-use-copies-of-it) of what runs in them
-- [Checkpoints](README.md#go-back-to-a-checkpoint): go back to an earlier state of the running VM in about 0.3 s
-- [Limits on what containers can reach](README.md#limit-the-network), such as only some sites
+- [Checkpoints](docs/snapshots.md#go-back-to-a-checkpoint): go back to an earlier state of the running VM in about 0.2 s
+- A [Linux machine](docs/linux-vm.md) with shells and commands from outside, and [tools to look into it](docs/agents.md)
+- [Limits on what containers can reach](docs/docker.md#limit-the-network), such as only some sites
 - Effect's 256 PostgreSQL tests in about 42 s on a laptop with 8 cores
 
 ## Next
@@ -35,7 +36,7 @@ says what seems most useful now; nothing here is a promise.
   Ingress, and trying common Helm charts.
 - **Publish on npm.**
 - **MariaDB 11.4 and newer.** Its start script waits about 30 s for a server that makes a
-  large key first. That is often too short; the README has a way around it.
+  large key first. That is often too short; the [Docker guide](docs/docker.md#compose-builds-and-what-differs) has a way around it.
 - **Finer sleeps.** A program in the VM that sleeps for 1 ms waits up to 10 ms.
 
 ## Ideas to look into
