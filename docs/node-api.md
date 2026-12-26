@@ -338,10 +338,10 @@ part. The output can contain secrets that the setup prints.
 
 ## Docker guests
 
-New Docker snapshots boot Linux with `init_on_free=1`. The kernel clears
-freed memory, which reduces the amount of old data captured after image
-imports. This setting stays active after restore and can add work when
-applications free memory. Existing snapshots keep their boot settings.
+Right before a Docker snapshot is saved, Linux clears its free memory once, which leaves out most
+old data of image imports. That takes about 2 seconds, or 5 with 3 GiB. Snapshots from before v0.27.0
+boot with `init_on_free=1` instead, and keep clearing all that they free after a restore.
+Freed parts of memory that is still in use, and cached files, are not cleared.
 Snapshots still contain live data and may contain secrets.
 
 ```js

@@ -55,10 +55,10 @@ test("intentional termination cancels jobs without reporting a crash", async (t)
   await pending;
 });
 
-test("only new Docker snapshot boots request Linux free-page clearing", async () => {
+test("a restored VM does not clear all that it frees", async () => {
   const { SnapshotVM } = await import("../lib/snapshot/runtime.mjs");
   const options = (docker, restoreDir) => new SnapshotVM({ manifest: { docker }, restoreDir }).opts;
-  assert.match(options(true).cmdline, /\binit_on_free=1\b/);
+  assert.doesNotMatch(options(true).cmdline, /init_on_free/);
   assert.doesNotMatch(options(false).cmdline, /init_on_free/);
   assert.doesNotMatch(options(true, "fixture").cmdline, /init_on_free/);
 });
