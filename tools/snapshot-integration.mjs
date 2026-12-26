@@ -64,7 +64,7 @@ function testEncrypted(marker, nativeRevision) {
 function testPackedS3(marker, base, basePin) {
   const local = name => path.join(home, name);
   const nativeRevision = JSON.parse(cli("inspect", target)).revision;
-  cli("save", local("next"), "--exec", `echo ${marker} >/tmp/saved`);
+  cli("save", local("next"), "--no-docker", "--exec", `echo ${marker} >/tmp/saved`);
   const packed = JSON.parse(cli("pack", local("next"), local("related"),
     "--base", base, "--base-digest", basePin));
   const pin = packed.revision;
@@ -110,7 +110,7 @@ function testPackedS3(marker, base, basePin) {
 
 try {
   const marker = randomUUID();
-  cli("save", native, "--exec", `echo ${marker} >/tmp/saved`);
+  cli("save", native, "--no-docker", "--exec", `echo ${marker} >/tmp/saved`);
   const copied = JSON.parse(cli("copy", native, layout));
   const pushed = JSON.parse(cli("push", layout, target));
   assert.equal(pushed.id, copied.id);

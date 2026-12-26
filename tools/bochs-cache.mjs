@@ -35,7 +35,7 @@ async function sample(vm, stage, run = true) {
 }
 
 try {
-  await save(dir, { signal, exec: "docker --version" });
+  await save(dir, { docker: false, signal, exec: "docker --version" });
   const vm = await restore(dir, { signal });
   try {
     const warm = await sample(vm, "warm");

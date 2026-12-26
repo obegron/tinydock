@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { localBochs } from "../lib/dist.mjs";
 import { save, restore, alias, aliases, unalias } from "tinydock/snapshot";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-api-"));
+process.env.TINYDOCK_BOCHS_DIR = localBochs(); // the new home has none
 process.env.HOME = process.env.USERPROFILE = home;
 const dir = path.join(home, "ready");
 const docker = process.argv.includes("--docker");
