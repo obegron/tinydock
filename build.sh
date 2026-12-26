@@ -26,6 +26,7 @@ build_kernel() {
         tar xJ -C "$TOP/kernel" -f "$archive"
         rm "$archive"
         patch -s -d "$KSRC" -p1 <"$TOP/kernel/9p-cache.patch"
+        patch -s -d "$KSRC" -p1 <"$TOP/kernel/netfs-append.patch"
     fi
     echo ">> configuring kernel"
     make -C "$KSRC" -s allnoconfig
@@ -71,7 +72,7 @@ and Apache-2.0 (Docker Engine, containerd, runc).
 kernel-tinydock.bin
   Linux $KVER, source from
   https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz
-  with kernel/9p-cache.patch, built with kernel/config-$KVER-tinydock and build.sh from the v$version tag
+  with kernel/9p-cache.patch and kernel/netfs-append.patch, built with kernel/config-$KVER-tinydock and build.sh from the v$version tag
   of the tinydock repository.
 
 rootfs/
