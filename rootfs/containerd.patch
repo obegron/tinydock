@@ -1,0 +1,357 @@
+diff --git a/cmd/containerd-shim-runc-v2/manager/manager_linux.go b/cmd/containerd-shim-runc-v2/manager/manager_linux.go
+index 0e051a3..2b8543d 100644
+--- a/cmd/containerd-shim-runc-v2/manager/manager_linux.go
++++ b/cmd/containerd-shim-runc-v2/manager/manager_linux.go
+@@ -231,6 +231,21 @@ func (manager) Start(ctx context.Context, id string, opts shim.StartOpts) (_ shi
+ 		cmd.ExtraFiles = append(cmd.ExtraFiles, s.f)
+ 	}
+ 
++	if opts.Stay && !opts.Debug {
++		if err := joinShimCgroup(os.Getpid()); err != nil {
++			return params, err
++		}
++		if err := shim.AdjustOOMScore(os.Getpid()); err != nil {
++			return params, fmt.Errorf("failed to adjust OOM score for shim: %w", err)
++		}
++		s.f.Close()
++		// The shim removes the socket itself when it ends.
++		s.s.SetUnlinkOnClose(false)
++		shim.StayListener = s.s
++		params.Address = s.addr
++		return params, nil
++	}
++
+ 	goruntime.LockOSThread()
+ 	if os.Getenv("SCHED_CORE") != "" {
+ 		if err := schedcore.Create(schedcore.ProcessGroup); err != nil {
+@@ -252,34 +267,42 @@ func (manager) Start(ctx context.Context, id string, opts shim.StartOpts) (_ shi
+ 	// make sure to wait after start
+ 	go cmd.Wait()
+ 
++	if err := joinShimCgroup(cmd.Process.Pid); err != nil {
++		return params, err
++	}
++
++	if err := shim.AdjustOOMScore(cmd.Process.Pid); err != nil {
++		return params, fmt.Errorf("failed to adjust OOM score for shim: %w", err)
++	}
++
++	params.Address = sockets[0].addr
++	return params, nil
++}
++
++// joinShimCgroup moves a shim to the cgroup from the options on stdin, if any.
++func joinShimCgroup(pid int) error {
+ 	if opts, err := shim.ReadRuntimeOptions[*options.Options](os.Stdin); err == nil {
+ 		if opts.ShimCgroup != "" {
+ 			if cgroups.Mode() == cgroups.Unified {
+ 				cg, err := cgroupsv2.Load(opts.ShimCgroup)
+ 				if err != nil {
+-					return params, fmt.Errorf("failed to load cgroup %s: %w", opts.ShimCgroup, err)
++					return fmt.Errorf("failed to load cgroup %s: %w", opts.ShimCgroup, err)
+ 				}
+-				if err := cg.AddProc(uint64(cmd.Process.Pid)); err != nil {
+-					return params, fmt.Errorf("failed to join cgroup %s: %w", opts.ShimCgroup, err)
++				if err := cg.AddProc(uint64(pid)); err != nil {
++					return fmt.Errorf("failed to join cgroup %s: %w", opts.ShimCgroup, err)
+ 				}
+ 			} else {
+ 				cg, err := cgroup1.Load(cgroup1.StaticPath(opts.ShimCgroup))
+ 				if err != nil {
+-					return params, fmt.Errorf("failed to load cgroup %s: %w", opts.ShimCgroup, err)
++					return fmt.Errorf("failed to load cgroup %s: %w", opts.ShimCgroup, err)
+ 				}
+-				if err := cg.AddProc(uint64(cmd.Process.Pid)); err != nil {
+-					return params, fmt.Errorf("failed to join cgroup %s: %w", opts.ShimCgroup, err)
++				if err := cg.AddProc(uint64(pid)); err != nil {
++					return fmt.Errorf("failed to join cgroup %s: %w", opts.ShimCgroup, err)
+ 				}
+ 			}
+ 		}
+ 	}
+-
+-	if err := shim.AdjustOOMScore(cmd.Process.Pid); err != nil {
+-		return params, fmt.Errorf("failed to adjust OOM score for shim: %w", err)
+-	}
+-
+-	params.Address = sockets[0].addr
+-	return params, nil
++	return nil
+ }
+ 
+ func (manager) Stop(ctx context.Context, id string) (shim.StopStatus, error) {
+diff --git a/core/runtime/v2/binary.go b/core/runtime/v2/binary.go
+index d04881c..4bc1b76 100644
+--- a/core/runtime/v2/binary.go
++++ b/core/runtime/v2/binary.go
+@@ -19,9 +19,11 @@ package v2
+ import (
+ 	"bytes"
+ 	"context"
++	"encoding/json"
+ 	"fmt"
+ 	"io"
+ 	"os"
++	"os/exec"
+ 	"path/filepath"
+ 	gruntime "runtime"
+ 
+@@ -68,8 +70,9 @@ func (b *binary) Start(ctx context.Context, opts *types.Any, onClose func()) (_
+ 	}
+ 	args = append(args, "start")
+ 
++	// The process can stay as the shim, so it must outlive this request.
+ 	cmd, err := client.Command(
+-		ctx,
++		context.WithoutCancel(ctx),
+ 		&client.CommandConfig{
+ 			Runtime:      b.runtime,
+ 			Address:      b.containerdAddress,
+@@ -77,7 +80,7 @@ func (b *binary) Start(ctx context.Context, opts *types.Any, onClose func()) (_
+ 			Path:         b.bundle.Path,
+ 			Opts:         opts,
+ 			Args:         args,
+-			Env:          b.env,
++			Env:          append([]string{client.StayEnv + "=1"}, b.env...),
+ 		})
+ 	if err != nil {
+ 		return nil, err
+@@ -113,7 +116,7 @@ func (b *binary) Start(ctx context.Context, opts *types.Any, onClose func()) (_
+ 			log.G(ctx).WithError(err).Error("copy shim log")
+ 		}
+ 	}()
+-	out, err := cmd.CombinedOutput()
++	out, err := shimOutput(ctx, cmd)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("%s: %w", out, err)
+ 	}
+@@ -221,3 +224,37 @@ func (b *binary) Delete(ctx context.Context) (*runtime.Exit, error) {
+ 		Pid:       response.Pid,
+ 	}, nil
+ }
++
++// shimOutput starts a shim and returns what it prints. That ends when the shim
++// ends, or when it closes its output to stay as the server.
++func shimOutput(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
++	r, w, err := os.Pipe()
++	if err != nil {
++		return nil, err
++	}
++	defer r.Close()
++	cmd.Stdout, cmd.Stderr = w, w
++	err = cmd.Start()
++	w.Close()
++	if err != nil {
++		return nil, err
++	}
++	stop := context.AfterFunc(ctx, func() { cmd.Process.Kill() })
++	out, err := io.ReadAll(r)
++	exited := make(chan error, 1)
++	go func() { exited <- cmd.Wait() }()
++	if !stop() {
++		<-exited
++		return out, ctx.Err()
++	}
++	if err != nil {
++		cmd.Process.Kill()
++		return out, err
++	}
++	var params client.BootstrapParams
++	if json.Unmarshal(out, &params) == nil && params.Address != "" {
++		return out, nil
++	}
++	// An error message, or the plain address of an old shim.
++	return out, <-exited
++}
+diff --git a/core/runtime/v2/bundle.go b/core/runtime/v2/bundle.go
+index e82679b..cb8aa31 100644
+--- a/core/runtime/v2/bundle.go
++++ b/core/runtime/v2/bundle.go
+@@ -21,6 +21,7 @@ import (
+ 	"fmt"
+ 	"os"
+ 	"path/filepath"
++	"sync/atomic"
+ 
+ 	"github.com/containerd/containerd/v2/core/mount"
+ 	"github.com/containerd/containerd/v2/pkg/identifiers"
+@@ -122,6 +123,9 @@ type Bundle struct {
+ 	Path string
+ 	// Namespace of the bundle
+ 	Namespace string
++
++	// taskDeleted is set when the shim has deleted its task and is told to end.
++	taskDeleted atomic.Bool
+ }
+ 
+ // Delete a bundle atomically
+diff --git a/core/runtime/v2/shim.go b/core/runtime/v2/shim.go
+index fb8025a..af6afed 100644
+--- a/core/runtime/v2/shim.go
++++ b/core/runtime/v2/shim.go
+@@ -138,6 +138,12 @@ func cleanupAfterDeadShim(ctx context.Context, id string, rt *runtime.NSMap[Shim
+ 	ctx, cancel := timeout.WithContext(ctx, cleanupTimeout)
+ 	defer cancel()
+ 
++	if binaryCall.bundle.taskDeleted.Load() {
++		// The shim has deleted its task and was told to end. The task manager
++		// deletes the bundle.
++		return
++	}
++
+ 	log.G(ctx).WithField("id", id).Info("cleaning up after shim disconnected")
+ 	response, err := binaryCall.Delete(ctx)
+ 	if err != nil {
+@@ -564,6 +570,9 @@ func (s *shimTask) delete(ctx context.Context, sandboxed bool, removeTask func(c
+ 	// Don't shutdown sandbox as there may be other containers running.
+ 	// Let controller decide when to shutdown.
+ 	if !sandboxed {
++		if shim, ok := s.ShimInstance.(*shim); ok && shimErr == nil {
++			shim.bundle.taskDeleted.Store(true)
++		}
+ 		if err := s.waitShutdown(ctx); err != nil {
+ 			// FIXME(fuweid):
+ 			//
+diff --git a/pkg/protobuf/compare.go b/pkg/protobuf/compare.go
+deleted file mode 100644
+index 602a4bc..0000000
+--- a/pkg/protobuf/compare.go
++++ /dev/null
+@@ -1,41 +0,0 @@
+-/*
+-   Copyright The containerd Authors.
+-
+-   Licensed under the Apache License, Version 2.0 (the "License");
+-   you may not use this file except in compliance with the License.
+-   You may obtain a copy of the License at
+-
+-       http://www.apache.org/licenses/LICENSE-2.0
+-
+-   Unless required by applicable law or agreed to in writing, software
+-   distributed under the License is distributed on an "AS IS" BASIS,
+-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-   See the License for the specific language governing permissions and
+-   limitations under the License.
+-*/
+-
+-package protobuf
+-
+-import (
+-	"github.com/google/go-cmp/cmp"
+-	"google.golang.org/protobuf/proto"
+-)
+-
+-var Compare = cmp.FilterValues(
+-	func(x, y interface{}) bool {
+-		_, xok := x.(proto.Message)
+-		_, yok := y.(proto.Message)
+-		return xok && yok
+-	},
+-	cmp.Comparer(func(x, y interface{}) bool {
+-		vx, ok := x.(proto.Message)
+-		if !ok {
+-			return false
+-		}
+-		vy, ok := y.(proto.Message)
+-		if !ok {
+-			return false
+-		}
+-		return proto.Equal(vx, vy)
+-	}),
+-)
+diff --git a/pkg/shim/shim.go b/pkg/shim/shim.go
+index cc8da6f..d89f3bc 100644
+--- a/pkg/shim/shim.go
++++ b/pkg/shim/shim.go
+@@ -56,6 +56,8 @@ type StartOpts struct {
+ 	Address      string
+ 	TTRPCAddress string
+ 	Debug        bool
++	// Stay asks for the socket in StayListener instead of a new process.
++	Stay bool
+ }
+ 
+ // BootstrapParams is a JSON payload returned in stdout from shim.Start call.
+@@ -158,8 +160,15 @@ func parseFlags() {
+ 	action = flag.Arg(0)
+ }
+ 
++// StayEnv is set by a containerd that lets the process of the "start" action go
++// on as the server, instead of starting the shim a second time for that.
++const StayEnv = "CONTAINERD_SHIM_STAY"
++
++// StayListener is the socket to serve after a "start" action that stays.
++var StayListener net.Listener
++
+ func setRuntime() {
+-	debug.SetGCPercent(40)
++	debug.SetGCPercent(400)
+ 	go func() {
+ 		for range time.Tick(30 * time.Second) {
+ 			debug.FreeOSMemory()
+@@ -287,6 +296,7 @@ func run(ctx context.Context, manager Manager, config Config) error {
+ 			Debug:        debugFlag,
+ 		}
+ 
++		opts.Stay = os.Getenv(StayEnv) != ""
+ 		params, err := manager.Start(ctx, id, opts)
+ 		if err != nil {
+ 			return err
+@@ -301,7 +311,18 @@ func run(ctx context.Context, manager Manager, config Config) error {
+ 			return err
+ 		}
+ 
+-		return nil
++		if StayListener == nil {
++			return nil
++		}
++		// Go on as the server. containerd reads the parameters until the end of
++		// the pipe, so close it. OpenLog replaces stderr later.
++		if err := detachStdio(); err != nil {
++			return err
++		}
++		os.Unsetenv(StayEnv)
++		os.Setenv("OTEL_SERVICE_NAME", "containerd-shim-"+id)
++		os.Setenv("GOMAXPROCS", "4")
++		runtime.GOMAXPROCS(4)
+ 	}
+ 
+ 	if !config.NoSetupLogger {
+@@ -449,9 +470,11 @@ func serve(ctx context.Context, server *ttrpc.Server, signals chan os.Signal, sh
+ 		return err
+ 	}
+ 
+-	l, err := serveListener(socketFlag, 3)
+-	if err != nil {
+-		return err
++	l := StayListener
++	if l == nil {
++		if l, err = serveListener(socketFlag, 3); err != nil {
++			return err
++		}
+ 	}
+ 	go func() {
+ 		defer l.Close()
+diff --git a/pkg/shim/shim_unix.go b/pkg/shim/shim_unix.go
+index 20dd8a8..a935c93 100644
+--- a/pkg/shim/shim_unix.go
++++ b/pkg/shim/shim_unix.go
+@@ -110,3 +110,18 @@ func handleExitSignals(ctx context.Context, logger *log.Entry, cancel context.Ca
+ func openLog(ctx context.Context, _ string) (io.Writer, error) {
+ 	return fifo.OpenFifoDup2(ctx, "log", unix.O_WRONLY, 0700, int(os.Stderr.Fd()))
+ }
++
++// detachStdio connects stdin, stdout and stderr to /dev/null.
++func detachStdio() error {
++	f, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	for fd := range 3 {
++		if err := unix.Dup2(int(f.Fd()), fd); err != nil {
++			return err
++		}
++	}
++	return nil
++}

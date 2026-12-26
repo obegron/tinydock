@@ -27,6 +27,7 @@ build_kernel() {
         rm "$archive"
         patch -s -d "$KSRC" -p1 <"$TOP/kernel/9p-cache.patch"
         patch -s -d "$KSRC" -p1 <"$TOP/kernel/netfs-append.patch"
+        patch -s -d "$KSRC" -p1 <"$TOP/kernel/cpuset-up.patch"
     fi
     echo ">> configuring kernel"
     make -C "$KSRC" -s allnoconfig
@@ -72,7 +73,7 @@ and Apache-2.0 (Docker Engine, containerd, runc).
 kernel-tinydock.bin
   Linux $KVER, source from
   https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz
-  with kernel/9p-cache.patch and kernel/netfs-append.patch, built with kernel/config-$KVER-tinydock and build.sh from the v$version tag
+  with the patches in kernel/, built with kernel/config-$KVER-tinydock and build.sh from the v$version tag
   of the tinydock repository.
 
 rootfs/
@@ -80,9 +81,11 @@ rootfs/
   tinydock files from rootfs/ in the repository. Package sources:
   https://gitlab.alpinelinux.org/alpine/aports (build recipes) and
   https://distfiles.alpinelinux.org/distfiles/ (upstream source archives).
-  containerd-shim-runc-v2 is built from the containerd source of the same
-  version with rootfs/shim.patch from the tinydock repository, and dockerd from
-  the moby source of the same version with rootfs/dockerd.patch.
+  containerd and containerd-shim-runc-v2 are built from the containerd source of
+  the same version with rootfs/containerd.patch from the tinydock repository, and
+  dockerd from the moby source of the same version with rootfs/dockerd.patch.
+  crun is built from its unchanged source, linked statically with musl, libcap,
+  libseccomp and json-c 0.18.
 
 Written offer: for three years after this release, the maintainer will provide
 the complete corresponding source code for the GPL-licensed software in this

@@ -204,7 +204,7 @@ and Docker snapshots and checks transfers through disposable OCI and S3 servers.
 
 ## Emulator notes
 
-- **Kernel**: Linux 6.18.71 with `kernel/9p-cache.patch`, built for the
+- **Kernel**: Linux 6.18.71 with the patches in `kernel/`, built for the
   emulator (virtio-pci, 9p root, hvc console, no ACPI/SMP/modules). It adds the
   BPF syscall, seccomp, veth, bridge, netfilter and NBD.
 - **No 9p ACLs**: the emulator's 9p server has no xattrs. With

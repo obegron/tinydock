@@ -1,0 +1,23 @@
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -1253,7 +1253,6 @@
+ 
+ config CPUSETS
+ 	bool "Cpuset controller"
+-	depends on SMP
+ 	select UNION_FIND
+ 	help
+ 	  This option will let you create and manage CPUSETs which
+--- a/kernel/cgroup/cpuset.c
++++ b/kernel/cgroup/cpuset.c
+@@ -1161,6 +1161,10 @@
+ 	partition_sched_domains(ndoms, doms, attr);
+ }
+ #else /* !CONFIG_SMP */
++void dl_rebuild_rd_accounting(void)
++{
++}
++
+ void rebuild_sched_domains_locked(void)
+ {
+ }
