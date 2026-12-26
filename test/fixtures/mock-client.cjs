@@ -9,6 +9,7 @@ process.send = (message, ...rest) => {
   if (message.type === "sink-rules-set") main();
   return send(message, ...rest);
 };
+process.env.TINYDOCK_SINK = "1";
 require("../../lib/relay-sink.cjs");
 
 const get = (url, method = "GET", ms = 5000) => new Promise(resolve => {

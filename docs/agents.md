@@ -202,6 +202,8 @@ tinydock sink --json                                           # everything so f
 - `docker pull` still works, because tinydock pulls images on your computer. `apk add` in the machine and `RUN`
   in a Dockerfile get the fake internet. So install what you need first, on a `--disk` that you then start with
   `--network sink`, or in an image.
+- `tinydock network sink` turns it on in a machine that runs, and `tinydock network --clear` off again. Containers
+  from before do not trust its certificates: create them again.
 - A program that expects a certain answer stops at "ok". Give it one, see below. Other protocols are recorded without an answer.
 
 ### Decide how it answers
@@ -222,7 +224,7 @@ with https, and needs no change:
 ```sh
 tinydock --detach --mock mock.json
 tinydock sink --data -- npm test     # what your program really sent, and what it got
-tinydock mock other.json             # other answers from now on. tinydock mock --help has all fields
+tinydock mock other.json             # other answers from now on, in any machine. tinydock mock --help has all fields
 ```
 
 - The first address that fits is used. A list gives its answers in turn, here to see if a program tries again.

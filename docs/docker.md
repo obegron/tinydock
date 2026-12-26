@@ -197,6 +197,8 @@ tinydock --network 'public,192.168.1.20:5432'            # and one computer ther
 tinydock --network 'pypi.org:443,*.pythonhosted.org:443' # only these sites
 ```
 
+- `tinydock network LIST` changes the limits while the VM runs, and cuts open connections that they do not
+  allow. `tinydock network` shows them.
 - `sink` is a [fake internet](agents.md#a-fake-internet), for a single VM. With `--mock FILE`
   [you decide how it answers](agents.md#decide-how-it-answers), alone or beside the real internet.
 - The others work for `tinydock cluster` and for `tinydock snapshot save`, `restore` and `test`, too.

@@ -6,6 +6,7 @@ if (!process.send) process.exit(); // node --test also starts this file by itsel
 let ca;
 const send = process.send.bind(process);
 process.send = (message, ...rest) => { if (message.type === "sink-ready") ca = message.ca; return send(message, ...rest); };
+process.env.TINYDOCK_SINK = "1";
 require("../../lib/relay-sink.cjs");
 
 const get = (options, body) => new Promise(resolve => {

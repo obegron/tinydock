@@ -130,7 +130,12 @@ function background() {
   const some = path.join(home, "some.json");
   fs.writeFileSync(some, JSON.stringify({ "pay.example": "mine" }));
   run("--detach", "--no-docker", "--name", "some", "--dist", args[2], "--mock", some, "--network", "none");
-  try { assert.match(run("exec", "--vm", "some", "wget -T 5 -qO- https://pay.example/x; wget -T 5 -qO- https://other.example/ 2>&1 || echo refused"), /mine.*refused/s); }
+  const both = ["exec", "--vm", "some", "wget -T 5 -qO- https://pay.example/x; wget -T 5 -qO- https://other.example/ 2>&1 || echo refused"];
+  try {
+    assert.match(run(...both), /mine.*refused/s);
+    run("network", "--vm", "some", "sink");
+    assert.match(run(...both), /mine.*ok/s);
+  }
   finally { run("stop", "some"); }
   run("start", "smoke");
   try { run("exec", "test -s /mnt/data/marker"); } finally { run("stop", "smoke"); }

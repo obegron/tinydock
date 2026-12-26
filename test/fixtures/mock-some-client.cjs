@@ -3,10 +3,12 @@ const dgram = require("node:dgram"), http = require("node:http"), net = require(
 
 if (!process.send) process.exit(); // node --test also starts this file by itself
 process.env.TINYDOCK_SINK = "some";
+process.env.EGRESS = "pypi.org";
+process.env.DNS_SERVER_IP = "9.9.9.9";
 const send = process.send.bind(process);
 process.send = (message, ...rest) => { if (message.type === "sink-rules-set") main(); return send(message, ...rest); };
 require("../../lib/relay-sink.cjs");
-const { Egress } = require("rootlessrelay/egress.js");
+const { Egress } = require("rootlessrelay/egress.js"); // as the relay gets it
 
 const question = name => Buffer.from([1, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, ...name.split(".").flatMap(part => [part.length, ...Buffer.from(part)]), 0, 0, 1, 0, 1]);
 const get = (host, port, path, name = host) => new Promise(resolve => {
@@ -35,7 +37,7 @@ async function main() {
     results.mock = await get(address, 80, "/a", "api.example");
     results.missing = await get(address, 80, "/b", "api.example");
     results.literal = await get("203.0.113.7", 80, "/");
-    const egress = new Egress("pypi.org", { dnsServer: "9.9.9.9" });
+    const egress = new Egress();
     results.allows = [egress.allows(address, 443), egress.allows("203.0.113.7", 80), egress.allows("203.0.113.8", 80)];
     results.asks = [egress.query(question("api.example"), "9.9.9.9") === true, egress.query(question("evil.example"), "9.9.9.9") === true, egress.query(question("pypi.org"), "9.9.9.9") === true];
     real.close();
