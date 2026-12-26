@@ -377,6 +377,12 @@ Some things differ from Docker on the host:
   in Compose. It turns off Java's second compiler, which costs more than it gives during
   a start. With `--jit`, Kafka 3.9 started in 57 s instead of 92 s, and Keycloak 26 in
   about 9 minutes instead of 15. A server that runs for long under load is slower with it.
+- **Python starts faster with compiled libraries.** The official `python` images leave
+  Python's own library uncompiled, so each new container compiles what it imports. Add
+  `RUN python -m compileall -q /usr/local/lib/python3.13` to your Dockerfile, after
+  `pip install` and with your image's version. With `--jit`, importing 14 common modules
+  in a new container took 2.3 s instead of 12.2 s. The build step took about a minute,
+  and the image grew from 118 to 136 MB.
 - **Only x86_64 images run.** `--platform linux/arm64` builds fail at the
   first `RUN` step with `exec format error`; the VM has no emulators for
   other architectures.
