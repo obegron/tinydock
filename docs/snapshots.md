@@ -57,7 +57,7 @@ On a laptop with 8 cores, from the command to the first answer:
 
 | | First start | From the snapshot |
 |---|---|---|
-| n8n with PostgreSQL and Redis | 15 min | 2.9 s |
+| n8n with PostgreSQL and Redis | 10 min | 2.9 s |
 | Elasticsearch 9.2 | 14 min | 2.7 s |
 | WordPress with MySQL 8.4 | 3 min | 6.1 s |
 
