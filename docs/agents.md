@@ -31,6 +31,9 @@ Docker are needed on your computer.
 | Change how its kernel starts | `--kernel-args "mem=256M"` |
 | Undo everything, also changes to the system | `tinydock checkpoint` and `tinydock reset` |
 
+`strace`, `tcpdump`, `iptables` and BusyBox are there from the start. `apk add` brings the rest, such as
+`gdb` or `python3`.
+
 So it is also the place for what a container cannot do or should not: an installer that wants root,
 firewall rules, a full disk, little memory, or a kernel setting that may not start.
 
@@ -183,6 +186,9 @@ tinydock exec "strace -f -e trace=execve,connect sh /root/install.sh"
 
 - `find` lists the files that are new or have changed. `/.td` and `/.fscmd` belong to tinydock.
   Do not use `find -xdev`: with `--disk`, folders such as `/etc` and `/opt` are mounts of their own.
+- A program can notice `strace`, `gdb` or `tcpdump` in the VM and behave itself meanwhile. It cannot
+  notice `tinydock capture`. So run it once with nothing else in the VM, and compare:
+  `tinydock capture --data -w run1.pcap -- tinydock exec "sh /root/install.sh"`.
 - cron does not run until you start it with `crond`. For a job that comes later, set the clock with
   `date -s`. The VM corrects it after at most two minutes.
 - Names are looked up by the DNS server of your computer. `--dns 1.1.1.1` uses another one.
