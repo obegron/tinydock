@@ -84,6 +84,20 @@ There is one checkpoint at a time, in the memory of your computer beside `--mem`
 when the VM has read a lot. For states to keep, or several at
 once, see [snapshots](snapshots.md).
 
+## Make things go wrong
+
+```sh
+tinydock exec "mount -t tmpfs -o size=30m full /opt"                 # only 30 MB of space in /opt
+tinydock exec "iptables -I OUTPUT -o eth0 ! -d 10.0.2.2 -j REJECT"   # no network, but exec still works
+tinydock exec "date -s '2027-01-01'"                                 # another day, for up to two minutes
+tinydock --detach --no-docker --mem 128m                             # little memory, from the start
+tinydock reset                                                       # everything as before
+```
+
+The network line is for the machine itself. For containers: `docker network disconnect bridge web`.
+Something that takes long can run on without you:
+`tinydock exec "nohup sh /root/test.sh >/root/test.log 2>&1 &"`, and later `tinydock exec "tail /root/test.log"`.
+
 ## Look inside
 
 | To know | Use |

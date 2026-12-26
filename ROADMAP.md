@@ -33,9 +33,11 @@ says what seems most useful now; nothing here is a promise.
 
 ## Later
 
+- **What changed since the checkpoint:** files, packages and firewall rules in one list. Several agents
+  that tried tinydock asked for it.
+- **Change `--network` while a VM runs**, and `sink` for clusters.
 - **Kubernetes:** images from `docker build` without a registry, HTTPS for
   Ingress, and trying common Helm charts.
-- **Publish on npm.**
 - **MariaDB 11.4 and newer.** Its start script waits about 30 s for a server that makes a
   large key first. That is often too short; the [Docker guide](docs/docker.md#compose-builds-and-what-differs) has a way around it.
 - **Finer sleeps.** A program in the VM that sleeps for 1 ms waits up to 10 ms.
