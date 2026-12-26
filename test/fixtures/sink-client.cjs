@@ -38,6 +38,10 @@ const ask = (name, server = "8.8.8.8") => new Promise(resolve => {
   results.raw = await raw(9999, "hello ", "raw\n");
   results.pieces = await raw(80, "GE", "T / HT", "TP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
   results.silent = await raw(22);
+  results.slow = await new Promise(resolve => {
+    const socket = net.connect({ host: "203.0.113.9", port: 81 }, () => setTimeout(() => socket.write("GET /slow HTTP/1.1\r\nHost: y\r\nConnection: close\r\n\r\n"), 1300));
+    socket.once("data", data => resolve(data.toString("latin1", 0, 15)));
+  });
   results.mail = await raw(25, "EHLO me\r\nMAIL FROM:<a@b>\r\nDATA\r\nSubject: hi\r\n.\r\nQUIT\r\n");
   results.local = await get({ host: "127.0.0.1", port: 1, path: "/host" }); // not a service of this computer
   const udp = dgram.createSocket("udp4");
