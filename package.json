@@ -39,6 +39,7 @@
   "files": [
     "bin/",
     "lib/",
+    "skills/",
     "ROADMAP.md",
     "docs/*.md",
     "!docs/effect-postgres.md",

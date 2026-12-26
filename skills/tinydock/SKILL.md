@@ -1,0 +1,27 @@
+---
+name: tinydock
+description: A whole Linux computer to experiment on, with root, its own kernel and Docker, on any computer with Node.js. Needs no Docker, admin rights or virtualization there. Use it when Docker is missing or not allowed; to run Testcontainers, Compose or Kubernetes; to run, install or examine something risky or unknown; to reproduce a fault on another Linux, with little memory, a full disk, no internet or other kernel settings; to try something destructive again and again from the same state; or to see from outside what a program does, such as its network packets, files and system calls.
+---
+
+# tinydock
+
+`tinydock guide` prints the guide for the installed version. Read it before the first use, and
+`tinydock --help` for the options. If the command is missing, `npx tinydock` runs it without
+installing (Node.js 22.15 or newer; the first start downloads about 62 MB).
+
+You get a complete computer, not a container: root, its own kernel, network, disk and clock.
+Docker is one program on it, and `--no-docker` leaves it out.
+
+```sh
+eval "$(tinydock --detach --name lab --network public)"  # ready in about 15 s, sets DOCKER_HOST
+tinydock exec "uname -a"            # any command, as root on the machine
+tinydock checkpoint                 # then try anything. tinydock reset goes back in 0.2 s
+tinydock trace web --errors -- curl -s localhost:8080    # why it fails: files, connections
+tinydock capture port 443 -- docker exec web ./sync      # its packets, taken outside the machine
+tinydock stop lab
+```
+
+- It is an emulator: work that computes a lot is many times slower than on the computer itself. Where
+  a normal Docker is at hand and the task is ordinary, that is faster.
+- In a new shell, `eval "$(tinydock env lab)"` sets `DOCKER_HOST` again.
+- The machine sees folders of this computer only with `--share DIR`.

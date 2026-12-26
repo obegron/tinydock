@@ -6,7 +6,15 @@ computer changes, except in a folder that you share.
 
 The same tools help people who want to know what a container is doing.
 
-`tinydock guide` prints this page.
+`tinydock guide` prints this page. An agent has to know that tinydock is there. For those that read
+skills, such as Claude Code, this puts one into your project:
+
+```sh
+mkdir -p .claude/skills/tinydock && tinydock guide --skill > .claude/skills/tinydock/SKILL.md
+```
+
+For others, a line in `AGENTS.md` is enough: "To run containers, or to try anything as root on a Linux
+computer of its own, use tinydock. Read `tinydock guide` first."
 
 ## What you have
 

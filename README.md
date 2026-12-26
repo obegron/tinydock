@@ -150,7 +150,8 @@ The containers need no preparation. `--json` gives data instead of text. Without
 `net` go on until Ctrl-C.
 `--network public` keeps the machine out of your local network, and `--network 'pypi.org:443,*.example.com:443'`
 opens only these sites. `tinydock guide` prints
-the [guide for agents](docs/agents.md).
+the [guide for agents](docs/agents.md), and `tinydock guide --skill` a small skill that tells them when
+to use it.
 
 ## Kubernetes and clusters
 

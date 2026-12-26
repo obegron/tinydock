@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import { decoder, ownPacket, packetFilter, packetJson, packetText, payloadText, pcapHeader, pcapReader, pcapRecord } from "../lib/capture.mjs";
 
@@ -64,4 +65,12 @@ test("tinydock's own connections are recognized", () => {
   assert.equal(ownPacket(frame({ from: "10.0.2.2", to: "10.0.2.15", port: 8080 }), ports), false);
   assert.equal(ownPacket(frame({ port: 2375 }), ports), false);
   assert.equal(ownPacket(Buffer.alloc(20), ports), false);
+});
+
+test("the skill has a name and a description that agents accept", () => {
+  const [, head, body] = /^---\n([^]*?)\n---\n([^]*)$/.exec(fs.readFileSync(new URL("../skills/tinydock/SKILL.md", import.meta.url), "utf8"));
+  const [name, description] = head.split("\n");
+  assert.equal(name, "name: tinydock");
+  assert.match(description, /^description: [^:]{100,1024}$/); // a colon would need quotes in YAML
+  assert.match(body, /tinydock guide/);
 });
