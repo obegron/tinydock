@@ -109,7 +109,7 @@ Something that takes long can run on without you:
 | Where its time goes | `tinydock trace web --count --seconds 5` |
 | Whom it contacts, and what was refused | `tinydock net web --seconds 10`, `--json` for one object per line |
 | Every packet, and what it carries | `tinydock capture tcp port 5432 --data`, `-w FILE` for Wireshark |
-| What has changed since the checkpoint: files, packages, firewall, ports | `tinydock diff` |
+| What has changed since the checkpoint: files, packages, firewall, ports, processes | `tinydock diff`. What a second run of a script changes: `tinydock diff --mark` before it |
 | How a program behaves when a service answers, fails or is slow | `--mock FILE` at the start, `tinydock mock` later |
 | Real answers of a service, to use again without it | `tinydock record FILE -- COMMAND`, then `tinydock mock FILE` |
 | What a program would send, without letting it out | `--network sink` at the start, then `tinydock sink --data` |
@@ -200,7 +200,8 @@ tinydock sink --json                                           # everything so f
 - Use it for programs that you do not trust, and to test your own without sending real mail or payments.
 - Encrypted requests are readable, because the machine and new containers trust the certificates of the sink.
   A program with its own list of certificates, such as Java, hangs up instead, and you see that.
-- `docker pull` still works, because tinydock pulls images on your computer. `apk add` in the machine and `RUN`
+- `docker pull` on your computer still works, also with `--network none`, because tinydock pulls there. `docker pull`
+  through `tinydock exec` does not, as it runs in the machine. `apk add` in the machine and `RUN`
   in a Dockerfile get the fake internet. So install what you need first, on a `--disk` that you then start with
   `--network sink`, or in an image.
 - `tinydock network sink` turns it on in a machine that runs, and `tinydock network --clear` off again. Containers
@@ -229,6 +230,10 @@ tinydock mock other.json             # other answers from now on, in any machine
 ```
 
 - The first address that fits is used. A list gives its answers in turn, here to see if a program tries again.
+- A payment service often promises the same answer for the same key: `{ "status": 201, "same": "Idempotency-Key" }`.
+  With `"match": "order-7"`, an answer is only for requests with this text in them. So one file holds many cases.
+- `tinydock sink` says when a program hung up before an answer, and after how long. The first request of a program is
+  slow here. If it gives up after a few seconds, send one request before the test.
 - `tinydock reset` also starts these lists again, so each test sees the same.
 - For the real internet beside your answers, add another `--network`: `tinydock --mock mock.json --network public`.
   Then only the hosts in the file end here. Nothing that is sent to them leaves, also not to a path without an

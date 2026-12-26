@@ -12,14 +12,14 @@ process.send = (message, ...rest) => {
 process.env.TINYDOCK_SINK = "1";
 require("../../lib/relay-sink.cjs");
 
-const get = (url, method = "GET", ms = 5000) => new Promise(resolve => {
+const get = (url, method = "GET", ms = 5000, { headers, body } = {}) => new Promise(resolve => {
   const { protocol, hostname, port, pathname, search } = new URL(url), tls = protocol === "https:";
-  const req = (tls ? https : http).request({ agent: false, host: "203.0.113.9", port: Number(port) || (tls ? 443 : 80), servername: hostname, ca, method, path: pathname + search, headers: { Host: hostname + (port && `:${port}`) } }, res => {
+  const req = (tls ? https : http).request({ agent: false, host: "203.0.113.9", port: Number(port) || (tls ? 443 : 80), servername: hostname, ca, method, path: pathname + search, headers: { Host: hostname + (port && `:${port}`), ...headers } }, res => {
     let text = "";
     res.on("data", data => { text += data; }).on("end", () => { clearTimeout(timer); resolve(`${res.statusCode} ${res.headers["content-type"] ?? "-"} ${res.headers["x-a"] ?? "-"} ${text}`); });
   }).on("error", error => { clearTimeout(timer); resolve(error.code); });
   const timer = setTimeout(() => { resolve("no answer"); req.destroy(); }, ms);
-  req.end();
+  req.end(body);
 });
 
 async function main() {
@@ -37,5 +37,9 @@ async function main() {
   results.hang = await get("https://hang.example.com/", "GET", 400);
   results.port = await get("http://ports.example.com:8080/x");
   results.wrongPort = await get("http://ports.example.com/x");
+  const pay = [];
+  for (const [key, body] of [["a"], ["a"], ["a"], ["b"], ["c", "order-9"], ["d", "order-1"]]) pay.push((await get("https://pay.example.com/", "POST", 5000, { headers: { "Idempotency-Key": key }, body })).replace(/ \S+( charset=utf-8)? -/, "").trim());
+  results.keys = pay.join(" ");
+  results.gone = await get("https://slow.example.com/any", "GET", 100);
   setTimeout(() => send({ results }, () => process.exit()), 200);
 }

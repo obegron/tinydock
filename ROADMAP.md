@@ -33,6 +33,7 @@ says what seems most useful now; nothing here is a promise.
 
 ## Later
 
+- **Several checkpoints with names**, to go back to and to compare with.
 - **`--network sink` and `tinydock network` for clusters.**
 - **Kubernetes:** images from `docker build` without a registry, HTTPS for
   Ingress, and trying common Helm charts.

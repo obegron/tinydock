@@ -1,6 +1,6 @@
 ---
 name: tinydock
-description: A whole Linux computer to experiment on, with root, its own kernel and Docker, on any computer with Node.js. Needs no Docker, admin rights or virtualization there. Use it when Docker is missing or not allowed; to run Testcontainers, Compose or Kubernetes; to run, install or examine something risky or unknown; to reproduce a fault on another Linux, with little memory, a full disk, no internet or other kernel settings; to try something destructive again and again from the same state; or to see from outside what a program does, such as its network packets, files and system calls, also on a fake internet that lets nothing out.
+description: A whole Linux computer to experiment on, with root, its own kernel and Docker, on any computer with Node.js. Needs no Docker, admin rights or virtualization there. Use it when Docker is missing or not allowed; to run Testcontainers, Compose or Kubernetes; to run, install or examine something risky or unknown; to reproduce a fault on another Linux, with little memory, a full disk, no internet or other kernel settings; to try something destructive again and again from the same state; to test how a program behaves when a web service answers, fails or is slow; to find out what a script changes on a system; or to see from outside what a program does, such as its network packets, files and system calls, also on a fake internet that lets nothing out.
 ---
 
 # tinydock

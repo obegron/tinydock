@@ -19,7 +19,7 @@ test("the sink answers and records every connection, and none leaves the process
   assert.deepEqual(of("dns").map(({ host, address, query }) => `${host} ${address} ${query}`), ["api.example.com 8.8.8.8 A", "api.example.com 1.1.1.1 A"]);
   assert.deepEqual(of("http").map(({ method, host, port, path, bytes }) => `${method} ${host}:${port}${path} ${bytes}`), ["GET api.example.com:80/a?b=1 0", "POST 203.0.113.9:8080/up 300000", "GET x:80/ 0", "GET y:81/slow 0", "GET 127.0.0.1:1/host 0"]);
   assert.deepEqual(of("https").map(({ host, path, data }) => `${host}${path} ${data}`), ["api.example.com/secret token=1", "203.0.113.9/ undefined"]);
-  assert.deepEqual(of("tls").map(({ host, note }) => `${host} ${note}`), ["api.example.com hangs up, perhaps because it does not trust the certificate of the sink"]);
+  assert.deepEqual(of("tls").map(({ host, note }) => `${host} ${note}`), ["api.example.com hangs up before it is encrypted: it does not trust the certificate of the sink, or ran out of time"]);
   assert.deepEqual(of("tcp").map(({ port, data, note }) => `${port} ${data ?? note}`), ["9999 hello raw\n", "22 sends nothing"]);
   assert.deepEqual(of("udp").map(({ address, port, data }) => `${address}:${port} ${data}`), ["192.0.2.10:5514 one two"]);
   assert.match(of("smtp")[0].data, /Subject: hi/);

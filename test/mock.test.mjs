@@ -22,6 +22,7 @@ test("the fake internet gives the answers of a file", { timeout: 20000 }, async 
     "down.example.com": { fail: "reset" },
     "hang.example.com": { fail: "hang" },
     "ports.example.com:8080/x": { status: 204 },
+    "pay.example.com": [{ status: 503, same: "Idempotency-Key" }, { status: 201, text: "ch_1", delay: "100ms" }, { status: 201, text: "ch_2" }, { match: "order-9", status: 402 }],
     "*": { status: 404, json: { error: "none" } },
   });
   const child = fork(new URL("./fixtures/mock-client.cjs", import.meta.url), { execArgv: [] });
@@ -35,18 +36,23 @@ test("the fake internet gives the answers of a file", { timeout: 20000 }, async 
   });
   const { slowMs, ...rest } = results;
   assert.deepEqual(rest, { users: "200 application/json 1, 2 [1]", other: '404 application/json - {"error":"none"}', plain: '404 application/json - {"error":"none"}', first: "503 - - ", second: '201 application/json - {"paid":true}', third: '201 application/json - {"paid":true}',
-    query: "200 text/plain; charset=utf-8 - found", all: "200 text/plain; charset=utf-8 - all", slow: "200 text/plain; charset=utf-8 - at last", down: "ECONNRESET", hang: "no answer", port: "204 - - ", wrongPort: '404 application/json - {"error":"none"}' });
+    query: "200 text/plain; charset=utf-8 - found", all: "200 text/plain; charset=utf-8 - all", slow: "200 text/plain; charset=utf-8 - at last", down: "ECONNRESET", hang: "no answer", port: "204 - - ", keys: "503 201 ch_1 201 ch_1 201 ch_2 402 201 ch_2", gone: "no answer", wrongPort: '404 application/json - {"error":"none"}' });
   assert.ok(slowMs >= 290, `${slowMs} ms`);
   const [users] = entries.values();
   assert.equal(users.mock, "GET https://api.example.com/users/*");
   assert.equal(users.status, 200);
+  const pay = [...entries.values()].filter(({ host }) => host === "pay.example.com");
+  assert.deepEqual(pay.map(({ status, again }) => `${status}${again ? " again" : ""}`), ["503", "201", "201 again", "201", "402", "201"]);
+  const last = [...entries.values()].filter(({ host }) => host === "slow.example.com").at(-1);
+  assert.match(last.note, /^hangs up after 0\.\d s, before an answer$/);
+  assert.equal(last.status, undefined);
 });
 
 test("mistakes in the file are said with their address", () => {
   assert.throws(() => read("{"), /is not valid JSON/);
   assert.throws(() => read([]), /must be an object/);
   for (const [value, message] of [[{ stauts: 1 }, /"a\.example" has stauts, which is none of .*Did you mean status/], [{ status: 99 }, /200 to 599/], [{ json: 1, text: "" }, /only one of/], [{ delay: "soon" }, /500ms/], [{ fail: "x" }, /"reset"/],
-    [{ headers: { "a b": "1" } }, /header a b/], [{ file: "none.json" }, /cannot read none\.json: ENOENT/], [[], /has no answer/], [5, /needs an answer/]]) assert.throws(() => read({ "a.example": value }), message);
+    [{ headers: { "a b": "1" } }, /header a b/], [{ file: "none.json" }, /cannot read none\.json: ENOENT/], [[], /has no answer/], [5, /needs an answer/], [{ match: "" }, /text in the request/], [{ same: "a b" }, /name of a header/]]) assert.throws(() => read({ "a.example": value }), message);
   assert.throws(() => read({ "get a b c": {} }), /is not an address/);
   assert.throws(() => readMocks(path.join(folder, "gone.json")), /cannot read .*ENOENT/);
   assert.equal(mocksText(read({ "a.example": [{ status: 500 }, { delay: "2s" }, { fail: "hang" }] })), "a.example  500, then after 2 s 200, then no answer");

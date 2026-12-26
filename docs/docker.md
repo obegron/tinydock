@@ -204,7 +204,8 @@ tinydock --network 'pypi.org:443,*.pythonhosted.org:443' # only these sites
 - The others work for `tinydock cluster` and for `tinydock snapshot save`, `restore` and `test`, too.
 - The limits hold for the VM and all its containers, also those with `--privileged`.
   Published ports and traffic between containers work as before.
-- `docker pull` still works, because tinydock pulls images on this computer. `RUN` in a
+- `docker pull` on this computer still works, because tinydock pulls images there, but not through
+  `tinydock exec`, which runs it in the VM. `RUN` in a
   Dockerfile runs in the VM, so it needs a rule.
 - Names that are not allowed do not exist. An allowed name opens the addresses that DNS
   gives for it, so other sites at the same address, such as a shared CDN, are open as well.
