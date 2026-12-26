@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.24.0, and ideas for what comes next. What each
+Where tinydock stands after v0.25.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -13,7 +13,8 @@ says what seems most useful now; nothing here is a promise.
   both sleep when you stop them and wake up in seconds, and you can start
   [copies](docs/cluster.md#start-an-app-once-and-use-copies-of-it) of what runs in them
 - [Checkpoints](docs/snapshots.md#go-back-to-a-checkpoint): go back to an earlier state of the running VM in about 0.2 s
-- A [Linux machine](docs/linux-vm.md) with shells and commands from outside, and [tools to look into it](docs/agents.md)
+- A [Linux machine](docs/linux-vm.md) with shells and commands from outside, and [tools to look into it](docs/agents.md),
+  also from outside: its packets, and what its kernel says while it starts
 - [Limits on what containers can reach](docs/docker.md#limit-the-network), such as only some sites
 - Effect's 256 PostgreSQL tests in about 42 s on a laptop with 8 cores
 

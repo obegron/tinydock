@@ -102,7 +102,14 @@ function background() {
     const code = 'setTimeout(() => process.exit(0), 1500)';
     assert.match(run("trace", "--pid", pid, "--errors", "--", process.execPath, "-e", code), /open\("\/mnt\/data\/asked".* ENOENT/);
     run("exec", "kill " + pid);
+    // Packets are seen from outside, with what a filter lets through.
+    const packets = run("capture", "--json", "icmp", "-c", "2", "--", process.execPath, "bin/tinydock.mjs", "exec", "ping -c1 10.0.2.2").trim().split("\n").map(JSON.parse);
+    assert.deepEqual(packets.map(({ info }) => info), ["ping", "ping answer"]);
   } finally { run("stop", "smoke"); }
+  // A kernel that cannot start says why, from outside.
+  const broken = spawnSync(process.execPath, ["bin/tinydock.mjs", "--no-docker", "--boot-log", "--kernel-args", "root=nothing rootfstype=ext4", "--", process.execPath, "-v"], { env, encoding: "utf8", timeout: 60000 });
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /Linux version [^]*the kernel stopped: VFS: Unable to mount root/);
   run("start", "smoke");
   try { run("exec", "test -s /mnt/data/marker"); } finally { run("stop", "smoke"); }
   assert.deepEqual(JSON.parse(run("list", "--json")), []);

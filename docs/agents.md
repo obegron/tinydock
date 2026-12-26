@@ -1,12 +1,30 @@
 # A sandbox that an agent can use
 
-Most sandboxes hold an agent in. tinydock gives it a machine: a real Linux computer with
-Docker where it is root, can install, break and watch anything, and go back in a fraction of
-a second. Nothing on your computer changes, except in a folder that you share.
+Most sandboxes hold an agent in. tinydock gives it a lab: a whole Linux computer to install on,
+break, watch from inside and outside, and take back in a fraction of a second. Nothing on your
+computer changes, except in a folder that you share.
 
 The same tools help people who want to know what a container is doing.
 
 `tinydock guide` prints this page.
+
+## What you have
+
+A complete computer, not a container. It has its own Linux kernel, processes, network, disk and
+clock, and you are root on all of it. Docker is one program that runs there. No admin rights and no
+Docker are needed on your computer.
+
+| You want to | Use |
+|---|---|
+| Run containers | `docker`, which reaches the machine through `DOCKER_HOST` |
+| Do anything else on the machine, as root | `tinydock exec "COMMAND"`: `apk add`, `sysctl`, `ip`, `iptables`, `mount`, `dmesg` |
+| Have only a Linux machine | `tinydock --no-docker`, ready after 3 seconds |
+| Look at it from outside, whatever runs in it | `tinydock capture` for its network, `--boot-log` for its kernel |
+| Change how its kernel starts | `--kernel-args "mem=256M"` |
+| Undo everything, also changes to the system | `tinydock checkpoint` and `tinydock reset` |
+
+So it is also the place for what a container cannot do or should not: an installer that wants root,
+firewall rules, a full disk, little memory, or a kernel setting that may not start.
 
 ## Start
 
@@ -65,6 +83,8 @@ once, see [snapshots](snapshots.md).
 | Why it fails when it starts | `tinydock trace web --errors --restart --seconds 10` |
 | Where its time goes | `tinydock trace web --count --seconds 5` |
 | Whom it contacts, and what was refused | `tinydock net web --seconds 10`, `--json` for one object per line |
+| Every packet, and what it carries | `tinydock capture tcp port 5432 --data`, `-w FILE` for Wireshark |
+| Why the VM does not start | `tinydock --boot-log` |
 | Anything else, as root in the VM | `tinydock exec "dmesg \| tail"` |
 
 The containers need no preparation and no tools of their own, so this works with images that
@@ -103,6 +123,43 @@ In a machine without Docker, use `tinydock trace --pid PID` with a number from `
 A program that already waits when `trace` starts is in its first lines, with what it waits for
 in the kernel: `do_epoll_wait` waits for a connection or data, `futex` for another thread, and
 `hrtimer_nanosleep` sleeps.
+
+## Watch the network from outside
+
+`tinydock capture` takes the packets where the machine's network card ends, outside of it. Nothing
+has to run or change in the VM, and root in the VM can neither see nor stop it. It understands the
+usual filters of tcpdump:
+
+```sh
+tinydock capture port 53 or host example.com -- docker exec web wget -qO- https://example.com
+tinydock capture --data tcp port 8080 -- curl -s localhost:8080/orders
+tinydock capture -w traffic.pcap -- npm test       # for Wireshark, or tcpdump -r
+tinydock --detach --capture all.pcap               # from the first packet at the start
+```
+
+```
+15:44:10.946  udp    VM:47796 > 192.168.0.27:53  52 bytes  asks for example.com A
+15:44:10.959  tcp    VM:55144 > example.com:443 (104.20.23.154)  SYN
+15:44:11.016  tcp    VM:55144 > example.com:443 (104.20.23.154)  ACK  1460 bytes  TLS for example.com
+```
+
+- A published port has its number on your computer: 8080 for `-p 8080:80`.
+- Packets between containers of one VM do not leave it. `tinydock net` shows those connections.
+- What TLS encrypts stays encrypted.
+- With `--data` or `-w`, passwords and keys that are sent unencrypted are in the output.
+
+## Change how the kernel starts
+
+```sh
+tinydock --no-docker --kernel-args "mem=256M" -- tinydock exec "free -m"
+tinydock --no-docker --boot-log --kernel-args "root=/dev/sda1"
+```
+
+`--kernel-args` adds settings after those of tinydock, and the last one counts. `--boot-log` shows
+every message of the kernel from its first line on. It comes over a serial port, so it also shows why
+a kernel stops before it has a console, a disk or a network. If it gives up, tinydock ends with
+the reason and exit code 1. Later messages: `tinydock exec dmesg`. The kernel is Linux 6.18, without
+loadable modules and ftrace. `tinydock exec "zcat /proc/config.gz"` lists what it has.
 
 ## Examine a program that you do not trust
 

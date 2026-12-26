@@ -132,13 +132,16 @@ cat data.csv | tinydock exec "sort | uniq -c" > out    # one command
 
 ## A sandbox that an agent can use
 
-Most sandboxes hold an agent in. This one is a machine for it: root, with Docker, where it can
-try anything, see what happens, and go back.
+Most sandboxes hold an agent in. This one is a lab for it: a whole computer with its own Linux
+kernel, where it is root, with or without Docker. It can try anything, watch it from inside and
+outside, and go back.
 
 ```sh
 tinydock inspect                  # what runs, what is busy, what looks wrong
 tinydock trace web --errors -- curl localhost:8080   # why this fails: missing files, refused connections
 tinydock net web --seconds 5      # whom it contacts, and what was blocked
+tinydock capture port 5432 --data # every packet, taken outside the machine
+tinydock exec "sysctl -a"          # anything else, as root on the machine
 tinydock pause                    # stop everything, with its clock, and think
 tinydock checkpoint               # before the risky step. tinydock reset goes back
 ```
