@@ -29,16 +29,17 @@ test("Windows paths are translated with their drive letter", () => {
   ["/mnt/host/conf:/etc/app:rw", "/mnt/host/x:/x", "D:\\other:/y", "/mnt/host:/src", "data:/data", "/var/run/docker.sock:/s", "/mnt/host/a/b"]);
 });
 
-test("a folder that the VM cannot see is reported once", { skip: process.platform === "win32" }, t => {
+test("a folder that the VM cannot see is refused", { skip: process.platform === "win32" }, t => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), ".td-paths-")));
   t.after(() => fs.rmSync(dir, { recursive: true }));
   fs.mkdirSync(path.join(dir, "real"));
   fs.symlinkSync(path.join(dir, "real"), path.join(dir, "link"));
-  const warnings = [], mapMounts = hostPaths(path.join(dir, "link"), { warn: message => warnings.push(message) });
+  const mapMounts = hostPaths(path.join(dir, "link"));
   assert.deepEqual(map(mapMounts, [`${dir}/link/a:/a`, `${dir}/real/a:/b`]), ["/mnt/host/a:/a", "/mnt/host/a:/b"]);
-  for (let i = 0; i < 2; i++) map(mapMounts, [`${dir}:/x`, "/etc/hosts:/h", "/missing:/m", "/var/run/docker.sock:/s"]);
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /--share/);
+  const mount = (...Binds) => mapMounts({ HostConfig: { Binds } });
+  assert.equal(mount("/etc/hosts:/h", "/missing:/m", "/var/run/docker.sock:/s", `${dir}/link/a:/a`), undefined);
+  assert.match(mount("data:/d", `${dir}:/x`), /cannot see it\. Only .*link is shared: start tinydock with --share/);
+  assert.match(hostPaths()({ HostConfig: { Mounts: [{ Type: "bind", Source: dir }] } }), /Nothing is shared yet/);
 });
 
 test("Docker's socket is the one in the VM, also when the shared folder contains one", () => {

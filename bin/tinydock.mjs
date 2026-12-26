@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { checkpoints, forgetClosed } from "../lib/checkpoints.mjs";
 import { Relay, networkRules } from "../lib/relay.mjs";
 import { chooseDiskDriver, prepareDisk, lockDisk } from "../lib/disk.mjs";
+import { openWarning } from "../lib/api-guard.mjs";
 import { hostPaths } from "../lib/host-paths.mjs";
 import { VM } from "../lib/vm.mjs";
 import { startDockerProxy } from "../lib/docker-proxy.mjs";
@@ -196,6 +197,8 @@ if (mem > hostMem) {
 }
 if (mem > freeMem) say(`warning: --mem ${mem}, but only ${freeMem} MiB of RAM is available on this computer`);
 
+const openly = !opt["no-docker"] && openWarning(opt["docker-host"]);
+if (openly) say(openly);
 // Check now instead of after the boot.
 const dockerPort = Number(opt["docker-port"]);
 if (!opt["no-docker"]) {
@@ -388,7 +391,7 @@ async function onReady(info) {
         listenPort: dockerPort, listenHost: opt["docker-host"], upstreamPort, vm,
         fastPullEnabled: !opt["no-fast-pull"], cacheDir, log,
         checkPorts: async id => autoforward?.portProblem(id),
-        mapMounts: hostPaths(shareDir, { warn: say }),
+        mapMounts: hostPaths(shareDir),
         checkpoints: checkpoints({ vm, relay, ip: info.ip, disk, forwards: () => autoforward }),
       });
     } catch (e) {
