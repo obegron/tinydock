@@ -84,13 +84,13 @@ long-running reliability, concurrent clone safety or remote throughput.
 
 ## Reproduce
 
-Use the same Node build and TD_DIST for capture and restore. Keep trusted
+Use the same Node build and TINYDOCK_DIST for capture and restore. Keep trusted
 disposable captures in a private directory. The benchmark reads format 3
 directories in argument order. It rejects duplicate logical IDs and emits
 JSON including per-capture incremental bytes and counts for both streams.
 
 ```sh
-export TD_DIST="$HOME/.cache/tinydock/dist/0.1.1"
+export TINYDOCK_DIST="$HOME/.cache/tinydock/dist/0.1.1"
 work=$(mktemp -d)
 for i in 1 2 3; do
   node tools/snapshot.mjs save "$work/alpine$i" --exec 'echo fixture >/tmp/marker'
@@ -363,7 +363,7 @@ It needs no registry. The Docker mode creates a disposable container on
 the configured Docker daemon, so use a local development daemon.
 
 ```sh
-export TD_DIST="$PWD/dist"
+export TINYDOCK_DIST="$PWD/dist"
 work=$(mktemp -d)
 node tools/http-startup.mjs save "$work/http"
 node tools/http-startup.mjs docker
@@ -1331,7 +1331,7 @@ probe uses the forwarded port and doesn't invoke the guest Docker CLI.
 #### Reclaim under guest memory pressure (2026-12-20)
 
 Run `node tools/bochs-cache.mjs` with the rebuilt 9p guest image. Set
-`TD_DIST` to choose another image. The probe creates a temporary 256 MiB
+`TINYDOCK_DIST` to choose another image. The probe creates a temporary 256 MiB
 Alpine VM without a Docker daemon, warms the Docker CLI, saves and restores,
 then fills a separate guest tmpfs. The last allocation depends on available
 guest memory. It releases both allocations before launching the CLI again.

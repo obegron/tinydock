@@ -58,7 +58,7 @@ checks Docker's live port list and waits two seconds before capture.
 This one-time delay reduced first-query latency in the local comparison.
 See the [guest command benchmarks](../../docs/snapshot-benchmarks.md#guest-command-dispatch).
 
-The builder uses the checkout's `dist/` unless you set `TD_DIST`. Append file stems such as
+The builder uses the checkout's `dist/` unless you set `TINYDOCK_DIST`. Append file stems such as
 `PgMigrator StartupParameters` to either run command for a smaller sample.
 Keep the snapshot in a private location and delete the disposable archive
 and guest when finished. The snapshot contains credentials and memory.
@@ -107,7 +107,7 @@ up to four full VMs at once. Allow memory for the Vitest processes and
 relays as well as the guests. Use a new output directory for each run.
 
 ```bash
-TD_DIST="$td/dist" node "$td/tools/effect-pg/concurrent.mjs" "$work/ready" "$work/concurrent"
+TINYDOCK_DIST="$td/dist" node "$td/tools/effect-pg/concurrent.mjs" "$work/ready" "$work/concurrent"
 ```
 
 Six rounds run all permutations of one, two and four simultaneous
@@ -136,7 +136,7 @@ Run from the same disposable Effect checkout. The probe uses its
 credentials. Run one VM at a time. Each process restores a new VM.
 
 ```bash
-export TD_DIST="$td/dist"
+export TINYDOCK_DIST="$td/dist"
 for order in 'default ack off' 'off ack default' 'ack default off' \
              'off default ack' 'default off ack' 'ack off default'; do
   for mode in $order; do

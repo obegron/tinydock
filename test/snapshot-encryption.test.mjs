@@ -122,7 +122,7 @@ test("cancellation cleans up both directions", async t => {
 test("CLI requires explicit key files and never silently falls back to plaintext", async t => {
   const { root, source, dest, m } = await fixture(t);
   const cli = (...args) => execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
-    { encoding: "utf8", stdio: "pipe", env: { ...process.env, TD_DIST: "/missing" } });
+    { encoding: "utf8", stdio: "pipe", env: { ...process.env, TINYDOCK_DIST: "/missing" } });
   const key = root + "/cli-key";
   assert.equal(cli("keygen", key), "");
   assert.throws(() => cli("encrypt", source, dest), /--key-file/);

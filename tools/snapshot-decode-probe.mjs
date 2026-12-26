@@ -15,7 +15,7 @@ const [dir, pin] = positionals;
 if (!dir || positionals.length > 2) {
   throw new Error("Usage: node tools/snapshot-decode-probe.mjs [--verify-heap] DIR [PACK_DIGEST]");
 }
-const expected = compatibility(path.resolve(process.env.TD_DIST || "dist"));
+const expected = compatibility(path.resolve(process.env.TINYDOCK_DIST || "dist"));
 const packed = pin !== undefined;
 const manifest = packed ? openPacks(dir, pin).manifest : readManifest(dir, expected);
 if (packed) checkCompatibility(manifest, { ...expected, format: 3 });

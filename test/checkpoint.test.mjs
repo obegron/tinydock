@@ -78,7 +78,7 @@ test("a checkpoint has no open connections, and a reset updates the VM", async (
 test("the commands find the VM", () => {
   assert.deepEqual(dockerAddress({}, {}), { host: "127.0.0.1", port: "2375" });
   assert.deepEqual(dockerAddress({}, { DOCKER_HOST: "tcp://127.0.0.2:23" }), { host: "127.0.0.2", port: "23" });
-  assert.deepEqual(dockerAddress({ "docker-port": "9" }, { DOCKER_HOST: "tcp://[::1]:23" }), { host: "::1", port: "9" });
+  assert.deepEqual(dockerAddress({ port: "9" }, { DOCKER_HOST: "tcp://[::1]:23" }), { host: "::1", port: "9" });
 });
 
 test("after a reset, ports of new containers open at once", async t => {

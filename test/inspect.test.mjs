@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { describe, facts, netLines, traceNoise, traceScript } from "../lib/inspect.mjs";
+import { closest, mebibytes, splitCommand } from "../lib/cli.mjs";
+import { duration, table } from "../lib/vms.mjs";
+
+const id = "a6e96bae5f2d89543907d8f02270d8cd47a1c1845106abb9f8de76f35fc41e07", dead = "b".repeat(64);
+const stat = (pid, name, user) => `${pid} (${name}) S 1 1 1 0 -1 0 0 0 0 0 ${user} 0 0 0 20 0 1 0 0 0`;
+const report = `@stat1
+cpu  100 0 0 900 0 0 0 0 0 0
+${stat(7, "a (b) c", 10)}
+@stat2
+cpu  150 0 0 950 0 0 0 0 0 0
+${stat(7, "a (b) c", 35)}
+@memory
+MemTotal:        1000 kB
+MemAvailable:      50 kB
+@disk
+/dev/vda 2000 500 1500 25% /var/lib/docker
+@uptime
+61.5 10.0
+@processes
+    7     1 Ss    2048      60 do_epoll_wait            0::/docker/${id} server --port 80
+    9     1 D     1024      60 folio_wait               0::/ dd if=/dev/vda
+   12     2 I        0      60 -                        0::/ [kworker/0:1]
+@kernel
+<3>[   40.1] Out of memory: Killed process 5 (java)
+@listen
+LISTEN 0 4096 *:2375 *:* users:(("dockerd",pid=116,fd=5))
+@containers
+${JSON.stringify([{ Id: id, Names: ["/web"], Image: "nginx", State: "running", Status: "Up 1 minute", Ports: [{ PublicPort: 8080, PrivatePort: 80, Type: "tcp" }] },
+  { Id: dead, Names: ["/db"], Image: "postgres", State: "exited", Status: "Exited (137) 2 minutes ago", Ports: [] }])}
+@end
+`;
+
+test("inspect gives each container its processes, and says what looks wrong", () => {
+  const { containers: [web, db], processes, problems, cpu, listening } = facts(report);
+  assert.equal(cpu, 50);
+  assert.deepEqual([web.name, web.cpu, web.memory, web.processes, web.ports], ["web", 25, 2 ** 21, 1, ["8080->80/tcp"]]);
+  assert.equal(db.processes, 0);
+  assert.equal(processes[0].waits, "do_epoll_wait");
+  assert.equal(processes[0].command, "server --port 80");
+  assert.deepEqual(listening, [{ address: "*:2375", program: "dockerd" }]);
+  assert.deepEqual(problems.map(text => text.split(/[ :]/)[0]), ["container", "the", "process", "kernel"]);
+  assert.match(describe({ name: "tinydock", ...facts(report) }, table, duration), /tinydock: up 1 min, CPU 50%.*\n\nCONTAINER.*\nweb .*8080->80\/tcp/);
+  assert.throws(() => facts(report.replace("@end\n", "")), /not complete/);
+});
+
+test("net shows one line for each connection, with names", () => {
+  const line = netLines(), at = "2026-12-26 08:47:03.811610";
+  const events = `${JSON.stringify([{ Id: id, Names: ["/cli"], NetworkSettings: { Networks: { app: { IPAddress: "172.18.0.3" } } } }, { Id: dead, Names: ["/web"], NetworkSettings: { Networks: { app: { IPAddress: "172.18.0.2" } } } }])}
+@${id}
+${at} veth3 P   IP 172.18.0.3.39644 > 172.18.0.2.80: Flags [S], seq 1, win 64240, length 0
+${at} vetha Out IP 172.18.0.3.39644 > 172.18.0.2.80: Flags [S], seq 1, win 64240, length 0
+${at} vetha P   IP 172.18.0.2.80 > 172.18.0.3.39644: Flags [S.], seq 2, ack 1, length 0
+${at} veth3 Out IP 172.18.0.2.80 > 172.18.0.3.39644: Flags [S.], seq 2, ack 1, length 0
+${at} eth0  Out IP 10.0.2.15.26264 > 192.168.0.27.53: 60899+ A? example.com. (29)
+${at} eth0  Out IP 10.0.2.15.23517 > 192.168.0.27.53: 1238+ AAAA? example.com. (29)
+${at} eth0  In  IP 192.168.0.27.53 > 10.0.2.15.26264: 60899 2/0/0 A 104.20.23.154, A 172.66.147.243 (61)
+${at} veth3 P   IP 172.18.0.3.58954 > 172.66.147.243.80: Flags [S], seq 3, length 0
+${at} eth0  Out IP 10.0.2.15.58954 > 172.66.147.243.80: Flags [S], seq 3, length 0
+${at} eth0  In  IP 172.66.147.243.80 > 10.0.2.15.58954: Flags [S.], seq 4, ack 3, length 0
+${at} veth3 Out IP 172.66.147.243.80 > 172.18.0.3.58954: Flags [S.], seq 4, ack 3, length 0
+${at} eth0  Out IP 10.0.2.15.26036 > 192.168.0.27.53: 24264+ A? example.org. (29)
+${at} eth0  In  IP 192.168.0.27.53 > 10.0.2.15.26036: 24264 NXDomain 0/0/0 (29)
+${at} veth3 P   IP 172.18.0.3.44254 > 172.18.0.2.81: Flags [S], seq 5, length 0
+${at} vetha P   IP 172.18.0.2.81 > 172.18.0.3.44254: Flags [R.], seq 0, ack 6, win 0, length 0
+${at} eth0  Out IP 10.0.2.15.50000 > 9.9.9.9.443: Flags [S], seq 5, length 0
+${at} eth0  In  IP 9.9.9.9.443 > 10.0.2.15.50000: Flags [S.], seq 5, length 0`.split("\n").map(line).filter(Boolean);
+  assert.deepEqual(events.map(({ from, result, to }) => [from, result, to]), [
+    ["cli", "open", "web:80"], ["cli", "open", "example.com:80 (172.66.147.243)"], ["DNS", "no name", "example.org"], ["cli", "refused", "web:81"]]);
+});
+
+test("names of containers cannot become part of the script", () => {
+  for (const container of ["x'; reboot; '", "$(reboot)", "a b", "-x", ""]) assert.throws(() => traceScript({ container }), /not a container's name/);
+  assert.match(traceScript({ container: "my_app.web-1" }), /containers\/my_app\.web-1\/json/);
+  assert.equal(traceNoise('08:47:03.840823 wait4(-1, 0x7ffe, WNOHANG, NULL) = -1 ECHILD'), true);
+  assert.equal(traceNoise('[pid   479] 08:47:03.729382 open("/etc/hosts", O_RDONLY) = 3'), false);
+});
+
+test("sizes, commands and typing mistakes", () => {
+  assert.deepEqual(["2048", "2g", "1.5G", "512m", "x", "1.3m"].map(mebibytes), [2048, 2048, 1536, 512, NaN, NaN]);
+  assert.deepEqual(splitCommand(["--jit", "--", "a", "--", "b"]), { args: ["--jit"], command: ["a", "--", "b"] });
+  assert.equal(closest("snapshto", ["list", "snapshot"]), "snapshot");
+  assert.equal(closest("docker", ["list", "exec"]), undefined);
+});

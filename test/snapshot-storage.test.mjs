@@ -371,7 +371,7 @@ test("cache CLI measures multiple revisions offline and removes only the request
   const { dir, m } = fixture(t);
   const root = path.join(dir, ".cache/tinydock/snapshots");
   const cli = (...args) => execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", "cache", ...args], {
-    encoding: "utf8", env: { ...process.env, HOME: dir, USERPROFILE: dir, TD_DIST: "/missing" }, stdio: "pipe",
+    encoding: "utf8", env: { ...process.env, HOME: dir, USERPROFILE: dir, TINYDOCK_DIST: "/missing" }, stdio: "pipe",
   });
   assert.equal(JSON.parse(cli("ls")).count, 0);
   assert.equal(fs.existsSync(root), false);
@@ -681,7 +681,7 @@ test("snapshot inspect drains large JSON output through a pipe", t => {
   const extended = { ...m, extra: [Array(30000).fill(0)] };
   fs.writeFileSync(dir + "/manifest.json", JSON.stringify(extended));
   const result = execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", "inspect", dir], {
-    encoding: "utf8", env: { ...process.env, TD_DIST: "/missing" }, stdio: "pipe",
+    encoding: "utf8", env: { ...process.env, TINYDOCK_DIST: "/missing" }, stdio: "pipe",
   });
   assert.deepEqual(JSON.parse(result).manifest, extended);
 });
@@ -720,7 +720,7 @@ test("restore skips matching RAM and clears a dirty last byte even in a zero fra
 
 test("snapshot help and argument errors work without a guest image", () => {
   const cli = (...args) => execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
-    { encoding: "utf8", stdio: "pipe", env: { ...process.env, TD_DIST: "/missing" } });
+    { encoding: "utf8", stdio: "pipe", env: { ...process.env, TINYDOCK_DIST: "/missing" } });
   assert.match(cli("-h"), /snapshot restore/);
   for (const [args, expected] of [
     [["save", "dir", "--pull", "alpine"], /--pull requires save --docker/],
@@ -783,7 +783,7 @@ test("packed aliases keep their digest through inspection and full verification"
   const { pack } = await import("../lib/snapshot/packs.mjs");
   t.mock.method(os, "homedir", () => dir);
   const cli = (...args) => JSON.parse(execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
-    { encoding: "utf8", stdio: "pipe", env: { ...process.env, HOME: dir, USERPROFILE: dir, TD_DIST: "/missing" } }));
+    { encoding: "utf8", stdio: "pipe", env: { ...process.env, HOME: dir, USERPROFILE: dir, TINYDOCK_DIST: "/missing" } }));
   const dest = path.join(dir, "packed");
   const { revision } = await pack(dir, dest);
   await assert.rejects(alias("missing", dest, { packDigest: sha("wrong") }), /ENOENT/);

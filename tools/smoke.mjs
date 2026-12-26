@@ -22,7 +22,7 @@ const args = ["bin/tinydock.mjs", "--dist", process.argv.slice(2).find(a => !a.s
 
 async function boot(docker, driver) {
   const port = await freePort();
-  const child = spawn(process.execPath, [...args, "--disk-driver", driver, "--docker-port", String(port), ...(docker ? [] : ["--no-docker"])], {
+  const child = spawn(process.execPath, [...args, "--shell", "--disk-driver", driver, "--port", String(port), ...(docker ? [] : ["--no-docker"])], {
     env, stdio: ["pipe", "pipe", "pipe"],
   });
   const exited = once(child, "exit");

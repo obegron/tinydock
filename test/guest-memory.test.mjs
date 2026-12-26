@@ -15,12 +15,12 @@ test("snapshots refuse guests whose RAM can leave the WASM heap", async () => {
 test("--mem is checked against the limit before anything is downloaded", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-mem-"));
   try {
-    for (const mem of [MAX_GUEST_MEM + 1, 63, "2g"]) {
-      const run = spawnSync(process.execPath, ["bin/tinydock.mjs", "--no-console", "--mem", String(mem)],
+    for (const mem of [MAX_GUEST_MEM + 1, 63, "9g", "lots"]) {
+      const run = spawnSync(process.execPath, ["bin/tinydock.mjs", "--mem", String(mem)],
         { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8", timeout: 30000,
           env: { ...process.env, HOME: home, USERPROFILE: home } });
       assert.equal(run.status, 2);
-      assert.match(run.stderr, /--mem must be a whole number of MiB from 64 to 8192/);
+      assert.match(run.stderr, /--mem must be from 64 MiB to 8192 MiB/);
     }
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

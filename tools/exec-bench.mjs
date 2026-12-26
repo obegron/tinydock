@@ -20,7 +20,7 @@ const runtime = process.argv.find(a => a.startsWith("--runtime="))?.split("=")[1
 const runs = Number(process.argv.find(a => a.startsWith("--runs="))?.split("=")[1] || 8);
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-exec-"));
 const port = await freePort();
-const child = spawn(process.execPath, ["bin/tinydock.mjs", "--dist", dist, "--docker-port", String(port)],
+const child = spawn(process.execPath, ["bin/tinydock.mjs", "--dist", dist, "--port", String(port)],
   { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "pipe", "pipe"] });
 child.stdout.resume();
 const exited = once(child, "exit");

@@ -47,7 +47,7 @@ class Tiny {
     const env = { ...process.env, HOME: this.home, USERPROFILE: this.home, TINYDOCK_BOCHS_DIR: localBochs() };
     const begin = performance.now();
     this.child = spawn(process.execPath, ["bin/tinydock.mjs", "--dist", dist,
-      "--docker-port", String(this.port), ...this.args], { env, stdio: ["pipe", "pipe", "pipe"] });
+      "--port", String(this.port), ...this.args], { env, stdio: ["pipe", "pipe", "pipe"] });
     this.exited = once(this.child, "exit");
     this.out = "";
     this.waiters = [];

@@ -17,6 +17,7 @@
  *   tdio get <path> <out-file>        one request, response to a file (9p-relative path)
  *   tdio post <path>                  POST stdin to http://tinydock.local/<path>, print reply
  *   tdio share <mountpoint>           FUSE mount of the launcher's --share directory
+ *   tdio exec <token>                 run a command for `tinydock exec` (PTY, exit code)
  *   tdio socket <path> <ip> <port>    unix socket whose connections go to ip:port
  *   tdio clock [min-step-ms]          set the wall clock from the launcher's clock
  *   tdio reseed                       reseed the kernel RNG (after a restore)
@@ -33,7 +34,9 @@
 #include <net/if.h>
 #include <net/ethernet.h>
 #include <netpacket/packet.h>
+#include <netinet/tcp.h>
 #include <poll.h>
+#include <pty.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -41,6 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/stat.h>
@@ -1129,6 +1133,274 @@ static int cmd_socket(const char *path, const char *ip, int port)
     }
 }
 
+/* ---- tdio exec: one command or shell for `tinydock exec` --------------------
+ *
+ * Prints a TCP port and goes to the background. The launcher connects to it
+ * and starts with the token, so that a container cannot take its place. Then
+ * both sides send frames: a type, the length (little-endian u32) and the data.
+ *   to here:   S tty, columns, rows (u8, u16, u16), then folder, TERM and the
+ *              arguments, each ending in NUL    I input    E end of input
+ *              W columns, rows    K signal (u8)
+ *   from here: O output    F errors    X exit code (i32)
+ */
+#define EXEC_MAX 65536
+
+static int read_all(int fd, void *buf, size_t len)
+{
+    char *p = buf;
+    while (len) {
+        ssize_t n = read(fd, p, len);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        p += n;
+        len -= n;
+    }
+    return 0;
+}
+
+static int send_frame(int fd, char type, const void *data, uint32_t len)
+{
+    char head[5] = { type };
+    uint32_t le = htole32(len);
+    memcpy(head + 1, &le, 4);
+    return write_full(fd, head, 5) < 0 || (len && write_full(fd, data, len) < 0) ? -1 : 0;
+}
+
+static int read_frame(int fd, char *type, char *data, uint32_t *len)
+{
+    char head[5];
+    if (read_all(fd, head, 5))
+        return -1;
+    *type = head[0];
+    memcpy(len, head + 1, 4);
+    *len = le32toh(*len);
+    return *len > EXEC_MAX || read_all(fd, data, *len) ? -1 : 0;
+}
+
+static struct winsize exec_size(const char *p)
+{
+    uint16_t cols, rows;
+    memcpy(&cols, p, 2);
+    memcpy(&rows, p + 2, 2);
+    return (struct winsize){ .ws_col = le16toh(cols), .ws_row = le16toh(rows) };
+}
+
+/* Sends what fd has. Returns 0 at its end, -1 when the connection is gone. */
+static int exec_output(int sock, char type, int fd, char *buf)
+{
+    ssize_t n = read(fd, buf, EXEC_MAX);
+    if (n < 0 && (errno == EINTR || errno == EAGAIN))
+        return 1;
+    if (n <= 0) /* a terminal without a program gives EIO */
+        return 0;
+    return send_frame(sock, type, buf, n) ? -1 : 1;
+}
+
+static int exec_session(int sock)
+{
+    static char in[EXEC_MAX + 1], out[EXEC_MAX];
+    char type, *args[1024];
+    uint32_t len;
+    int n = 0, to, from[2] = { -1, -1 };
+    pid_t pid;
+
+    if (read_frame(sock, &type, in, &len) || type != 'S' || len < 8 || in[len - 1])
+        return 1;
+    int tty = in[0];
+    struct winsize size = exec_size(in + 1);
+    for (char *p = in + 5; p < in + len && n < 1023; p += strlen(p) + 1)
+        args[n++] = p;
+    args[n] = NULL;
+    if (n < 2)
+        return 1;
+
+    sigset_t chld, old;
+    sigemptyset(&chld);
+    sigaddset(&chld, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &chld, &old);
+    int exits = signalfd(-1, &chld, SFD_CLOEXEC | SFD_NONBLOCK);
+
+    if (tty) {
+        pid = forkpty(&to, NULL, NULL, &size);
+        from[0] = to;
+    } else {
+        int p[3][2];
+        for (int i = 0; i < 3; i++)
+            if (pipe2(p[i], O_CLOEXEC))
+                die("pipe: %s", strerror(errno));
+        pid = fork();
+        if (pid == 0) {
+            setsid();
+            dup2(p[0][0], 0);
+            dup2(p[1][1], 1);
+            dup2(p[2][1], 2);
+        } else {
+            close(p[0][0]);
+            close(p[1][1]);
+            close(p[2][1]);
+            to = p[0][1];
+            from[0] = p[1][0];
+            from[1] = p[2][0];
+        }
+    }
+    if (pid < 0)
+        die("fork: %s", strerror(errno));
+    if (pid == 0) {
+        static char *shell[] = { "sh", "-l", NULL };
+        char **command = args[2] ? args + 2 : shell;
+        sigprocmask(SIG_SETMASK, &old, NULL);
+        signal(SIGPIPE, SIG_DFL);
+        signal(SIGHUP, SIG_DFL);
+        if (*args[1])
+            setenv("TERM", args[1], 1);
+        setenv("HOME", "/root", 0);
+        if (chdir(*args[0] ? args[0] : "/root") && *args[0]) {
+            fprintf(stderr, "%s: %s\n", args[0], strerror(errno));
+            _exit(126);
+        }
+        execvp(command[0], command);
+        fprintf(stderr, "%s: %s\n", command[0], errno == ENOENT ? "not found in the VM" : strerror(errno));
+        _exit(errno == ENOENT ? 127 : 126);
+    }
+
+    fcntl(to, F_SETFL, O_NONBLOCK);
+    for (int i = 0; i < 2; i++)
+        if (from[i] >= 0)
+            fcntl(from[i], F_SETFL, O_NONBLOCK);
+    size_t off = 0, pending = 0;
+    int ended = 0, status = -1, lost = 0;
+    while (!lost) {
+        /* The next frame waits until the program has taken the input before it. */
+        struct pollfd p[5] = {
+            { .fd = exits, .events = POLLIN },
+            { .fd = from[0], .events = POLLIN },
+            { .fd = from[1], .events = POLLIN },
+            { .fd = pending ? to : -1, .events = POLLOUT },
+            { .fd = sock, .events = pending ? 0 : POLLIN },
+        };
+        if (poll(p, 5, -1) < 0 && errno != EINTR)
+            break;
+        if (p[0].revents) {
+            struct signalfd_siginfo info;
+            pid_t gone;
+            int s;
+            while (read(exits, &info, sizeof(info)) > 0)
+                ;
+            while ((gone = waitpid(-1, &s, WNOHANG)) > 0)
+                if (gone == pid)
+                    status = WIFSIGNALED(s) ? 128 + WTERMSIG(s) : WEXITSTATUS(s);
+        }
+        for (int i = 0; i < 2 && !lost; i++) {
+            if (from[i] < 0 || !p[1 + i].revents)
+                continue;
+            int more = exec_output(sock, i ? 'F' : 'O', from[i], out);
+            if (more < 0)
+                lost = 1;
+            else if (!more) {
+                if (from[i] != to)
+                    close(from[i]);
+                from[i] = -1;
+            }
+        }
+        if (status >= 0) {
+            /* What it left in the pipes. Programs that it started can go on. */
+            for (int i = 0; i < 2 && !lost; i++) {
+                struct pollfd rest = { .fd = from[i], .events = POLLIN };
+                while (from[i] >= 0 && poll(&rest, 1, 0) > 0 && !lost) {
+                    int more = exec_output(sock, i ? 'F' : 'O', from[i], out);
+                    if (!more)
+                        break;
+                    lost = more < 0;
+                }
+            }
+            int32_t code = htole32(status);
+            send_frame(sock, 'X', &code, 4);
+            /* Input that nobody read would make close() drop what is on its way. */
+            struct timeval limit = { .tv_sec = 5 };
+            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+            shutdown(sock, SHUT_WR);
+            while (read(sock, in, EXEC_MAX) > 0)
+                ;
+            return 0;
+        }
+        if (pending && p[3].revents) {
+            ssize_t w = write(to, in + off, pending);
+            if (w > 0) {
+                off += w;
+                pending -= w;
+            } else if (w < 0 && errno != EAGAIN && errno != EINTR) {
+                pending = 0; /* it reads no more */
+                ended = 1;
+            }
+        }
+        if (!pending && p[4].revents) {
+            if (read_frame(sock, &type, in, &len)) {
+                lost = 1;
+            } else if (type == 'I' && !ended) {
+                off = 0;
+                pending = len;
+            } else if (type == 'E' && !ended && !tty) {
+                close(to);
+                ended = 1;
+            } else if (type == 'W' && tty && len == 4) {
+                size = exec_size(in);
+                ioctl(to, TIOCSWINSZ, &size);
+            } else if (type == 'K' && len == 1) {
+                kill(-pid, in[0]);
+            }
+        }
+    }
+    kill(-pid, SIGHUP);
+    kill(-pid, SIGCONT);
+    return 1;
+}
+
+static int cmd_exec(const char *token)
+{
+    struct sockaddr_in in = { .sin_family = AF_INET };
+    socklen_t size = sizeof(in);
+    size_t len = strlen(token);
+    char got[128];
+    int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0), one = 1;
+    if (len < 16 || len > sizeof(got))
+        die("bad token");
+    if (listener < 0 || bind(listener, (struct sockaddr *)&in, sizeof(in)) || listen(listener, 8) ||
+        getsockname(listener, (struct sockaddr *)&in, &size))
+        die("exec: %s", strerror(errno));
+    printf("%d\n", ntohs(in.sin_port));
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid)
+        return pid < 0;
+    setsid();
+    int null = open("/dev/null", O_RDWR);
+    for (int fd = 0; fd < 3; fd++)
+        dup2(null, fd);
+    signal(SIGPIPE, SIG_IGN);
+    for (;;) {
+        struct pollfd p = { .fd = listener, .events = POLLIN };
+        if (poll(&p, 1, 30000) <= 0)
+            return 1;
+        int sock = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+        struct timeval limit = { .tv_sec = 5 }, none = { 0 };
+        if (sock < 0)
+            continue;
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+        unsigned char wrong = read_all(sock, got, len) != 0;
+        for (size_t i = 0; i < len; i++)
+            wrong |= got[i] ^ token[i];
+        if (!wrong) {
+            close(listener);
+            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof(none));
+            setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+            return exec_session(sock);
+        }
+        close(sock);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && (!strcmp(argv[1], "gzip") || !strcmp(argv[1], "gunzip")))
@@ -1150,9 +1422,11 @@ int main(int argc, char **argv)
         return cmd_share(argv[2]);
     if (argc == 5 && !strcmp(argv[1], "socket"))
         return cmd_socket(argv[2], argv[3], atoi(argv[4]));
+    if (argc == 3 && !strcmp(argv[1], "exec"))
+        return cmd_exec(argv[2]);
     if (argc == 2 && !strcmp(argv[1], "reseed"))
         return cmd_reseed();
     fprintf(stderr,
-            "usage: tdio gzip | gunzip | nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | socket <path> <ip> <port> | agent <poll-path> | clock [min-step-ms] | reseed\n");
+            "usage: tdio gzip | gunzip | nbd <dev> <size> | cat <path> [chunk] | get <path> <out-file> | post <path> | share <mnt> | socket <path> <ip> <port> | agent <poll-path> | exec <token> | clock [min-step-ms] | reseed\n");
     return 2;
 }

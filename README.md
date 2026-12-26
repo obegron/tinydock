@@ -83,8 +83,8 @@ node bin/tinydock.mjs [options]
   --mem MIB             guest RAM (default 1536, max 8192)
   --network LIST        what containers can reach: none, public, lan, ranges, names
   --jit                 faster long work, for more memory (experimental)
-  --docker-port PORT    host port for the Docker API (default 2375)
-  --docker-host ADDR    address for the API and forwarded ports (default 127.0.0.1)
+  --port PORT    host port for the Docker API (default 2375)
+  --bind ADDR    address for the API and forwarded ports (default 127.0.0.1)
   --port-range A-B      ports Docker picks for -P / random publishes (default 20000-29999)
   --no-fast-pull        pull inside the VM instead of on the host
   --no-autoforward      don't forward published ports to the host
@@ -216,7 +216,7 @@ VM that boots in about 3.5 seconds, and `--share DIR` works there too.
 Keep the URL private. It grants access to the guest root shell, including
 any directory mounted with `--share`. The browser listener uses a random port
 on 127.0.0.1 and a new token per launch. The Docker API still has its own
-`--docker-host` and `--docker-port` settings.
+`--bind` and `--port` settings.
 
 One window or tab controls the console at a time. If another tab takes over,
 the page offers **Use this tab**. After a lost connection it offers
@@ -587,7 +587,7 @@ tinydock snapshot restore ./ready --exec 'cat /tmp/marker'
 
 `save`, `restore` and `test` use the same VM image as `tinydock` itself, and
 download it once if it is missing. A checkout uses its own `dist/` build first.
-To select a specific image directory, pass `--dist DIR` or set `TD_DIST`.
+To select a specific image directory, pass `--dist DIR` or set `TINYDOCK_DIST`.
 
 From a checkout, save a running PostgreSQL container and restore it in a
 fresh Node process.

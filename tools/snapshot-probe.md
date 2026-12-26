@@ -13,7 +13,7 @@ Run from the repository root with dependencies installed and Node.js 22.15+
 with Zstandard support. Snapshot commands look for a build in the package's
 `dist/` directory, then the release image cached by a normal first launch
 under `~/.cache/tinydock/dist/<version>`. They never download an image.
-Use `--dist DIR` to override `TD_DIST` for one command. Launch tinydock once
+Use `--dist DIR` to override `TINYDOCK_DIST` for one command. Launch tinydock once
 to cache Bochs, or point `TINYDOCK_BOCHS_DIR` at a local build.
 
 ```sh

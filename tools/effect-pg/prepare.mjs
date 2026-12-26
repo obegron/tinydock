@@ -21,7 +21,7 @@ const cold = seed === "--cold";
 if (!seed || !dest || (!cold && !fs.statSync(seed).isFile()) || fs.existsSync(dest)) {
   throw new Error("Expected seed tar or --cold and a new directory");
 }
-const distDir = process.env.TD_DIST || fileURLToPath(new URL("../../dist", import.meta.url));
+const distDir = process.env.TINYDOCK_DIST || fileURLToPath(new URL("../../dist", import.meta.url));
 const manifest = { ...compatibility(distDir), docker: true };
 const log = (...args) => console.log(Math.round(performance.now() / 1000), ...args);
 const signal = AbortSignal.timeout(1200000);

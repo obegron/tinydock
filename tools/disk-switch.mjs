@@ -24,7 +24,7 @@ const env = { ...process.env, HOME: home, USERPROFILE: home };
 async function boot(driver, steps) {
   const port = await freePort();
   const child = spawn(process.execPath, ["bin/tinydock.mjs", "--dist", dist, "--disk", disk,
-    "--disk-driver", driver, "--docker-port", String(port), "-v"], { env, stdio: ["pipe", "pipe", "pipe"] });
+    "--disk-driver", driver, "--port", String(port), "-v"], { env, stdio: ["pipe", "pipe", "pipe"] });
   child.stdout.resume();
   const exited = once(child, "exit");
   const docker = (...args) => run("docker", args, { env: { ...process.env, DOCKER_HOST: `tcp://127.0.0.1:${port}` } })

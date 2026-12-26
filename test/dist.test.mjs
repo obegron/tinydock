@@ -47,10 +47,10 @@ test("a changed VM image gets the version of the coming release", () => {
   assert.equal(hash.digest("hex"), IMAGE.inputs, "The VM image has changed. Update IMAGE in lib/dist.mjs");
 });
 
-test("snapshot --dist overrides TD_DIST and reports a missing image", () => {
+test("snapshot --dist overrides TINYDOCK_DIST and reports a missing image", () => {
   const cli = path.resolve(import.meta.dirname, "../bin/tinydock.mjs");
   const result = spawnSync(process.execPath, [cli, "snapshot", "save", "unused", "--dist", "missing-image"], {
-    encoding: "utf8", env: { ...process.env, TD_DIST: "other-image" },
+    encoding: "utf8", env: { ...process.env, TINYDOCK_DIST: "other-image" },
   });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /missing-image has no tinydock image/);
@@ -127,7 +127,7 @@ test("virtio rejects incompatible builds before creating the image", async t => 
   const env = { ...process.env, HOME: dir, USERPROFILE: dir, TINYDOCK_BOCHS_DIR: dir, TINYDOCK_EMULATOR: "bochs" };
   for (const message of [/guest image built with virtio-blk/, /tinydock-bochs build with virtio-blk/]) {
     const result = spawnSync(process.execPath, ["bin/tinydock.mjs", "--dist", dir,
-      "--disk", disk, "--disk-driver", "virtio", "--docker-port", String(await freePort())], { env, encoding: "utf8", timeout: 5000 });
+      "--disk", disk, "--disk-driver", "virtio", "--port", String(await freePort())], { env, encoding: "utf8", timeout: 5000 });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, message);
     assert.ok(!fs.existsSync(disk));

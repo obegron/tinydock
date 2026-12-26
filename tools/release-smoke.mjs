@@ -12,7 +12,7 @@ const out = path.resolve(process.argv[2] || "out");
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-release-"));
 const pkg = path.join(home, "package");
 const env = { ...process.env, HOME: home, USERPROFILE: home };
-delete env.TD_DIST;
+delete env.TINYDOCK_DIST;
 const run = (file, args, cwd = home) => execFileSync(file, args, {
   cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], timeout: 120000,
 }).trim();

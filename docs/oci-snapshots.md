@@ -16,7 +16,7 @@ client-side encryption, see [encrypted OCI and S3 transfers](snapshot-encryption
 ## Commands
 
 From the checkout use `node bin/tinydock.mjs snapshot` in place of
-`tinydock snapshot`. Image lookup checks `--dist DIR`, then `TD_DIST`, then
+`tinydock snapshot`. Image lookup checks `--dist DIR`, then `TINYDOCK_DIST`, then
 the package's local build and finally the cached release for the installed
 version. An explicit path must point to a complete matching distribution.
 See [the guest examples](../tools/snapshot-probe.md) for bootstrap and

@@ -67,7 +67,7 @@ tinydock cluster --from ./my-app --jit
   each an address of its own. On Linux, 127.0.0.2 and so on work without setup:
 
   ```sh
-  tinydock cluster --from ./my-app --docker-host 127.0.0.2 -- ./run-tests.sh
+  tinydock cluster --from ./my-app --bind 127.0.0.2 -- ./run-tests.sh
   ```
 
 - While copies run, `./my-app` itself cannot start, and the other way round.

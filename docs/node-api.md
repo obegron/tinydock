@@ -9,7 +9,7 @@ install that checkout into another project with `npm install /path/to/tinydock`.
 Only restore trusted, disposable snapshots. They contain guest memory,
 credentials and random state. Commands run as root in the guest. Keep the
 same Node version, platform, architecture, VM image and emulator for save
-and restore. Image lookup works offline. Pass `dist` or set `TD_DIST` to
+and restore. Image lookup works offline. Pass `dist` or set `TINYDOCK_DIST` to
 choose a specific image directory. Set `TINYDOCK_BOCHS_DIR` to use a local
 Bochs build.
 

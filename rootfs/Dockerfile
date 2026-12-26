@@ -44,6 +44,8 @@ RUN apk add --no-cache \
         e2fsprogs-extra \
         pigz \
         procps \
+        strace \
+        tcpdump \
     && rm -rf /var/cache/apk/* /usr/share/man /usr/share/doc
 
 COPY --chmod=755 init /usr/local/sbin/tinydock-init
