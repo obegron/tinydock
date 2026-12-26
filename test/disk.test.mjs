@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { prepareDisk, lockDisk, diskIO } from "../lib/disk.mjs";
+import { prepareDisk, lockDisk, diskIO, DiskFlushes } from "../lib/disk.mjs";
 
 function tempDisk(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-"));
@@ -140,4 +140,26 @@ test("read-only users share a disk and keep writers out", async (t) => {
   const exclusive = await lockDisk(writer);
   await assert.rejects(lockDisk(a, { shared: true }), /already in use/);
   exclusive.close();
+});
+
+test("a flush is answered by a write that began after it arrived", async () => {
+  const writes = [], answers = [];
+  const flushes = new DiskFlushes(7, (number, error) => answers.push([number, error?.message]), (fd, done) => { assert.equal(fd, 7); writes.push(done); });
+  await flushes.idle();
+  flushes.add(1);
+  flushes.add(2);
+  flushes.add(3);
+  assert.equal(writes.length, 1);
+  let idle = false;
+  const waiting = flushes.idle().then(() => { idle = true; });
+  writes[0]();
+  assert.deepEqual(answers, [[1, undefined]]);
+  assert.equal(writes.length, 2); // 2 and 3 share the next one
+  await new Promise(setImmediate);
+  assert.equal(idle, false);
+  writes[1](new Error("I/O error"));
+  assert.deepEqual(answers.slice(1), [[2, "I/O error"], [3, "I/O error"]]);
+  await waiting;
+  flushes.add(4);
+  assert.equal(writes.length, 3);
 });
