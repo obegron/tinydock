@@ -19,7 +19,7 @@ try {
 }
 ```
 
-- Options: `docker` (default `true`), `mem` in MiB, `disk`, `diskSize`, `share`, `network`, `jit`, `name`,
+- Options: `docker` (default `true`), `mem` in MiB, `disk`, `diskSize`, `share`, `network`, `mock`, `jit`, `name`,
   `bind`, `port` (default: a free one), `log(message)` and `signal`. They mean the same as for the
   `tinydock` command.
 - `vm.exec(script)` runs a shell script as root in the VM and returns its output. If it fails, the

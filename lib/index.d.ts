@@ -51,6 +51,8 @@ export interface StartOptions extends Common {
   diskSize?: string;
   /** Folder of this computer that containers can mount. It is at /mnt/host in the VM. */
   share?: string;
+  /** A file that decides how HTTP and HTTPS addresses answer. Nothing leaves the VM then. See tinydock mock --help. */
+  mock?: string;
   /** Port of the Docker API. Default 0: a free one. */
   port?: number;
   /** Address for the Docker API and published ports. Default 127.0.0.1. */

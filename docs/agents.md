@@ -75,7 +75,7 @@ times longer than usual. Allow for that in timeouts. `tinydock inspect` tells sl
 ## Try, and go back
 
 ```sh
-tinydock checkpoint          # 0.4 s: containers, volumes, memory, running programs
+tinydock checkpoint          # 1 to 2 s: containers, volumes, memory, running programs
 docker exec db psql -U postgres -c 'drop table users'
 tinydock reset               # 0.2 s: everything is as it was, as often as you like
 ```
@@ -109,6 +109,8 @@ Something that takes long can run on without you:
 | Where its time goes | `tinydock trace web --count --seconds 5` |
 | Whom it contacts, and what was refused | `tinydock net web --seconds 10`, `--json` for one object per line |
 | Every packet, and what it carries | `tinydock capture tcp port 5432 --data`, `-w FILE` for Wireshark |
+| What has changed since the checkpoint: files, packages, firewall, ports | `tinydock diff` |
+| How a program behaves when a service answers, fails or is slow | `--mock FILE` at the start, `tinydock mock` later |
 | What a program would send, without letting it out | `--network sink` at the start, then `tinydock sink --data` |
 | Why the VM does not start | `tinydock --boot-log` |
 | Anything else, as root in the VM | `tinydock exec "dmesg \| tail"` |
@@ -195,13 +197,38 @@ tinydock sink --json                                           # everything so f
 ```
 
 - Use it for programs that you do not trust, and to test your own without sending real mail or payments.
-- Encrypted requests are readable, because the machine trusts the certificates of the sink. A container
-  does with `-v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro`, and Node.js
-  in it also needs `-e NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt`. Otherwise you see that a program hangs up.
+- Encrypted requests are readable, because the machine and new containers trust the certificates of the sink.
+  A program with its own list of certificates, such as Java, hangs up instead, and you see that.
 - `docker pull` still works, because tinydock pulls images on your computer. `apk add` in the machine and `RUN`
   in a Dockerfile get the fake internet. So install what you need first, on a `--disk` that you then start with
   `--network sink`, or in an image.
-- A program that expects a certain answer stops at "ok". Other protocols are recorded without an answer.
+- A program that expects a certain answer stops at "ok". Give it one, see below. Other protocols are recorded without an answer.
+
+### Decide how it answers
+
+`--mock FILE` is the same fake internet with answers of your own. The program keeps the real addresses, also
+with https, and needs no change:
+
+```json
+{
+  "GET https://api.example.com/users/*": { "json": [{ "id": 1 }] },
+  "POST https://pay.example.com/charge": [{ "status": 503 }, { "status": 201, "json": { "paid": true } }],
+  "https://slow.example.com": { "delay": "5s", "text": "at last" },
+  "down.example.com": { "fail": "reset" },
+  "*": { "status": 404 }
+}
+```
+
+```sh
+tinydock --detach --mock mock.json
+tinydock sink --data -- npm test     # what your program really sent, and what it got
+tinydock mock other.json             # other answers from now on. tinydock mock --help has all fields
+```
+
+- The first address that fits is used. A list gives its answers in turn, here to see if a program tries again.
+- `tinydock reset` also starts these lists again, so each test sees the same.
+- `npm test` here means a program that talks to containers in the VM. What runs on your own computer has the
+  real internet.
 
 ## Change how the kernel starts
 

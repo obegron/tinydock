@@ -114,6 +114,17 @@ function background() {
   try {
     const sent = run("sink", "--json", "--", process.execPath, "bin/tinydock.mjs", "exec", "--vm", "sink", "wget -T 5 -qO- --post-data=k=1 https://pay.example/x").trim().split("\n").map(JSON.parse).at(-1);
     assert.deepEqual([sent.protocol, sent.method, sent.host, sent.path, sent.data], ["https", "POST", "pay.example", "/x", "k=1"]);
+    const answers = path.join(home, "mock.json");
+    fs.writeFileSync(answers, JSON.stringify({ "https://pay.example/*": [{ status: 503 }, { json: { paid: true } }] }));
+    run("mock", "--vm", "sink", answers);
+    run("checkpoint", "--vm", "sink");
+    const twice = "wget -T 5 -qO- https://pay.example/x; wget -T 5 -qO- https://pay.example/x; touch /root/new; true";
+    for (let i = 0; i < 2; i++) {
+      assert.match(run("exec", "--vm", "sink", twice), /\{"paid":true\}/);
+      assert.deepEqual(JSON.parse(run("diff", "--vm", "sink", "--json")).changes.map(({ change, name }) => `${change} ${name}`), ["added /root/new"]);
+      run("reset", "--vm", "sink");
+    }
+    assert.deepEqual(JSON.parse(run("diff", "--vm", "sink", "--json")).changes, []);
   } finally { run("stop", "sink"); }
   run("start", "smoke");
   try { run("exec", "test -s /mnt/data/marker"); } finally { run("stop", "smoke"); }

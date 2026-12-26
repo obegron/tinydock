@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.25.1, and ideas for what comes next. What each
+Where tinydock stands after v0.26.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -33,8 +33,7 @@ says what seems most useful now; nothing here is a promise.
 
 ## Later
 
-- **What changed since the checkpoint:** files, packages and firewall rules in one list. Several agents
-  that tried tinydock asked for it.
+- **Record real answers** for `--mock`, and mocks for some sites with the real internet for others.
 - **Change `--network` while a VM runs**, and `sink` for clusters.
 - **Kubernetes:** images from `docker build` without a registry, HTTPS for
   Ingress, and trying common Helm charts.
