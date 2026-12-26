@@ -104,6 +104,24 @@ A program that already waits when `trace` starts is in its first lines, with wha
 in the kernel: `do_epoll_wait` waits for a connection or data, `futex` for another thread, and
 `hrtimer_nanosleep` sleeps.
 
+## Examine a program that you do not trust
+
+```sh
+tinydock --detach --no-docker --name lab --network example.com   # or public, or none
+tinydock exec "cat > /root/install.sh; touch /tmp/before" < install.sh
+tinydock checkpoint
+tinydock net -- tinydock exec "sh /root/install.sh"              # whom it contacts, or tries to
+tinydock exec "find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -newer /tmp/before -print"
+tinydock reset                                                   # and once more, step by step:
+tinydock exec "strace -f -e trace=execve,connect sh /root/install.sh"
+```
+
+- `find` lists the files that are new or have changed. `/.td` and `/.fscmd` belong to tinydock.
+  Do not use `find -xdev`: with `--disk`, folders such as `/etc` and `/opt` are mounts of their own.
+- cron does not run until you start it with `crond`. For a job that comes later, set the clock with
+  `date -s`. The VM corrects it after at most two minutes.
+- Names are looked up by the DNS server of your computer. `--dns 1.1.1.1` uses another one.
+
 ## Stop the time
 
 ```sh
