@@ -15,19 +15,16 @@ export interface RunningVM {
   checkpoint(): Promise<{ ms: number; bytes: number }>;
   /** Goes back to the checkpoint, as often as you like. Ends connections to the VM. */
   reset(): Promise<{ ms: number }>;
+  /** Stops the whole VM with its clock, so nothing in it runs into a timeout. */
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  /** Its name in tinydock list. */
+  readonly name?: string;
   /** Stops the VM. Can be called more than once. */
   close(): Promise<void>;
   /** Resolves when the VM has ended, with the reason if it ended by itself. */
   readonly closed: Promise<unknown>;
   [Symbol.asyncDispose](): Promise<void>;
-}
-
-export interface StartedVM extends RunningVM {
-  /** Its name in tinydock list. */
-  readonly name?: string;
-  /** Stops the whole VM with its clock, so nothing in it runs into a timeout. */
-  pause(): Promise<void>;
-  resume(): Promise<void>;
 }
 
 interface Common {
@@ -48,7 +45,7 @@ export interface StartOptions extends Common {
   docker?: boolean;
   /** Memory in MiB. Default 1536, at most 8192. */
   mem?: number;
-  /** Disk image that keeps images, containers and volumes. Created if missing. */
+  /** Disk image that keeps images, containers and volumes, or the whole system with docker: false. Created if missing. */
   disk?: string;
   /** Size of a new disk image. Default "20G". */
   diskSize?: string;
@@ -63,7 +60,7 @@ export interface StartOptions extends Common {
 }
 
 /** Starts a VM. Downloads the VM image and the emulator once. */
-export function start(options?: StartOptions): Promise<StartedVM>;
+export function start(options?: StartOptions): Promise<RunningVM>;
 
 export interface SaveOptions extends Common {
   /** false: plain Linux, which starts faster. Default true. */

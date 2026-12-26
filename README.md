@@ -137,13 +137,14 @@ try anything, see what happens, and go back.
 
 ```sh
 tinydock inspect                  # what runs, what is busy, what looks wrong
-tinydock trace web --errors       # why it fails: missing files, refused connections
-tinydock net web                  # whom it contacts, and what was blocked
+tinydock trace web --seconds 5    # why it fails: missing files, refused connections
+tinydock net web --seconds 5      # whom it contacts, and what was blocked
 tinydock pause                    # stop everything, with its clock, and think
 tinydock checkpoint               # before the risky step. tinydock reset goes back
 ```
 
-The containers need no preparation. `--json` gives data instead of tables.
+The containers need no preparation. `--json` gives data instead of text. Without `--seconds`, `trace` and
+`net` go on until Ctrl-C.
 `--network public` keeps the machine out of your local network, and `--network 'pypi.org:443,*.example.com:443'`
 opens only these sites. `tinydock guide` prints
 the [guide for agents](docs/agents.md).
@@ -172,7 +173,7 @@ you stop it, and goes on in seconds. See [clusters](docs/cluster.md) and
 - **Size:** about 210 MB on disk, and up to 10 GB for downloaded images, in `~/.cache/tinydock`.
 - `tinydock --help` shows the options, and `--help-all` all of them.
 
-[How it works, numbers and limits](docs/internals.md) · [Roadmap](ROADMAP.md) · [Releases](releases)
+[How it works, numbers and limits](docs/internals.md) · [Roadmap](ROADMAP.md) · [Releases](https://github.com/obegron/tinydock/releases)
 
 ## License
 

@@ -61,7 +61,7 @@ test("what the form says cannot become another option", () => {
     ["--name=lab", "--mem=2048", `--disk=${disk}`, "--network=public", "--jit", "--port=2376"]);
   assert.deepEqual(startArgs({ kind: "k3s", name: "k", nodes: 3, port: 1 }), ["cluster", "--type=k3s", "--name=k", "--nodes=3", "--port=1"]);
   assert.deepEqual(startArgs({ kind: "linux", name: "l", port: 1 }), ["--no-docker", "--name=l"]);
-  for (const wrong of [{ kind: "constructor" }, { name: "--bind=0.0.0.0" }, { mem: "x" }, { disk: "relative" }, { share: "--app" }, { network: "publc" }, { kind: "cluster", nodes: 99 }, { disk: disk + "\n" }]) {
+  for (const wrong of [{ kind: "constructor" }, { name: "--bind=0.0.0.0" }, { mem: "x" }, { mem: "100g" }, { disk: "relative" }, { share: "--app" }, { network: "publc" }, { kind: "cluster", nodes: 99 }, { disk: disk + "\n" }]) {
     assert.throws(() => startArgs({ kind: "docker", name: "a", ...wrong }), undefined, JSON.stringify(wrong));
   }
 });
@@ -78,7 +78,7 @@ test("a start shows its progress, and one that failed stays with the reason", as
   const made = await call("create", { kind: "docker", keep: true });
   assert.equal(made.name, "docker");
   assert.ok(starts[0].args.includes(`--disk=${path.join(dir, ".tinydock", "disks", "docker.img")}`));
-  assert.equal(starts[0].env.TINYDOCK_BY, "tinydock ui");
+  assert.equal(starts[0].env.TINYDOCK_BY, "ui");
   starts[0].onSay("downloading");
   assert.equal((await call("state")).starting[0].message, "downloading");
   // The next one gets another name and port.
@@ -118,7 +118,7 @@ test("actions reach the machine that was shown, not another with its name", asyn
   t.after(() => entry.close());
   const { call } = await page(t);
   let [machine] = (await call("state")).running;
-  assert.equal(machine.by, "a program");
+  assert.equal(machine.by, "program");
   assert.equal(machine.checkpoint, undefined);
   assert.equal(machine.socket, undefined);
   await call("checkpoint", { name: "lab", pid: process.pid });

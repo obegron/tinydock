@@ -10,9 +10,10 @@ tinydock --shell --no-docker --share .
 You are root in Alpine Linux after about 3 seconds, in the folder you started from. `exit`
 stops the machine. Leave out `--no-docker` to have Docker in it as well.
 
-- `apk add git python3 gcc` installs programs. The system itself is new at each start, so put
-  what you always need in a script on the share.
-- `--disk FILE` keeps `/mnt/data` (and Docker's data) between starts.
+- `apk add git python3 gcc` installs programs.
+- `--disk FILE` keeps the whole system between starts: installed programs, settings and your
+  files. Without it, everything is new at each start. Together with Docker, the disk keeps
+  Docker's data and `/mnt/data`, and the system itself is new each time.
 - `--name work` gives it a name, if you run several.
 - It is an emulator with one x86-64 core. Shell tools feel normal. Compiling a large program
   does not.

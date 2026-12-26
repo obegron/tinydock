@@ -23,7 +23,8 @@ of them, also not one that is still starting. Stop them on the page or with `tin
 
 A machine keeps its data in memory, unless you choose **Keep its data when it stops**. The page
 says which it is, and asks before something is lost. With that choice, the data is on a disk image
-in `~/.tinydock/disks`. The machine stays in the list when it is stopped, and **Start** starts it
+in `~/.tinydock/disks`: the whole system of a plain Linux machine, or Docker's containers, images and
+volumes. The machine stays in the list when it is stopped, and **Start** starts it
 again with the same settings. The same holds for machines that a command started with `--disk`.
 
 **Remove from list** does not delete the disk image. Delete the file yourself if you do not need it.

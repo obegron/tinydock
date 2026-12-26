@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { localBochs } from "../lib/dist.mjs";
+import { start } from "tinydock";
 import { save, restore, alias, aliases, unalias } from "tinydock/snapshot";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-api-"));
@@ -24,6 +25,24 @@ try {
     assert.equal(failure.at(-1).status, "error");
     assert.ok(!JSON.stringify(failure).includes("confidential"));
     assert.ok(!fs.existsSync(dir));
+  }
+  if (!docker) {
+    // Plain Linux with a disk is the same computer after a restart.
+    const disk = path.join(home, "linux.img"), options = { docker: false, disk, diskSize: "1G" };
+    const first = await start(options);
+    try {
+      await first.exec("echo mine > /root/file; echo 1 > /etc/setting; printf '#!/bin/sh\necho runs' > /usr/bin/tool; chmod +x /usr/bin/tool; rm /etc/motd");
+      const begin = performance.now();
+      await first.checkpoint(); // does not wait for connections that have ended
+      assert.ok(performance.now() - begin < 15000);
+      await first.exec("rm /root/file");
+      await first.reset();
+    } finally { await first.close(); }
+    const second = await start(options);
+    try {
+      assert.equal(await second.exec("cat /root/file /etc/setting; tool; ls /etc/motd 2>/dev/null; stat -c %a /root"), "mine\n1\nruns\n700\n");
+      await second.exec("grep nameserver /etc/resolv.conf");
+    } finally { await second.close(); }
   }
   const startup = new AbortController();
   const boot = save(dir, { docker, signal: startup.signal });

@@ -72,9 +72,9 @@ ${at} eth0  In  IP 9.9.9.9.443 > 10.0.2.15.50000: Flags [S.], seq 5, length 0`.s
 });
 
 test("trace gives calls in parts", () => {
-  assert.deepEqual(traceCall('[pid   479] 08:47:03.729382 openat(AT_FDCWD, "/etc/x", O_RDONLY) = -1 ENOENT (No such file or directory) <0.000021>'),
-    { time: "08:47:03.729382", pid: 479, call: "openat", args: 'AT_FDCWD, "/etc/x", O_RDONLY', result: "-1", error: "ENOENT", seconds: 0.000021 });
-  assert.deepEqual(traceCall("# 12 waits in futex: x"), { text: "# 12 waits in futex: x" });
+  assert.deepEqual(traceCall('[pid   479] 1798285851.729382 openat(AT_FDCWD, "/etc/x", O_RDONLY) = -1 ENOENT (No such file or directory) <0.000021>'),
+    { time: "2026-12-26T11:50:51.729Z", pid: 479, call: "openat", args: 'AT_FDCWD, "/etc/x", O_RDONLY', result: "-1", error: "ENOENT", seconds: 0.000021 });
+  assert.deepEqual(traceCall("# 12 waits in do_epoll_wait: nginx: worker "), { pid: 12, waits: "do_epoll_wait", command: "nginx: worker" });
 });
 
 test("names of containers cannot become part of the script", () => {

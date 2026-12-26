@@ -37,7 +37,7 @@ try {
 Only restore trusted, disposable snapshots. They contain guest memory,
 credentials and random state. Commands run as root in the guest. Keep the
 same Node version, platform, architecture, VM image and emulator for save
-and restore. `save` and `restore` use the VM image and emulator that are there: run `tinydock` or `start()` once before. Pass `dist` or set `TINYDOCK_DIST` to
+and restore. The first call downloads the VM image and the emulator. Pass `dist` or set `TINYDOCK_DIST` to
 choose a specific image directory. Set `TINYDOCK_BOCHS_DIR` to use a local
 Bochs build.
 
