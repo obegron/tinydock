@@ -11,7 +11,7 @@ if (!dir) throw new Error("Usage: node tools/postgres-probe.mjs SNAPSHOT_DIR [HO
 const cli = fileURLToPath(new URL("./snapshot.mjs", import.meta.url));
 const port = process.argv[3] || "25432";
 const packed = process.argv[4] ? ["--pack-digest", process.argv[4]] : [];
-const publish = port === "25432" ? [] : ["-p", port + ":25432"];
+const publish = port === "25432" ? [] : ["--map", port + ":25432"];
 
 async function probe(write) {
   const started = performance.now();

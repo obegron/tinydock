@@ -94,7 +94,7 @@ export TINYDOCK_DIST="$HOME/.cache/tinydock/dist/0.1.1"
 work=$(mktemp -d)
 for i in 1 2 3; do
   node tools/snapshot.mjs save "$work/alpine$i" --exec 'echo fixture >/tmp/marker'
-  node tools/snapshot.mjs save "$work/docker$i" --docker --exec 'set -e
+  node tools/snapshot.mjs save "$work/docker$i" --exec 'set -e
     cd /
     tar -cf - bin/busybox lib/ld-musl-x86_64.so.1 | docker import - snapshot-test >/dev/null
     docker run -d --name sleeper snapshot-test /bin/busybox sleep 3600 >/dev/null'

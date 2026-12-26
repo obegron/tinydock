@@ -16,7 +16,7 @@ const published = (...ports) => [{ Ports: ports.map(PublicPort => ({ PublicPort,
 
 test("reject missing VM ports and collisions with other published ports", () => {
   const map = parsePorts(["5432:25432"]);
-  assert.throws(() => checkPorts(map, published(5432)), /No running container/);
+  assert.throws(() => checkPorts(map, published(5432)), /no container publishes/);
   assert.throws(() => checkPorts(map, published(5432, 25432)), /conflicts/);
 });
 

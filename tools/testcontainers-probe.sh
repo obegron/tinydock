@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 npm install --prefix "$work" --ignore-scripts --no-audit --no-fund testcontainers@11.14.0
 cp tools/testcontainers-probe.mjs "$work/suite.mjs"
-node bin/tinydock.mjs snapshot save "$work/docker" --docker --pull testcontainers/ryuk:0.14.0 \
+node bin/tinydock.mjs snapshot save "$work/docker" --pull testcontainers/ryuk:0.14.0 \
   --exec 'set -e
     cd /
     tar -cf - bin/busybox lib/ld-musl-x86_64.so.1 | docker import - tinydock-probe:1

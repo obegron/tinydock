@@ -21,7 +21,7 @@ for (let round = 1; round <= Number(count); round++) {
     return value;
   }
   const signal = AbortSignal.timeout(90000);
-  const vm = await time("restore", () => restore(snapshot, { publish: [port + ":25432"], signal }));
+  const vm = await time("restore", () => restore(snapshot, { map: [port + ":25432"], signal }));
   try {
     async function request(path, body) {
       const response = await fetch(vm.dockerHost.replace(/^tcp:/, "http:") + path, {

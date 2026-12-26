@@ -174,7 +174,7 @@ of a saved Docker guest. The command after `--` runs on the host. The VM
 closes when the suite exits.
 
 ```sh
-tinydock snapshot save ./docker-ready --docker
+tinydock snapshot save ./docker-ready
 tinydock snapshot test ./docker-ready -- node --test
 ```
 
@@ -192,7 +192,7 @@ local network. `--network` limits that:
 ```sh
 tinydock --network none                                  # nothing
 tinydock --network public                                # the internet, not the local network
-tinydock --network 'public,192.168.1.20:5432'            # and one database
+tinydock --network 'public,192.168.1.20:5432'            # and one computer there
 tinydock --network 'pypi.org:443,*.pythonhosted.org:443' # only these sites
 ```
 
@@ -216,8 +216,8 @@ The API has no password. Every program and user on this computer that can reach
 are out of reach. On a computer that you share with others, keep that in mind.
 
 - Web pages cannot use the API: tinydock refuses requests that come from a page or use
-  another name than `localhost` or an address. VMs from snapshots do not check this yet. Their API has a
-  different port each time.
+  another name than `localhost` or an address. VMs that a program restores with
+  `restore()` in Node.js do not check this. Their API has a different port each time.
 - `--bind ADDR` opens the API and the published ports on another address, for example for
   other computers. Then everybody who can reach that address controls the VM.
 - Containers can reach your local network unless you use `--network`.

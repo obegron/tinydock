@@ -42,7 +42,7 @@ async function sample(name) {
 try {
   for (const [name, dir] of Object.entries(builds)) {
     process.env.TINYDOCK_BOCHS_DIR = path.resolve(dir);
-    await save(path.join(root, name), { exec: "dd if=/dev/zero of=/tmp/input bs=512k count=1" });
+    await save(path.join(root, name), { docker: false, exec: "dd if=/dev/zero of=/tmp/input bs=512k count=1" });
   }
   for (let round = 1; round <= 4; round++) {
     const order = Object.keys(builds);

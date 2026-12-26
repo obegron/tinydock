@@ -121,7 +121,7 @@ test("explicit remaps use one live Docker list for readiness and port checks", a
 
   reply = Response.json([]);
   const empty = await probeDocker(1234, ports, signal);
-  assert.throws(() => checkPorts(ports, empty), /No running container/);
+  assert.throws(() => checkPorts(ports, empty), /no container publishes/);
   for (reply of [Response.json({}), Response.json(containers, { status: 500 })]) {
     await assert.rejects(probeDocker(1234, ports, signal), /Cannot list/);
   }

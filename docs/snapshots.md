@@ -16,8 +16,8 @@ Remember a running VM as it is now, and go back to that whenever you like. For
 example, fill a database once and reset it between tests:
 
 ```sh
-tinydock                 # in one terminal
-docker compose up -d     # in another one, and prepare your data
+eval "$(tinydock --detach)"   # runs in the background
+docker compose up -d     # and prepare your data
 tinydock checkpoint
 npm test
 tinydock reset           # as after the checkpoint, in about 0.2 s
@@ -32,6 +32,8 @@ tinydock reset           # as after the checkpoint, in about 0.2 s
   the VM's own memory after much work, because Linux keeps files that it has read. With `--disk`, the
   old content of blocks that change is kept in a file without a name beside the image.
 - Files of a `--share` folder are on your computer and do not go back.
+- With several VMs, `--vm NAME` says which one. Without it, a command is for the VM that `DOCKER_HOST`
+  names, or for the only one.
 - It works for one VM with at most 3 GiB of memory, not for clusters.
 - For VMs from snapshots there are [`vm.checkpoint()` and `vm.reset()`](node-api.md) in Node.js.
 
@@ -41,7 +43,7 @@ Large apps start slowly in a VM. Start them once, keep them in a snapshot, and
 begin from there every time:
 
 ```sh
-tinydock snapshot save ./my-app --jit --mem 3072 --docker --disk ./my-app.img -- \
+tinydock snapshot save ./my-app --jit --mem 3g --disk ./my-app.img -- \
   docker compose up -d --wait
 tinydock snapshot restore ./my-app --jit
 ```
@@ -62,7 +64,9 @@ On a laptop with 8 cores, from the command to the first answer:
 - `--disk` keeps Docker's data on a disk image, as the images of large apps do
   not fit in the VM's memory. These snapshots take about 2.5 GB. You can delete
   the disk image afterwards.
-- Ports are the same as in the Compose file. Change one with `-p HOST:VM`.
+- Ports are the same as in the Compose file. Change one with `--map HOST:PUBLISHED`, for example `--map 9000:8080`.
+- `--detach` runs the copy in the background, `--name` gives it a name for `tinydock list`, `exec` and `stop`,
+  and `--port` sets the port of its Docker API.
 - Every restore begins from the saved state, and changes are gone after Ctrl-C.
   To keep data, use [`tinydock --disk`](docker.md#keep-your-data).
 - Folders from this computer are not available in a snapshot. Use volumes, or
@@ -97,7 +101,7 @@ Use a new directory for each save. The following commands create a file inside t
 guest and read it back twice. Each restore starts from the saved state.
 
 ```sh
-tinydock snapshot save ./ready --exec 'echo hello >/tmp/marker'
+tinydock snapshot save ./ready --no-docker --exec 'echo hello >/tmp/marker'
 tinydock snapshot verify ./ready
 tinydock snapshot restore ./ready --exec 'cat /tmp/marker && rm /tmp/marker'
 tinydock snapshot restore ./ready --exec 'cat /tmp/marker'
@@ -116,7 +120,7 @@ state they had then. Restart them after restore if they generate keys or
 tokens. See the [snapshot guide](../tools/snapshot-probe.md)
 for PostgreSQL login, port mapping, tests and compatibility limits.
 
-Use `tinydock snapshot --help` for storage commands. Native
+Use `tinydock snapshot copy --help` for storage commands. Native
 snapshots can be inspected, verified and copied without booting the guest. The
 [storage guide](oci-snapshots.md) covers local OCI layouts and digest-pinned transfers through OCI registries and
 [S3-compatible storage](oci-snapshots.md#s3-compatible-storage).

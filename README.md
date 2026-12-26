@@ -13,13 +13,17 @@ your computer:
 ```sh
 export DOCKER_HOST=tcp://127.0.0.1:2375     # in another terminal
 docker run -d -p 8080:80 nginx:alpine
-curl http://127.0.0.1:8080
+curl --retry 5 --retry-connrefused http://127.0.0.1:8080
 ```
-
-> tinydock is not on npm yet. Until then, use `npx github:obegron/tinydock`.
 
 It needs Node.js 22.15 or newer, on an ordinary user account. Inside is a PC in software: the
 Bochs emulator as WebAssembly, with Alpine Linux and Docker.
+
+For the commands below, install it: `npm install --global tinydock`. For the tests of a Node.js project, use
+`npm install --save-dev tinydock`, and write `npx` before them.
+
+> tinydock is not on npm yet, so none of these three commands work today. Until then, use
+> `npx --allow-git=root github:obegron/tinydock` (without `--allow-git=root` before npm 12).
 
 **What to expect.** Emulation costs speed. A shell, a web server or a database for tests works
 well. Work that computes a lot is many times slower than normal, and the first start of a large
@@ -50,6 +54,7 @@ Testcontainers needs nothing else. For the `docker` command, you need
 tinydock --disk ./docker.img     # keep images, containers and volumes
 tinydock --share .               # for Compose files that mount ./config
 tinydock --web                   # a dashboard in the browser
+tinydock --detach                # in the background, until tinydock stop
 ```
 
 Without `--disk`, everything is gone when tinydock stops. `docker compose`, `docker build` and
@@ -62,7 +67,7 @@ Fill a database once. Then go back to exactly that after every test:
 ```sh
 tinydock checkpoint
 npm test                # delete, migrate, break it
-tinydock reset          # [tinydock] back at the checkpoint after 0.2 s
+tinydock reset          # [tinydock] tinydock is back at the checkpoint after 0.2 s
 ```
 
 It is not a rollback or a restart. The whole machine goes back, with its memory: containers,
@@ -76,7 +81,7 @@ A snapshot is a machine saved in files, with everything running. Start as many c
 like, each in about a second and each with its own data:
 
 ```sh
-tinydock snapshot save ./my-app --docker --disk ./my-app.img -- docker compose up -d --wait
+tinydock snapshot save ./my-app --disk ./my-app.img -- docker compose up -d --wait
 tinydock snapshot restore ./my-app
 ```
 
@@ -93,7 +98,6 @@ copy:
 import { fixture } from "tinydock";
 
 const postgres = fixture("./.tinydock/postgres", {
-  docker: true,
   pull: "postgres:17-alpine",
   exec: `docker run -d --name db -e POSTGRES_PASSWORD=secret -p 5432:5432 postgres:17-alpine
     until docker exec db pg_isready -h 127.0.0.1; do sleep 1; done`,
@@ -137,8 +141,9 @@ tinydock pause                    # stop everything, with its clock, and think
 tinydock checkpoint               # before the risky step. tinydock reset goes back
 ```
 
-The containers need no preparation. `--json` gives data instead of tables, and
-`--network 'public,*.example.com:443'` limits what the machine can reach. `tinydock guide` prints
+The containers need no preparation. `--json` gives data instead of tables.
+`--network public` keeps the machine out of your local network, and `--network 'pypi.org:443,*.example.com:443'`
+opens only these sites. `tinydock guide` prints
 the [guide for agents](docs/agents.md).
 
 ## Kubernetes and clusters
@@ -149,7 +154,7 @@ tinydock cluster --type k3s --disk ./k3s --web   # Kubernetes, for kubectl and h
 ```
 
 Each machine uses a CPU core of its own, so containers that are busy at the same time run
-faster. The first start of Kubernetes takes several minutes. With `--disk`, a cluster sleeps when
+faster. The first start of Kubernetes takes 3 to 10 minutes. With `--disk`, a cluster sleeps when
 you stop it, and goes on in seconds. See [clusters](docs/cluster.md) and
 [Kubernetes](docs/kubernetes.md).
 

@@ -52,7 +52,7 @@ test "$(wget -T 10 -qO- http://127.0.0.1:20800/health)" = ok` });
 } else if (mode === "restore" && dir) {
   const port = await freePort();
   await measure(port, async () => {
-    const vm = await restore(dir, { publish: [port + ":20800"] });
+    const vm = await restore(dir, { map: [port + ":20800"] });
     return vm.close;
   });
 } else if (mode === "docker" && !dir) {

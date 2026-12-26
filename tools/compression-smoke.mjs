@@ -8,7 +8,7 @@ import { save, restore } from "../lib/snapshot/api.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-filter-"));
 // A fresh deadline per step: the slow-producer case alone takes over two minutes.
-const options = (ms = 120000) => ({ dist: process.argv[2] ?? "dist", signal: AbortSignal.timeout(ms) });
+const options = (ms = 120000) => ({ docker: false, dist: process.argv[2] ?? "dist", signal: AbortSignal.timeout(ms) });
 try {
   const snapshot = path.join(dir, "snapshot");
   await save(snapshot, { ...options(), exec: `set -eu -o pipefail
@@ -20,7 +20,7 @@ try {
     if tdio gunzip </tmp/zeros.gz | head -c 1 >/dev/null; then exit 1; fi
     head -c 1048577 /usr/bin/docker >/tmp/data
     tdio gzip </tmp/data >/tmp/data.gz` });
-  const guest = await restore(snapshot, options());
+  const guest = await restore(snapshot, (({ docker, ...rest }) => rest)(options()));
   try {
     await guest.exec(`set -eu -o pipefail
       tdio gunzip </tmp/data.gz | cmp - /tmp/data
@@ -29,7 +29,7 @@ try {
   // A producer that pauses longer than the host's 120 s idle limit: tdio
   // flushes buffered input after 1 s and keeps the stream alive with
   // empty writes, so nothing expires and the bytes still match.
-  const slow = await restore(snapshot, options(300000));
+  const slow = await restore(snapshot, (({ docker, ...rest }) => rest)(options(300000)));
   try {
     await slow.exec(`set -eu -o pipefail
       out=$({ echo first; sleep 2; echo second; sleep 130; echo third; } | tdio gzip | gunzip -c | tr '\\n' ' ')

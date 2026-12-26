@@ -22,5 +22,5 @@ test("a wrong --network is refused before anything starts", async () => {
     assert.match(stderr, /--network: must be none/);
   }
   await assert.rejects(async () => save("/nonexistent/x", { docker: true, network: "lan,,public" }), /network: must be/);
-  await assert.rejects(async () => save("/nonexistent/x", { network: "none" }), /requires a Docker snapshot/);
+  await assert.rejects(async () => save("/nonexistent/x", { docker: false, network: "none" }), /requires a Docker snapshot/);
 });

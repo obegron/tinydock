@@ -82,6 +82,15 @@ test("Docker makes the list for unusual archives", async t => {
   }
 });
 
+test("no partial list stays when its file opens late", async t => {
+  const open = fs.open;
+  t.mock.method(fs, "open", (...args) => setTimeout(() => open(...args), 50));
+  const { dir, found } = await list(t, Buffer.concat([header("a", { type: "S" }), end]));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(found, null);
+  assert.deepEqual(fs.readdirSync(dir), ["layer.tar"]);
+});
+
 test("a damaged layer is removed, also when its list exists", async t => {
   const { dir, layer, digest, found } = await list(t, Buffer.concat([file("a", "one"), end]));
   assert.equal(await layerList(layer, digest), found);

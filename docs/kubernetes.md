@@ -11,7 +11,7 @@ kubectl apply -f app.yaml
 
 - VM 1 runs the Kubernetes server, and pods like the other VMs. There is only
   ever one server. `--nodes 1` works too.
-- The first start prepares a snapshot, which took 7 minutes on a laptop. Later
+- The first start prepares a snapshot, which took 3 to 7 minutes on a laptop. Later
   starts take about 20 s.
 - `KUBECONFIG` is a file of its own; `~/.kube/config` stays as it is. With
   another `--port` or `--bind`, its name ends in those. It disappears
@@ -33,7 +33,7 @@ kubectl apply -f app.yaml
   controller. It takes those without a class, and those of the class `tinydock` or
   `traefik`. WebSockets work, HTTPS does not. For a service that is only inside
   the cluster it adds a second one with a node port, named `td-<service>`.
-- When port 8080 is in use, tinydock chooses another and prints it.
+- When port 8080 is in use, tinydock chooses another and prints it. `--ingress-port` sets it.
 - Browsers and `curl` find every name under `.localhost` on your computer. Other
   programs may need the header `Host: app.localhost`.
 

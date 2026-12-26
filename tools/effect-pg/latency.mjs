@@ -108,7 +108,7 @@ const port = await freePort();
 const start = performance.now();
 // TD_PG_TIMINGS=1 prints the restore phases to stderr.
 const onTiming = process.env.TD_PG_TIMINGS ? event => console.error(JSON.stringify(event)) : undefined;
-const vm = await restore(snapshot, { publish: [port + ":25432"], onTiming });
+const vm = await restore(snapshot, { map: [port + ":25432"], onTiming });
 const restoreMs = performance.now() - start;
 const client = () => postgres({ host: "127.0.0.1", port, username: "test", password: "test", database: "test",
   max: 1, prepare: false });

@@ -12,9 +12,10 @@ const docker = process.argv.includes("--docker");
 const listeners = process.listenerCount("SIGINT");
 try {
   if (!docker) {
-    await assert.rejects(save(dir, { exec: "exit 5" }), { exitCode: 5 });
+    await assert.rejects(save(dir, { docker: false, exec: "exit 5" }), { exitCode: 5 });
     const failure = [];
     await assert.rejects(save(dir, {
+      docker: false,
       exec: "td_progress waiting; echo confidential; sleep 40",
       setupTimeoutMs: 3000, onTiming: event => failure.push(event),
     }), { name: "TimeoutError", phase: "setup", message: /last marker waiting/ });

@@ -91,9 +91,9 @@ test("save commands and bind addresses are checked before starting a VM", async 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-suite-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const cli = (...args) => spawnSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args], { encoding: "utf8" }).stderr;
-  assert.match(cli("save", path.join(dir, "a"), "--", "true"), /--docker -- COMMAND/);
-  assert.match(cli("save", path.join(dir, "a"), "--docker", "--"), /--docker -- COMMAND/);
+  assert.match(cli("save", path.join(dir, "a"), "--no-docker", "--", "true"), /VM with Docker/);
+  assert.match(cli("save", path.join(dir, "a"), "--"), /-- needs a command/);
   assert.match(cli("save", path.join(dir, "a"), "--bind", "127.0.0.2"), /--bind requires/);
-  await assert.rejects(save(path.join(dir, "a"), { prepare() {} }), /docker: true/);
+  await assert.rejects(save(path.join(dir, "a"), { docker: false, prepare() {} }), /with Docker/);
   await assert.rejects(restore(dir, { bind: "localhost" }), /IPv4/);
 });

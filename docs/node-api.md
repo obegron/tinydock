@@ -74,7 +74,7 @@ test("guest changes are disposable", async t => {
 - `save(dir, options)` returns `{ path, id, output }` with an absolute path,
   logical snapshot ID and setup command output. Use `path` for restoring.
   The logical ID is different from a cached revision digest. `mem` sets the
-  guest RAM in MiB, up to 3072 (default 1536 with `docker: true`, else 256).
+  guest RAM in MiB, up to 3072 (default 1536, or 256 with `docker: false`).
   A restore keeps the saved size.
 - `save` and `restore` with `jit: true` translate the guest code that runs
   most, like `tinydock --jit`. `TINYDOCK_JIT=1` sets it for all VMs, and
@@ -82,7 +82,7 @@ test("guest changes are disposable", async t => {
   translated, which helps when short VMs follow each other. Shared code is about
   4% slower in itself, so set `shareJit: false` for a single VM that runs long.
 - `save` and `restore` with `network` limit what a Docker VM can reach, like
-  `tinydock --network`: `network: "none"` or `network: "public,*.example.com:443"`.
+  `tinydock --network`: `network: "none"` or `network: "pypi.org:443,*.example.com:443"`.
   It is not saved in the snapshot.
 - `restore` with `keepMemory: true` keeps the unpacked memory of the snapshot for
   later restores in this process, on Linux. They then take about half the time and
@@ -93,7 +93,7 @@ test("guest changes are disposable", async t => {
   `UV_THREADPOOL_SIZE` to the number of cores before you start Node. By default, 4
   threads load the memory of all of them. The `tinydock snapshot` commands do this
   by themselves.
-- `save` with `docker: true` and `disk: FILE` keeps Docker's data on a disk
+- `save` with `disk: FILE` keeps Docker's data on a disk
   image instead of in RAM, for data that does not fit there. The file is
   created if new (`diskSize`, default `"20G"`), or continues from an earlier
   `--disk` run. See [Snapshots with a disk](#snapshots-with-a-disk).
@@ -130,7 +130,6 @@ import pg from "pg";
 import { fixture } from "tinydock";
 
 const postgres = fixture("./.tinydock/postgres", {
-  docker: true,
   pull: "postgres:17-alpine",
   exec: `set -e
     docker run -d --name db -e POSTGRES_PASSWORD=secret -p 5432:5432 postgres:17-alpine
@@ -189,7 +188,7 @@ core, and memory for the guest RAM it touches.
 ## Snapshots with a disk
 
 ```sh
-tinydock snapshot save ./db --docker --mem 3072 --disk ./data.img \
+tinydock snapshot save ./db --mem 3072 --disk ./data.img \
   --setup-timeout-ms 1800000 --exec 'docker start db && ./wait-until-ready'
 tinydock snapshot restore ./db
 ```
@@ -348,7 +347,7 @@ Snapshots still contain live data and may contain secrets.
 ```js
 import { save, restore } from "tinydock";
 
-const saved = await save("./docker-ready", { docker: true });
+const saved = await save("./docker-ready");
 const vm = await restore(saved.path);
 try {
   const response = await fetch(vm.dockerHost.replace("tcp:", "http:") + "/_ping");
@@ -358,10 +357,10 @@ try {
 }
 ```
 
-Set `pull` to one public image name when saving with `docker: true` to
+Set `pull` to one public image name to
 load it before `exec`. For a guest prepared with the
 [PostgreSQL example](../tools/snapshot-probe.md#postgresql-example),
-use `restore("./pg", { publish: ["5432:25432"] })`. Mappings use host port
+use `restore("./pg", { map: ["5432:25432"] })`. Mappings use host port
 first, then the Docker-published VM port. Set `autoForward: false` to
 disable container port forwarding and keep only the Docker API.
 
@@ -378,7 +377,7 @@ for any service. For example, with an HTTP server published on VM port 80,
 
 ```js
 const web = await restore("./web", {
-  publish: ["8080:80"],
+  map: ["8080:80"],
   async waitForReady({ signal }) {
     const response = await fetch("http://127.0.0.1:8080/health", { method: "HEAD", signal });
     if (!response.ok) throw new Error(`Health check failed (${response.status})`);
@@ -455,7 +454,7 @@ once. For example, preload the image your tests use, then run an existing
 suite against a fresh copy of the guest each time.
 
 ```sh
-tinydock snapshot save ./docker-ready --docker --pull redis:7-alpine
+tinydock snapshot save ./docker-ready --pull redis:7-alpine
 tinydock snapshot alias tests ./docker-ready
 tinydock snapshot test @tests -- node --test
 ```
@@ -542,7 +541,7 @@ static final RabbitMQContainer rabbit =
 ```
 
 ```sh
-tinydock snapshot save ./rabbit --docker -- mvn test -Dtest=RabbitMqTest
+tinydock snapshot save ./rabbit -- mvn test -Dtest=RabbitMqTest
 tinydock snapshot test ./rabbit -- mvn test -Dtest=RabbitMqTest
 ```
 

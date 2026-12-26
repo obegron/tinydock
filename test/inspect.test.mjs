@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { describe, facts, netLines, traceNoise, traceScript } from "../lib/inspect.mjs";
+import { describe, facts, netLines, netText, traceCall, traceNoise, traceScript } from "../lib/inspect.mjs";
 import { closest, mebibytes, splitCommand } from "../lib/cli.mjs";
 import { duration, table } from "../lib/vms.mjs";
 
@@ -67,8 +67,14 @@ ${at} veth3 P   IP 172.18.0.3.44254 > 172.18.0.2.81: Flags [S], seq 5, length 0
 ${at} vetha P   IP 172.18.0.2.81 > 172.18.0.3.44254: Flags [R.], seq 0, ack 6, win 0, length 0
 ${at} eth0  Out IP 10.0.2.15.50000 > 9.9.9.9.443: Flags [S], seq 5, length 0
 ${at} eth0  In  IP 9.9.9.9.443 > 10.0.2.15.50000: Flags [S.], seq 5, length 0`.split("\n").map(line).filter(Boolean);
-  assert.deepEqual(events.map(({ from, result, to }) => [from, result, to]), [
-    ["cli", "open", "web:80"], ["cli", "open", "example.com:80 (172.66.147.243)"], ["DNS", "no name", "example.org"], ["cli", "refused", "web:81"]]);
+  assert.deepEqual(events.map(event => [event.from, event.result, netText(event).slice(39)]), [
+    ["cli", "open", "web:80 (172.18.0.2)"], ["cli", "open", "example.com:80 (172.66.147.243)"], ["DNS", "no name", "example.org"], ["cli", "refused", "web:81 (172.18.0.2)"]]);
+});
+
+test("trace gives calls in parts", () => {
+  assert.deepEqual(traceCall('[pid   479] 08:47:03.729382 openat(AT_FDCWD, "/etc/x", O_RDONLY) = -1 ENOENT (No such file or directory) <0.000021>'),
+    { time: "08:47:03.729382", pid: 479, call: "openat", args: 'AT_FDCWD, "/etc/x", O_RDONLY', result: "-1", error: "ENOENT", seconds: 0.000021 });
+  assert.deepEqual(traceCall("# 12 waits in futex: x"), { text: "# 12 waits in futex: x" });
 });
 
 test("names of containers cannot become part of the script", () => {

@@ -57,7 +57,7 @@ try {
   fs.mkdirSync(path.join(home, "node_modules"));
   fs.symlinkSync(pkg, path.join(home, "node_modules", "tinydock"), "dir");
   const snapshot = (...args) => run(path.join(pkg, "bin/tinydock.mjs"), ["snapshot", ...args]);
-  snapshot("save", "./ready", "--exec", "echo hello >/tmp/marker");
+  snapshot("save", "./ready", "--no-docker", "--exec", "echo hello >/tmp/marker");
   const { id, revision: native } = JSON.parse(snapshot("verify", "./ready"));
   const cache = path.join(home, ".cache", "tinydock", "snapshots");
   fs.mkdirSync(cache, { recursive: true });

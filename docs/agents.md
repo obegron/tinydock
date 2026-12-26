@@ -11,10 +11,14 @@ The same tools help people who want to know what a container is doing.
 ## Start
 
 ```sh
-tinydock --name lab --network public     # in the background, or in a terminal of its own
-tinydock list --json                     # wait until its state is "ready", about 15 seconds
-export DOCKER_HOST=tcp://127.0.0.1:2375  # for docker, docker compose and Testcontainers
+eval "$(tinydock --detach --name lab --network public)"   # ready after about 15 seconds
+docker compose up -d                                      # DOCKER_HOST is set
+tinydock stop lab                                         # at the end
 ```
+
+`--detach` returns when the VM is ready, and prints the line that sets `DOCKER_HOST`. If port 2375 is
+in use, add `--port`. With several VMs, each command takes `--vm NAME`. Without it, a command is for
+the VM that `DOCKER_HOST` names, or for the only one. It never guesses.
 
 For one command, this does everything and exits with its result:
 
@@ -41,7 +45,7 @@ once, see [snapshots](snapshots.md).
 | To know | Use |
 |---|---|
 | What runs, what is busy, what looks wrong | `tinydock inspect`, `--json` for all processes |
-| Why a program hangs or fails | `tinydock trace web --seconds 5` |
+| Why a program hangs or fails | `tinydock trace web --seconds 5`, `--json` for one object per line |
 | Only what failed: missing files, refused connections | `tinydock trace web --errors --seconds 5` |
 | Where its time goes | `tinydock trace web --count --seconds 5` |
 | Whom it contacts, and what was refused | `tinydock net web --seconds 10`, `--json` for one object per line |
@@ -60,6 +64,9 @@ job        Exited (3) 2 seconds ago  0%   0 MiB   0
 Look at:
   container job ended with exit code 3: docker logs job
 ```
+
+For copying files without `--share`: `tinydock exec "cat > /root/data.csv" < data.csv`, and the other way
+around `tinydock exec "cat /root/out.csv" > out.csv`.
 
 `net` shows each connection with the name that was looked up:
 
@@ -93,7 +100,8 @@ tinydock exec "ls -l /proc/$pid/root/tmp; cat /proc/$pid/status"
 ## Rules for a safe sandbox
 
 - `--network none`, `public` or a list of sites limits what the VM and its containers reach.
-  Without it, they can reach your local network. See [Limit the network](docker.md#limit-the-network).
+  Without it, they can reach your local network. For an agent, `--network public` is a good start: the
+  internet, but not your local network. See [Limit the network](docker.md#limit-the-network).
 - Containers see folders of your computer only with `--share`, and can change them. Share a
   copy if that matters.
 - The limits are for the VM. An agent that runs on your computer, beside tinydock, has its usual

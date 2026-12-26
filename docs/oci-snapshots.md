@@ -23,7 +23,7 @@ See [the guest examples](../tools/snapshot-probe.md) for bootstrap and
 PostgreSQL setup.
 
 ```sh
-tinydock snapshot save ./ready --docker --title "Docker fixture"
+tinydock snapshot save ./ready --title "Docker fixture"
 tinydock snapshot inspect ./ready
 tinydock snapshot verify ./ready
 tinydock snapshot copy ./ready ./another
@@ -63,7 +63,7 @@ tinydock snapshot push ./pg oci://registry.example.org/team/pg:17
 tinydock snapshot inspect oci://registry.example.org/team/pg:17
 # DIGEST is the trusted manifest revision including sha256: from the publisher.
 tinydock snapshot pull "oci://registry.example.org/team/pg@$DIGEST"
-tinydock snapshot restore "$DIGEST" -p 5432:25432
+tinydock snapshot restore "$DIGEST" --map 5432:25432
 ```
 
 Push publishes to the requested tag, potentially moving it. Its JSON result
@@ -99,7 +99,7 @@ tinydock snapshot inspect s3://my-private-bucket/fixtures/pg
 # Use the trusted publisher's revision field, including sha256:.
 tinydock snapshot verify "s3://my-private-bucket/fixtures/pg@$DIGEST"
 tinydock snapshot pull "s3://my-private-bucket/fixtures/pg@$DIGEST"
-tinydock snapshot restore "$DIGEST" -p 5432:25432
+tinydock snapshot restore "$DIGEST" --map 5432:25432
 ```
 
 The client signs path-style GET, HEAD and PUT requests with
@@ -133,7 +133,7 @@ logical snapshot ID and the native remote revision. In the example, set
 ```sh
 tinydock snapshot pack ./pg ./pg-packed
 tinydock snapshot verify ./pg-packed --pack-digest "$PACK_DIGEST"
-tinydock snapshot restore ./pg-packed --pack-digest "$PACK_DIGEST" -p 5432:25432
+tinydock snapshot restore ./pg-packed --pack-digest "$PACK_DIGEST" --map 5432:25432
 ```
 
 To share existing packs with a second capture, keep both destinations on
@@ -171,7 +171,7 @@ REMOTE=s3://my-private-bucket/fixtures/pg
 tinydock snapshot push ./pg-packed "$REMOTE" --pack-digest "$PACK_DIGEST"
 tinydock snapshot pull "$REMOTE@$PACK_DIGEST" --pack-dir ./received
 tinydock snapshot verify ./received --pack-digest "$PACK_DIGEST"
-tinydock snapshot restore ./received --pack-digest "$PACK_DIGEST" -p 5432:25432
+tinydock snapshot restore ./received --pack-digest "$PACK_DIGEST" --map 5432:25432
 ```
 
 Packed pushes automatically reuse matching objects at the same prefix.

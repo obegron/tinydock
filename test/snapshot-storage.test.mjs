@@ -723,8 +723,8 @@ test("snapshot help and argument errors work without a guest image", () => {
     { encoding: "utf8", stdio: "pipe", env: { ...process.env, TINYDOCK_DIST: "/missing" } });
   assert.match(cli("-h"), /snapshot restore/);
   for (const [args, expected] of [
-    [["save", "dir", "--pull", "alpine"], /--pull requires save --docker/],
-    [["restore", "--unknown"], /Unknown option/],
+    [["save", "dir", "--no-docker", "--pull", "alpine"], /--pull is for save, with Docker/],
+    [["restore", "--unknown"], /unknown option --unknown/],
     [["cache", "clear"], /cache ls, du or rm/],
     [["pack", "dir", "out", "--base", "base"], /--base-digest/],
   ]) {
@@ -770,10 +770,10 @@ test("public API rejects invalid options and pre-aborted calls before starting a
   const signal = AbortSignal.abort();
   await assert.rejects(save("unused", { signal }), { name: "AbortError" });
   await assert.rejects(restore("unused", { signal }), { name: "AbortError" });
-  await assert.rejects(save("unused", { pull: "alpine" }), /docker: true/);
+  await assert.rejects(save("unused", { docker: false, pull: "alpine" }), /with Docker/);
   await assert.rejects(save("unused", { docker: true, warm: {} }), /warm connections/);
   await assert.rejects(save("@demo"), /directory/);
-  await assert.rejects(restore("unused", { publish: ["5432:25432"], autoForward: false }), /forwarding/);
+  await assert.rejects(restore("unused", { map: ["5432:25432"], autoForward: false }), /forwarding/);
   await assert.rejects(restore("unused", { packDigest: "bad" }), /digest/);
 });
 

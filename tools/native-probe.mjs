@@ -39,7 +39,7 @@ test("a fixture is built once, and again after a change", async t => {
   const log = message => { if (/^Building|again$/.test(message)) builds++; };
   let builds = 0;
   const read = async exec => {
-    const vm = await fixture(dir, { exec, log }).restore();
+    const vm = await fixture(dir, { docker: false, exec, log }).restore();
     try { return (await vm.exec("cat /tmp/word; echo changed >/tmp/word")).trim(); }
     finally { await vm.close(); }
   };

@@ -47,6 +47,8 @@ async function boot(docker, driver) {
         // over a previously executed file on the 9p root.
         child.stdin.write([
           checkMount,
+          // Ctrl-C and Ctrl-\\ reach the programs that a shell starts.
+          "grep -q '^SigIgn:.*[0189]$' /proc/self/status",
           "tdio get clock .td/check", "a=$(cat /.td/check)", "sleep 0.1",
           "tdio get clock .td/check", "b=$(cat /.td/check)", 'test "$a" -lt "$b"',
           "cp /bin/busybox /.td/true", "/.td/true",
@@ -78,6 +80,21 @@ async function boot(docker, driver) {
   }
 }
 
+// A VM in the background, with the commands that find it by its name
+function background() {
+  const run = (...command) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, ["bin/tinydock.mjs", ...command], { env, encoding: "utf8", timeout: 60000 });
+    assert.equal(status, 0, `${command.join(" ")}: ${stderr}`);
+    return stdout;
+  };
+  try {
+    run("--detach", "--no-docker", "--name", "smoke", "--dist", args[2]);
+    assert.deepEqual(JSON.parse(run("list", "--json")).map(({ name }) => name), ["smoke"]);
+    assert.match(run("exec", "--", "grep", "SigIgn", "/proc/self/status"), /[0189]\n$/);
+  } finally { run("stop", "smoke"); }
+  assert.deepEqual(JSON.parse(run("list", "--json")), []);
+}
+
 try {
   fs.mkdirSync(share);
   fs.writeFileSync(path.join(share, "input"), payload);
@@ -91,6 +108,7 @@ try {
   } else {
     await boot(true, "nbd");
     await boot(false, "nbd");
+    background();
   }
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

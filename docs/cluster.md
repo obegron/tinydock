@@ -18,6 +18,7 @@ docker compose up -d
   but not shrink. Keep the images together: they belong to one cluster.
 - With `--disk`, the cluster [goes to sleep](#sleep) when you stop it, and the
   next start goes on from there in about 2 s.
+- `--detach` runs it in the background, until `tinydock stop`.
 - `--type k3s` makes it a [Kubernetes cluster](kubernetes.md) as well.
 - `--web` or `--app` opens the dashboard. It shows all containers with their
   VM, the load of each VM, and a terminal for each VM.
@@ -84,7 +85,7 @@ tinydock cluster --from ./my-app --jit
 Use the buttons on the dashboard, or these commands in another terminal:
 
 ```sh
-tinydock cluster ls
+tinydock cluster ls        # --vm NAME, if several clusters run
 tinydock cluster add       # ready after about 25 s
 tinydock cluster stop 3    # VM 3 and its containers
 tinydock cluster start 3

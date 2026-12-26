@@ -17,7 +17,7 @@ const cli = fileURLToPath(new URL("./snapshot.mjs", import.meta.url));
 
 function execute(action, script) {
   const args = [cli, action, snapshot, "--exec", "set -e\n" + script];
-  if (docker && action === "save") args.push("--docker");
+  if (!docker && action === "save") args.push("--no-docker");
   const output = path.join(root, "output");
   const fd = fs.openSync(output, "w");
   try {

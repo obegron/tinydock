@@ -117,7 +117,7 @@ test("a directory with disks keeps its type of cluster", t => {
   assert.equal(clusterType(dir, "k3s"), "k3s");
   fs.writeFileSync(path.join(dir, "vm1.img"), "");
   assert.equal(clusterType(dir), "swarm");
-  assert.throws(() => clusterType(dir, "k3s"), /type swarm, not k3s/);
+  assert.throws(() => clusterType(dir, "k3s"), /type docker, not k3s/);
   fs.writeFileSync(path.join(dir, "cluster.json"), '{"type":"k3s"}');
   assert.equal(clusterType(dir), "k3s");
 });

@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" />
 /** Experimental: names and options can change until version 1.0. */
 
 /** An address on this computer that leads to a port of a container. */
@@ -30,7 +31,7 @@ export interface StartedVM extends RunningVM {
 }
 
 interface Common {
-  /** What the VM can reach: "none", or a list such as "public,*.example.com:443". Default: everything this computer can. */
+  /** What the VM can reach: "none", or a list such as "pypi.org:443,*.example.com:443". Default: everything this computer can. */
   network?: string;
   /** Translates the code that runs most. Faster for long work, and uses more memory. */
   jit?: boolean;
@@ -65,7 +66,7 @@ export interface StartOptions extends Common {
 export function start(options?: StartOptions): Promise<StartedVM>;
 
 export interface SaveOptions extends Common {
-  /** Default false: plain Linux. */
+  /** false: plain Linux, which starts faster. Default true. */
   docker?: boolean;
   title?: string;
   /** An image to pull before exec. */
@@ -89,8 +90,12 @@ export function save(dir: string, options?: SaveOptions): Promise<{ path: string
 
 export interface RestoreOptions extends Common {
   packDigest?: string;
-  /** "HOST:VM" ports. */
-  publish?: string[];
+  /** Other ports on this computer, as "HOST:PUBLISHED". */
+  map?: string[];
+  /** Port of the Docker API, 0 for a free one. This process serves it then, so do not wait for docker with execFileSync. */
+  port?: number;
+  /** For tinydock list and exec. */
+  name?: string;
   /** Opens the published ports on this computer. Default true. */
   autoForward?: boolean;
   bind?: string;

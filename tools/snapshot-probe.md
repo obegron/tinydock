@@ -17,7 +17,7 @@ Use `--dist DIR` to override `TINYDOCK_DIST` for one command. Launch tinydock on
 to cache Bochs, or point `TINYDOCK_BOCHS_DIR` at a local build.
 
 ```sh
-node tools/snapshot.mjs save "$HOME/td-docker" --docker
+node tools/snapshot.mjs save "$HOME/td-docker"
 node tools/snapshot.mjs restore "$HOME/td-docker"
 ```
 
@@ -49,7 +49,7 @@ Install the host `psql` client. This example uses a free localhost port 5432.
 Keep the same VM image and Node version for capture and restore.
 
 ```sh
-node tools/snapshot.mjs save "$HOME/td-pg" --docker --pull postgres:17-alpine \
+node tools/snapshot.mjs save "$HOME/td-pg" --pull postgres:17-alpine \
   --exec "$(cat tools/postgres-setup.sh)"
 node tools/postgres-probe.mjs "$HOME/td-pg" 5432
 ```
@@ -63,7 +63,7 @@ original data, server start time and database system identifier.
 For interactive use, restore with port 5432 on the host.
 
 ```sh
-node tools/snapshot.mjs restore "$HOME/td-pg" -p 5432:25432
+node tools/snapshot.mjs restore "$HOME/td-pg" --map 5432:25432
 ```
 
 In another terminal, run the printed `export DOCKER_HOST=...` command
@@ -83,7 +83,7 @@ used memory-backed temporary storage. This is a test fixture, not a backup.
 
 ## Port remapping
 
-Use `-p HOST:VM` or `--publish HOST:VM` during an interactive Docker restore.
+Use `--map HOST:PUBLISHED` during an interactive Docker restore.
 The right side is the port Docker published **inside the VM**. For the
 PostgreSQL example, the path is host 5432 → VM 25432 → container 5432.
 Changing the host port leaves the saved snapshot and Docker metadata intact.
@@ -91,8 +91,8 @@ Docker inspection and `docker port` still show 25432. Use the chosen host
 port in your client.
 
 Omit `-p` to keep the original mapping. For another host port, try
-`-p 5433:25432`. Repeat the option for distinct published ports, for example
-`-p 5432:25432 -p 8080:28080` when both are published. Each mapping replaces
+`--map 5433:25432`. Repeat the option for distinct published ports, for example
+`--map 5432:25432 --map 8080:28080` when both are published. Each mapping replaces
 the default listener for that VM port and applies to its published TCP and
 UDP bindings. Unspecified ports keep their original numbers. Mappings must
 refer to running containers at restore time. The launcher checks for port
