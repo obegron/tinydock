@@ -66,7 +66,7 @@ test("IPC handles early assignments, releases, cancellation and shutdown", async
 });
 
 // Windows reserves blocks of UDP ports, and gives out TCP ports in a row. So a
-// free UDP port comes first, and TCP uses the same number.
+// free UDP port comes first, and TCP uses the same number. A reserved block can have 100 ports.
 async function listenWhereUdpIsFree() {
   for (let attempt = 1; ; attempt++) {
     const udp = dgram.createSocket("udp4");
@@ -77,7 +77,7 @@ async function listenWhereUdpIsFree() {
       await once(server, "listening");
       return server;
     } catch (error) {
-      if (attempt === 20) throw error;
+      if (attempt === 500) throw error;
     } finally { await new Promise(resolve => udp.close(resolve)); }
   }
 }
