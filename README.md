@@ -149,7 +149,8 @@ tinydock checkpoint               # before the risky step. tinydock reset goes b
 The containers need no preparation. `--json` gives data instead of text. Without `--seconds`, `trace` and
 `net` go on until Ctrl-C.
 `--network public` keeps the machine out of your local network, and `--network 'pypi.org:443,*.example.com:443'`
-opens only these sites. `tinydock guide` prints
+opens only these sites. `--network sink` is a fake internet: it answers every connection, lets nothing out,
+and `tinydock sink` shows what was sent, HTTPS included. `tinydock guide` prints
 the [guide for agents](docs/agents.md), and `tinydock guide --skill` a small skill that tells them when
 to use it.
 

@@ -191,12 +191,14 @@ local network. `--network` limits that:
 
 ```sh
 tinydock --network none                                  # nothing
+tinydock --network sink                                  # nothing, but every connection is answered and recorded
 tinydock --network public                                # the internet, not the local network
 tinydock --network 'public,192.168.1.20:5432'            # and one computer there
 tinydock --network 'pypi.org:443,*.pythonhosted.org:443' # only these sites
 ```
 
-- It works for `tinydock cluster` and for `tinydock snapshot save`, `restore` and `test`, too.
+- `sink` is a [fake internet](agents.md#a-fake-internet), for a single VM.
+- The others work for `tinydock cluster` and for `tinydock snapshot save`, `restore` and `test`, too.
 - The limits hold for the VM and all its containers, also those with `--privileged`.
   Published ports and traffic between containers work as before.
 - `docker pull` still works, because tinydock pulls images on this computer. `RUN` in a

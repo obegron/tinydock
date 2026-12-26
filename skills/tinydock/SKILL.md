@@ -1,6 +1,6 @@
 ---
 name: tinydock
-description: A whole Linux computer to experiment on, with root, its own kernel and Docker, on any computer with Node.js. Needs no Docker, admin rights or virtualization there. Use it when Docker is missing or not allowed; to run Testcontainers, Compose or Kubernetes; to run, install or examine something risky or unknown; to reproduce a fault on another Linux, with little memory, a full disk, no internet or other kernel settings; to try something destructive again and again from the same state; or to see from outside what a program does, such as its network packets, files and system calls.
+description: A whole Linux computer to experiment on, with root, its own kernel and Docker, on any computer with Node.js. Needs no Docker, admin rights or virtualization there. Use it when Docker is missing or not allowed; to run Testcontainers, Compose or Kubernetes; to run, install or examine something risky or unknown; to reproduce a fault on another Linux, with little memory, a full disk, no internet or other kernel settings; to try something destructive again and again from the same state; or to see from outside what a program does, such as its network packets, files and system calls, also on a fake internet that lets nothing out.
 ---
 
 # tinydock
@@ -21,6 +21,7 @@ tinydock capture port 443 -- docker exec web ./sync      # its packets, taken ou
 tinydock stop lab
 ```
 
+- `--network sink` is a fake internet: `tinydock sink --data` shows what a program sends, and nothing leaves.
 - It is an emulator: work that computes a lot is many times slower than on the computer itself. Where
   a normal Docker is at hand and the task is ordinary, that is faster.
 - In a new shell, `eval "$(tinydock env lab)"` sets `DOCKER_HOST` again.

@@ -110,6 +110,11 @@ function background() {
   const broken = spawnSync(process.execPath, ["bin/tinydock.mjs", "--no-docker", "--boot-log", "--kernel-args", "root=nothing rootfstype=ext4", "--", process.execPath, "-v"], { env, encoding: "utf8", timeout: 60000 });
   assert.equal(broken.status, 1);
   assert.match(broken.stderr, /Linux version [^]*the kernel stopped: VFS: Unable to mount root/);
+  run("--detach", "--no-docker", "--name", "sink", "--dist", args[2], "--network", "sink");
+  try {
+    const sent = run("sink", "--json", "--", process.execPath, "bin/tinydock.mjs", "exec", "--vm", "sink", "wget -T 5 -qO- --post-data=k=1 https://pay.example/x").trim().split("\n").map(JSON.parse).at(-1);
+    assert.deepEqual([sent.protocol, sent.method, sent.host, sent.path, sent.data], ["https", "POST", "pay.example", "/x", "k=1"]);
+  } finally { run("stop", "sink"); }
   run("start", "smoke");
   try { run("exec", "test -s /mnt/data/marker"); } finally { run("stop", "smoke"); }
   assert.deepEqual(JSON.parse(run("list", "--json")), []);

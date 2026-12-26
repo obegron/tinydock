@@ -95,6 +95,7 @@ once, see [snapshots](snapshots.md).
 | Where its time goes | `tinydock trace web --count --seconds 5` |
 | Whom it contacts, and what was refused | `tinydock net web --seconds 10`, `--json` for one object per line |
 | Every packet, and what it carries | `tinydock capture tcp port 5432 --data`, `-w FILE` for Wireshark |
+| What a program would send, without letting it out | `--network sink` at the start, then `tinydock sink --data` |
 | Why the VM does not start | `tinydock --boot-log` |
 | Anything else, as root in the VM | `tinydock exec "dmesg \| tail"` |
 
@@ -159,6 +160,35 @@ tinydock --detach --capture all.pcap               # from the first packet at th
 - What TLS encrypts stays encrypted.
 - With `--data` or `-w`, passwords and keys that are sent unencrypted are in the output.
 
+## A fake internet
+
+With `--network sink`, nothing leaves the machine, but its programs do not notice at once: every name
+exists, every connection opens, HTTP and HTTPS get "200 ok", and mail is accepted. tinydock records it all.
+
+```sh
+tinydock --detach --no-docker --name lab --network sink
+tinydock sink --data -- tinydock exec "sh /root/install.sh"     # what it sends, and to whom
+tinydock sink --json                                           # everything so far
+```
+
+```
+16:06:28  dns    example.com A
+16:06:28  http   GET http://example.com/licence?host=tinydock
+    Host: example.com
+    X-Kernel: 6.18.71-tinydock
+16:06:28  udp    192.0.2.10:5514  24 bytes
+    seen host=tinydock uid=0
+```
+
+- Use it for programs that you do not trust, and to test your own without sending real mail or payments.
+- Encrypted requests are readable, because the machine trusts the certificates of the sink. A container
+  does with `-v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro`, and Node.js
+  in it also needs `-e NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt`. Otherwise you see that a program hangs up.
+- `docker pull` still works, because tinydock pulls images on your computer. `apk add` in the machine and `RUN`
+  in a Dockerfile get the fake internet. So install what you need first, on a `--disk` that you then start with
+  `--network sink`, or in an image.
+- A program that expects a certain answer stops at "ok". Other protocols are recorded without an answer.
+
 ## Change how the kernel starts
 
 ```sh
@@ -168,22 +198,24 @@ tinydock --no-docker --boot-log --kernel-args "root=/dev/sda1"
 
 `--kernel-args` adds settings after those of tinydock, and the last one counts. `--boot-log` shows
 every message of the kernel from its first line on. It comes over a serial port, so it also shows why
-a kernel stops before it has a console, a disk or a network. If it gives up, tinydock ends with
-the reason and exit code 1. Later messages: `tinydock exec dmesg`. The kernel is Linux 6.18, without
+a kernel stops before it has a console, a disk or a network. With either option, tinydock ends
+with the reason and exit code 1 if the kernel gives up. Later messages: `tinydock exec dmesg`. The kernel is Linux 6.18, without
 loadable modules and ftrace. `tinydock exec "zcat /proc/config.gz"` lists what it has.
 
 ## Examine a program that you do not trust
 
 ```sh
-tinydock --detach --no-docker --name lab --network example.com   # or public, or none
+tinydock --detach --no-docker --name lab --network sink          # a fake internet, see above
 tinydock exec "cat > /root/install.sh; touch /tmp/before" < install.sh
 tinydock checkpoint
-tinydock net -- tinydock exec "sh /root/install.sh"              # whom it contacts, or tries to
+tinydock sink --data -- tinydock exec "sh /root/install.sh"      # what it sends, and to whom
 tinydock exec "find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -newer /tmp/before -print"
 tinydock reset                                                   # and once more, step by step:
 tinydock exec "strace -f -e trace=execve,connect sh /root/install.sh"
 ```
 
+- If it needs the real internet for its work, use `--network public` or `--network example.com`, and
+  `tinydock net` or `tinydock capture` in the place of `tinydock sink`.
 - `find` lists the files that are new or have changed. `/.td` and `/.fscmd` belong to tinydock.
   Do not use `find -xdev`: with `--disk`, folders such as `/etc` and `/opt` are mounts of their own.
 - A program can notice `strace`, `gdb` or `tcpdump` in the VM and behave itself meanwhile. It cannot
@@ -191,7 +223,7 @@ tinydock exec "strace -f -e trace=execve,connect sh /root/install.sh"
   `tinydock capture --data -w run1.pcap -- tinydock exec "sh /root/install.sh"`.
 - cron does not run until you start it with `crond`. For a job that comes later, set the clock with
   `date -s`. The VM corrects it after at most two minutes.
-- Names are looked up by the DNS server of your computer. `--dns 1.1.1.1` uses another one.
+- With `--network public`, names are looked up by the DNS server of your computer. `--dns 1.1.1.1` uses another one.
 
 ## Stop the time
 
@@ -211,7 +243,7 @@ tinydock exec "ls -l /proc/$pid/root/tmp; cat /proc/$pid/status"
 
 ## Rules for a safe sandbox
 
-- `--network none`, `public` or a list of sites limits what the VM and its containers reach.
+- `--network none`, `sink`, `public` or a list of sites limits what the VM and its containers reach.
   Without it, they can reach your local network. For an agent, `--network public` is a good start: the
   internet, but not your local network. See [Limit the network](docker.md#limit-the-network).
 - Containers see folders of your computer only with `--share`, and can change them. Share a
