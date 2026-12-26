@@ -126,6 +126,12 @@ function background() {
     }
     assert.deepEqual(JSON.parse(run("diff", "--vm", "sink", "--json")).changes, []);
   } finally { run("stop", "sink"); }
+  // Beside other rules, only the hosts in the file are answered.
+  const some = path.join(home, "some.json");
+  fs.writeFileSync(some, JSON.stringify({ "pay.example": "mine" }));
+  run("--detach", "--no-docker", "--name", "some", "--dist", args[2], "--mock", some, "--network", "none");
+  try { assert.match(run("exec", "--vm", "some", "wget -T 5 -qO- https://pay.example/x; wget -T 5 -qO- https://other.example/ 2>&1 || echo refused"), /mine.*refused/s); }
+  finally { run("stop", "some"); }
   run("start", "smoke");
   try { run("exec", "test -s /mnt/data/marker"); } finally { run("stop", "smoke"); }
   assert.deepEqual(JSON.parse(run("list", "--json")), []);

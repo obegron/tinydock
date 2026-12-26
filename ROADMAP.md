@@ -33,7 +33,7 @@ says what seems most useful now; nothing here is a promise.
 
 ## Later
 
-- **Record real answers** for `--mock`, and mocks for some sites with the real internet for others.
+- **Record real answers** for `--mock`, without the passwords and keys in them.
 - **Change `--network` while a VM runs**, and `sink` for clusters.
 - **Kubernetes:** images from `docker build` without a registry, HTTPS for
   Ingress, and trying common Helm charts.

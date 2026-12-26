@@ -227,6 +227,10 @@ tinydock mock other.json             # other answers from now on. tinydock mock 
 
 - The first address that fits is used. A list gives its answers in turn, here to see if a program tries again.
 - `tinydock reset` also starts these lists again, so each test sees the same.
+- For the real internet beside your answers, add another `--network`: `tinydock --mock mock.json --network public`.
+  Then only the hosts in the file end here. Nothing that is sent to them leaves, also not to a path without an
+  answer, which gets 404. A program that has looked up a host before `tinydock mock` names it can still have
+  its real address: start the program again.
 - `npm test` here means a program that talks to containers in the VM. What runs on your own computer has the
   real internet.
 

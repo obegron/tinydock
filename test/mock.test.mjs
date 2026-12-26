@@ -62,3 +62,21 @@ test("containers trust the fake internet, unless they have their own", () => {
   trustInContainer(own);
   assert.deepEqual(own, { HostConfig: { Mounts: [{ Target: "/etc/ssl/certs" }] } });
 });
+
+test("with the real internet for others, only hosts of the file end here", { timeout: 20000 }, async () => {
+  const mocks = { "GET http://api.example/a": "mine", "203.0.113.7": "address" };
+  assert.throws(() => { read({ ...mocks, "*": { status: 404 } }); readMocks(file, { some: true }); }, /"\*" answers for every host/);
+  read(mocks);
+  const child = fork(new URL("./fixtures/mock-some-client.cjs", import.meta.url), { execArgv: [] }), entries = new Map();
+  const results = await new Promise((resolve, reject) => {
+    child.on("message", ({ type, entry, results }) => {
+      if (type === "sink-ready") child.send({ type: "sink-rules", id: "1", rules: readMocks(file, { some: true }) });
+      if (type === "sink") entries.set(entry.id, entry);
+      if (results) resolve(results);
+    });
+    child.on("exit", code => reject(new Error(`ended with ${code}`)));
+  });
+  assert.deepEqual(results, { real: "200 real", dns: "real answer", address: "198.18.0.1", mock: "200 mine", missing: "404 tinydock: the --mock file has no answer for this", literal: "200 address",
+    allows: [true, true, false], asks: [true, false, true] });
+  assert.deepEqual([...entries.values()].map(({ protocol, host, status }) => `${protocol} ${host} ${status ?? ""}`), ["dns api.example ", "http api.example 200", "http api.example 404", "http 203.0.113.7 200"]);
+});
