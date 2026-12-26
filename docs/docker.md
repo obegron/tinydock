@@ -121,6 +121,10 @@ Some things differ from Docker on the host:
   `pip install` and with your image's version. With `--jit`, importing 14 common modules
   in a new container took 2.3 s instead of 12.2 s. The build step took about a minute,
   and the image grew from 118 to 136 MB.
+- **Node.js programs can keep compiled code.** Set `NODE_COMPILE_CACHE` to a folder in a volume,
+  so that it survives the container. It needs Node.js 22.1 or newer in the image. With Ghost,
+  `NODE_COMPILE_CACHE=/var/lib/ghost/content/.node-cache` made later starts 12 to 16% shorter. The first
+  start, which fills the folder, took as long as before. We measured only Ghost.
 - **Only x86_64 images run.** `--platform linux/arm64` builds fail at the
   first `RUN` step with `exec format error`; the VM has no emulators for
   other architectures.
