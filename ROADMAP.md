@@ -33,7 +33,6 @@ says what seems most useful now; nothing here is a promise.
 
 ## Later
 
-- **Record real answers** for `--mock`, without the passwords and keys in them.
 - **`--network sink` and `tinydock network` for clusters.**
 - **Kubernetes:** images from `docker build` without a registry, HTTPS for
   Ingress, and trying common Helm charts.

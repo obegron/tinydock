@@ -111,6 +111,7 @@ Something that takes long can run on without you:
 | Every packet, and what it carries | `tinydock capture tcp port 5432 --data`, `-w FILE` for Wireshark |
 | What has changed since the checkpoint: files, packages, firewall, ports | `tinydock diff` |
 | How a program behaves when a service answers, fails or is slow | `--mock FILE` at the start, `tinydock mock` later |
+| Real answers of a service, to use again without it | `tinydock record FILE -- COMMAND`, then `tinydock mock FILE` |
 | What a program would send, without letting it out | `--network sink` at the start, then `tinydock sink --data` |
 | Why the VM does not start | `tinydock --boot-log` |
 | Anything else, as root in the VM | `tinydock exec "dmesg \| tail"` |
@@ -233,6 +234,9 @@ tinydock mock other.json             # other answers from now on, in any machine
   Then only the hosts in the file end here. Nothing that is sent to them leaves, also not to a path without an
   answer, which gets 404. A program that has looked up a host before `tinydock mock` names it can still have
   its real address: start the program again.
+- Write such a file from real answers with `tinydock record mock.json -- npm test`. It does not keep what your
+  program sends, and takes keys, cookies and tokens out of addresses and answers. It cannot find all, and
+  leaves names and mail addresses: read the file before you share it.
 - `npm test` here means a program that talks to containers in the VM. What runs on your own computer has the
   real internet.
 
