@@ -29,7 +29,10 @@ tinydock reset           # as after the checkpoint, in about 0.2 s
   firewall rules, kernel settings, mounts, listening ports and processes. `!` marks what deserves a look.
 - `DOCKER_HOST` and the published ports stay the same. Open connections to the VM
   end at a checkpoint and at a reset, so clients have to connect again.
-- There is one checkpoint at a time. It lasts until the next one, or until tinydock ends.
+- With names there can be several: `tinydock checkpoint clean`, later `tinydock checkpoint filled`, and
+  `tinydock reset clean` goes back to the first. You can go from each to each. A further one takes only the
+  memory that is different. `--list` shows them, and `--delete NAME` forgets one. `tinydock diff clean filled`
+  compares two. They last until tinydock ends. Without a name, `reset` and `diff` use the one last made or gone back to.
 - It needs memory on your computer: 0.3 to 0.6 GB with a small PostgreSQL, and up to
   the VM's own memory after much work, because Linux keeps files that it has read. With `--disk`, the
   old content of blocks that change is kept in a file without a name beside the image.

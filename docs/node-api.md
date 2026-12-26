@@ -105,6 +105,7 @@ test("guest changes are disposable", async t => {
   `error.exitCode` and `error.output`. You can still run another command.
 - `await vm.checkpoint()` remembers the VM as it is now, and `await vm.reset()`
   goes back to that, as often as you like, in about 0.25 s for a small PostgreSQL.
+  With names there can be several: `vm.checkpoint("clean")` and `vm.reset("clean")`.
   Endpoints and ports stay the same. Connections to the VM end both times, so close
   database clients before and connect again after. A command that `vm.exec`
   still runs is an error for a checkpoint, and a reset ends it. See

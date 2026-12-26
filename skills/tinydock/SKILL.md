@@ -15,7 +15,7 @@ Docker is one program on it, and `--no-docker` leaves it out.
 ```sh
 eval "$(tinydock --detach --name lab --network public)"  # ready in about 15 s, sets DOCKER_HOST
 tinydock exec "uname -a"            # any command, as root on the machine
-tinydock checkpoint                 # then try anything. tinydock reset goes back in 0.2 s
+tinydock checkpoint                 # then try anything. tinydock reset goes back in 0.2 s. Several: checkpoint NAME
 tinydock trace web --errors -- curl -s localhost:8080    # why it fails: files, connections
 tinydock capture port 443 -- docker exec web ./sync      # its packets, taken outside the machine
 tinydock stop lab

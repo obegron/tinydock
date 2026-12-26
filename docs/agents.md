@@ -80,9 +80,9 @@ docker exec db psql -U postgres -c 'drop table users'
 tinydock reset               # 0.2 s: everything is as it was, as often as you like
 ```
 
-There is one checkpoint at a time, in the memory of your computer beside `--mem`: 100 MB, or up to 2 GB
-when the VM has read a lot. For states to keep, or several at
-once, see [snapshots](snapshots.md).
+With names there can be several, such as `tinydock checkpoint clean` and `tinydock reset clean`. They are in the
+memory of your computer beside `--mem`: 100 MB, or up to 2 GB when the VM has read a lot, and a further one only
+what is different. For states to keep, see [snapshots](snapshots.md).
 
 ## Make things go wrong
 
@@ -109,7 +109,7 @@ Something that takes long can run on without you:
 | Where its time goes | `tinydock trace web --count --seconds 5` |
 | Whom it contacts, and what was refused | `tinydock net web --seconds 10`, `--json` for one object per line |
 | Every packet, and what it carries | `tinydock capture tcp port 5432 --data`, `-w FILE` for Wireshark |
-| What has changed since the checkpoint: files, packages, firewall, ports, processes | `tinydock diff`. What a second run of a script changes: `tinydock diff --mark` before it |
+| What has changed since the checkpoint: files, packages, firewall, ports, processes | `tinydock diff`. What a second run of a script changes: `tinydock checkpoint once` before it, and `tinydock diff once` after |
 | How a program behaves when a service answers, fails or is slow | `--mock FILE` at the start, `tinydock mock` later |
 | Real answers of a service, to use again without it | `tinydock record FILE -- COMMAND`, then `tinydock mock FILE` |
 | What a program would send, without letting it out | `--network sink` at the start, then `tinydock sink --data` |

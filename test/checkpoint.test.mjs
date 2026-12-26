@@ -45,12 +45,48 @@ test("the disk goes back, again and again", t => {
   undo.close();
 });
 
+test("a second checkpoint of memory keeps only what is different, and both go back", () => {
+  const heap = new Uint8Array(20 * page + 50).fill(1);
+  const first = new SavedMemory(heap), one = heap.slice();
+  heap[3 * page] = 2; heap.fill(0, 7 * page, 8 * page);
+  const second = new SavedMemory(heap, [first]), two = heap.slice();
+  assert.equal(second.bytes, page);
+  heap.fill(9);
+  for (const [saved, was] of [[first, one], [second, two], [first, one]]) { saved.restore(heap); assert.ok(Buffer.from(heap.buffer).equals(was)); }
+  // A last page that was not whole, in a heap that has grown since.
+  const grown = new Uint8Array(22 * page).fill(5);
+  second.restore(grown);
+  assert.ok(Buffer.from(grown.buffer, 0, two.length).equals(two));
+  assert.ok(grown.subarray(two.length).every(byte => byte === 0));
+});
+
+test("several checkpoints of a disk, from each to each", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-undo-"));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const disk = Buffer.alloc(8 * page), logs = new Map(), states = new Map();
+  const write = (offset, bytes, except) => { for (const log of logs.values()) if (log !== except) log.before(offset, bytes.length); bytes.copy(disk, offset); };
+  let random = 7;
+  const next = n => (random = random * 48271 % 2147483647) % n;
+  for (let step = 0; step < 400; step++) {
+    const name = "abc"[next(3)];
+    if (step % 9 === 0) {
+      logs.get(name)?.close();
+      const undo = new DiskUndo({ size: disk.length, open: () => fs.openSync(path.join(dir, "undo" + step), "wx+"),
+        read: (bytes, offset) => disk.copy(bytes, 0, offset), write: (bytes, offset) => write(offset, bytes, undo) });
+      logs.set(name, undo); states.set(name, Buffer.from(disk));
+    } else if (step % 5 === 0 && logs.has(name)) { logs.get(name).restore(); assert.ok(disk.equals(states.get(name)), `${step} ${name}`); }
+    else { const length = 1 + next(page); write(next(disk.length - length), Buffer.alloc(length, next(256))); }
+  }
+  for (const log of logs.values()) log.close();
+});
+
 // A VM that only records what it is asked to do.
 function fakes() {
   const did = [];
   const vm = { jobs: new Map(), run: async script => { did.push(/tw_buckets/.test(script) ? "forget closed" : /netstat/.test(script) ? "check connections" : "update guest"); return { rc: 0, output: "" }; },
-    checkpoint: async undo => { did.push("checkpoint" + (undo ? " with disk" : "")); return { bytes: 5 }; },
-    revert: async () => { did.push("revert"); return { changed: 3 }; } };
+    checkpoint: async (name, undo) => { did.push("checkpoint" + (undo ? " with disk" : "")); return { bytes: 5 }; },
+    forget: async name => { did.push("forget " + name); },
+    revert: async name => { did.push("revert" + (name && " " + name)); return { changed: 3 }; } };
   const relay = { closeConnections: async () => { did.push("close ports"); return async () => { did.push("open ports"); }; },
     forgetIP: () => did.push("forget address"), waitForIP: async () => { did.push("wait for address"); } };
   return { did, vm, relay, ip: "10.0.2.15", forwards: () => ({ rewatch: async () => { did.push("update ports"); } }) };
@@ -73,6 +109,24 @@ test("a checkpoint has no open connections, and a reset updates the VM", async (
   options.vm.revert = async () => { throw new Error("broken"); };
   await assert.rejects(reset(), /broken/);
   await assert.rejects(reset(), /Start the VM again/);
+});
+
+test("checkpoints with names", async () => {
+  const { did, ...options } = fakes(), steps = checkpoints(options);
+  const names = async () => (await steps.list()).checkpoints.map(({ name, current }) => name + (current ? "*" : "")).join(" ");
+  await steps.checkpoint({ name: "clean" });
+  assert.equal((await steps.checkpoint({ name: "run1" })).checkpoint, "run1");
+  await assert.rejects(steps.checkpoint({ name: "../x" }), /letters, digits/);
+  assert.equal(await names(), "clean run1*");
+  await steps.reset({ name: "clean" });
+  assert.equal(await names(), "clean* run1");
+  await steps.reset();
+  assert.deepEqual(did.filter(one => one.startsWith("revert")), ["revert clean", "revert clean"]);
+  await assert.rejects(steps.reset({ name: "other" }), /no checkpoint named other. There is: clean, run1/);
+  await steps.reset(); // a wrong name breaks nothing
+  await steps.list({ drop: "clean" });
+  assert.ok(did.includes("forget clean"));
+  assert.equal(await names(), "run1*");
 });
 
 test("after a reset, ports of new containers open at once", async t => {

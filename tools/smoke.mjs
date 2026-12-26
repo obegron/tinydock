@@ -125,6 +125,15 @@ function background() {
       run("reset", "--vm", "sink");
     }
     assert.deepEqual(JSON.parse(run("diff", "--vm", "sink", "--json")).changes, []);
+    run("exec", "--vm", "sink", "touch /root/one");
+    run("checkpoint", "one", "--vm", "sink");
+    run("exec", "--vm", "sink", "touch /root/two");
+    run("checkpoint", "two", "--vm", "sink");
+    for (const [name, files] of [["one", "one"], ["two", "one two"], ["one", "one"]]) {
+      run("reset", name, "--vm", "sink");
+      assert.equal(run("exec", "--vm", "sink", "cd /root; echo $(ls one two 2>/dev/null)").trim(), files);
+    }
+    assert.deepEqual(JSON.parse(run("diff", "one", "two", "--vm", "sink", "--json")).changes.map(({ change, name }) => `${change} ${name}`), ["added /root/two"]);
   } finally { run("stop", "sink"); }
   // Beside other rules, only the hosts in the file are answered.
   const some = path.join(home, "some.json");

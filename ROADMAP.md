@@ -12,7 +12,7 @@ says what seems most useful now; nothing here is a promise.
 - [Several VMs as one Docker](docs/cluster.md), and [Kubernetes](docs/kubernetes.md). With `--disk`
   both sleep when you stop them and wake up in seconds, and you can start
   [copies](docs/cluster.md#start-an-app-once-and-use-copies-of-it) of what runs in them
-- [Checkpoints](docs/snapshots.md#go-back-to-a-checkpoint): go back to an earlier state of the running VM in about 0.2 s
+- [Checkpoints](docs/snapshots.md#go-back-to-a-checkpoint), several with names: go back to an earlier state of the running VM in about 0.2 s
 - A [Linux machine](docs/linux-vm.md) with shells and commands from outside, and [tools to look into it](docs/agents.md),
   also from outside: its packets, and what its kernel says while it starts
 - [Limits on what containers can reach](docs/docker.md#limit-the-network), such as only some sites
@@ -33,7 +33,6 @@ says what seems most useful now; nothing here is a promise.
 
 ## Later
 
-- **Several checkpoints with names**, to go back to and to compare with.
 - **`--network sink` and `tinydock network` for clusters.**
 - **Kubernetes:** images from `docker build` without a registry, HTTPS for
   Ingress, and trying common Helm charts.
