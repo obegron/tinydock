@@ -78,6 +78,13 @@ test("a wrong token does not take the place of the launcher, and a lost connecti
   assert.ok(fs.existsSync(file));
 });
 
+test("a shell opens without TERM", guest, async () => {
+  const input = Object.assign(new PassThrough(), {}); input.end("echo $TERM\n");
+  const { code, output } = await exec([], { input, term: "" });
+  assert.equal(code, 0);
+  assert.match(output, /^dumb$/m);
+});
+
 test("one argument with spaces is a line for the shell", () => {
   assert.deepEqual(commandLine(["ps aux | head"]), ["sh", "-c", "ps aux | head"]);
   assert.deepEqual(commandLine(["ps", "a b"]), ["ps", "a b"]);

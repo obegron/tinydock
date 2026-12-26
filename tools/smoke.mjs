@@ -18,6 +18,7 @@ const payload = randomBytes((crossDisk ? 2048 : 256) * 1024 + 17);
 const disk = path.join(home, "data.img");
 const env = { ...process.env, HOME: home, USERPROFILE: home };
 env.TINYDOCK_BOCHS_DIR = localBochs();
+delete env.TERM; // as in CI and cron
 const args = ["bin/tinydock.mjs", "--dist", process.argv.slice(2).find(a => !a.startsWith("--")) || "dist",
   "--share", share, "--disk", disk, "--disk-size", crossDisk ? "5G" : "1G", "-v"];
 
