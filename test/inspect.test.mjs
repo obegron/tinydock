@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { describe, facts, netLines, netText, traceCall, traceNoise, traceScript } from "../lib/inspect.mjs";
+import { describe, facts, netLines, netText, traceCall, traceFailed, traceLater, traceNoise, traceScript, watchedLines } from "../lib/inspect.mjs";
 import { closest, mebibytes, splitCommand } from "../lib/cli.mjs";
 import { duration, table } from "../lib/vms.mjs";
 
@@ -89,4 +89,24 @@ test("sizes, commands and typing mistakes", () => {
   assert.deepEqual(splitCommand(["--jit", "--", "a", "--", "b"]), { args: ["--jit"], command: ["a", "--", "b"] });
   assert.equal(closest("snapshto", ["list", "snapshot"]), "snapshot");
   assert.equal(closest("docker", ["list", "exec"]), undefined);
+});
+
+test("a command begins when the program watches, and every line stays whole", () => {
+  const seen = [];
+  const add = watchedLines(() => seen.push("begin"), line => seen.push(line));
+  for (const piece of ["# 7 waits in fut", "ex: app\nopen(\"/a@watch", "ing\n\", O_RDONLY) = 3\nstrace: Exit of unknown pid 9 ignored\nlast\n@watching\n", "part"]) add(piece);
+  assert.deepEqual(seen, ["# 7 waits in futex: app", "begin", 'open("/a", O_RDONLY) = 3', "last"]);
+
+  const net = [];
+  const next = watchedLines(() => net.push("begin"), line => net.push(line));
+  next("@id\ntcpdump: data link type LINUX_SLL2\nlistening on any, link-type\n12:00 IP a\n3 packets captured\n");
+  assert.deepEqual(net, ["@id", "begin", "12:00 IP a"]);
+});
+
+test("a call that goes on later is no failure", () => {
+  assert.equal(traceLater('10:00:00.1 connect(3, {}, 16) = -1 EINPROGRESS (Operation in progress) <0.0001>'), true);
+  assert.equal(traceLater('10:00:00.1 open("/data/x", O_RDONLY) = -1 ENOENT (No such file or directory) <0.0001>'), false);
+  assert.equal(traceFailed('10:00:00.1 open("/data/x", O_RDONLY) = -1 ENOENT (No such file or directory) <0.0001>'), true);
+  assert.equal(traceFailed('10:00:00.1 open("/data/x", O_RDONLY) = 3</data/x> <0.0001>'), false);
+  assert.match(traceScript({ container: "web", restart: true }), /cgroup\.freeze[^]*exec strace -f -q/);
 });

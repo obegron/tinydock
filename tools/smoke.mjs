@@ -21,6 +21,7 @@ env.TINYDOCK_BOCHS_DIR = localBochs();
 delete env.TERM; // as in CI and cron
 const args = ["bin/tinydock.mjs", "--dist", process.argv.slice(2).find(a => !a.startsWith("--")) || "dist",
   "--share", share, "--disk", disk, "--disk-size", crossDisk ? "5G" : "1G", "-v"];
+env.TINYDOCK_DIST = path.resolve(args[2]); // for start, which has no option for it
 
 async function boot(docker, driver) {
   const port = await freePort();
@@ -93,10 +94,17 @@ function background() {
     return stdout;
   };
   try {
-    run("--detach", "--no-docker", "--name", "smoke", "--dist", args[2]);
+    run("--detach", "--no-docker", "--name", "smoke", "--dist", args[2], "--disk", disk);
     assert.deepEqual(JSON.parse(run("list", "--json")).map(({ name }) => name), ["smoke"]);
     assert.match(run("exec", "--", "grep", "SigIgn", "/proc/self/status"), /[0189]\n$/);
+    // The command begins when the trace does, so the file that it asks for is seen.
+    const pid = run("exec", "(while :; do cat /mnt/data/asked 2>/dev/null; sleep 0.2; done) >/dev/null 2>&1 & echo $!").trim();
+    const code = 'setTimeout(() => process.exit(0), 1500)';
+    assert.match(run("trace", "--pid", pid, "--errors", "--", process.execPath, "-e", code), /open\("\/mnt\/data\/asked".* ENOENT/);
+    run("exec", "kill " + pid);
   } finally { run("stop", "smoke"); }
+  run("start", "smoke");
+  try { run("exec", "test -s /mnt/data/marker"); } finally { run("stop", "smoke"); }
   assert.deepEqual(JSON.parse(run("list", "--json")), []);
 }
 

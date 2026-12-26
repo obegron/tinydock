@@ -203,6 +203,8 @@ tinydock --network 'pypi.org:443,*.pythonhosted.org:443' # only these sites
   Dockerfile runs in the VM, so it needs a rule.
 - Names that are not allowed do not exist. An allowed name opens the addresses that DNS
   gives for it, so other sites at the same address, such as a shared CDN, are open as well.
+- Allowed names are looked up by the DNS server of this computer, which can be one in your local
+  network. Another one: `--dns 1.1.1.1`.
 - This computer itself (127.0.0.1) and cloud metadata (169.254.169.254) stay closed.
 - In a cluster, containers can use the Docker API and have tinydock pull images. There the
   limits help against mistakes, not against a hostile program.

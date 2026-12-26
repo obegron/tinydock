@@ -16,8 +16,9 @@ docker compose up -d                                      # DOCKER_HOST is set
 tinydock stop lab                                         # at the end
 ```
 
-`--detach` returns when the VM is ready, and prints the line that sets `DOCKER_HOST`. If port 2375 is
-in use, add `--port`. With several VMs, each command takes `--vm NAME`. Without it, a command is for
+`--detach` returns when the VM is ready, and prints the line that sets `DOCKER_HOST`. If you have a new
+shell for every command, begin each one that uses Docker with `eval "$(tinydock env lab)";`. If port
+2375 is in use, add `--port`. With several VMs, each command takes `--vm NAME`. Without it, a command is for
 the VM that `DOCKER_HOST` names, or for the only one. It never guesses.
 
 For one command, this does everything and exits with its result:
@@ -25,6 +26,19 @@ For one command, this does everything and exits with its result:
 ```sh
 tinydock -- npm test
 ```
+
+For a plain Linux machine, leave Docker out. It is Alpine Linux 3.23, ready after 3 seconds:
+
+```sh
+tinydock --detach --no-docker --name box --disk ./box.img   # --disk keeps the whole system
+tinydock exec "apk add build-base gdb"                      # programs, settings and files stay
+tar c src | tinydock exec "tar x -C /root"                  # copies a folder into it
+tinydock stop box
+tinydock start box                                          # tomorrow, with the same options
+```
+
+`tinydock list --all` also shows machines that have stopped. With Docker, `--disk` keeps images,
+containers and volumes.
 
 It is an emulator. Starting containers takes seconds, and programs that compute a lot take many
 times longer than usual. Allow for that in timeouts. `tinydock inspect` tells slow from stuck.
@@ -37,7 +51,8 @@ docker exec db psql -U postgres -c 'drop table users'
 tinydock reset               # 0.2 s: everything is as it was, as often as you like
 ```
 
-There is one checkpoint at a time, in the memory of tinydock. For states to keep, or several at
+There is one checkpoint at a time, in the memory of your computer beside `--mem`: 100 MB, or up to 2 GB
+when the VM has read a lot. For states to keep, or several at
 once, see [snapshots](snapshots.md).
 
 ## Look inside
@@ -45,14 +60,19 @@ once, see [snapshots](snapshots.md).
 | To know | Use |
 |---|---|
 | What runs, what is busy, what looks wrong | `tinydock inspect`, `--json` for all processes |
-| Why a program hangs or fails | `tinydock trace web --seconds 5`, `--json` for one object per line |
-| Only what failed: missing files, refused connections | `tinydock trace web --errors --seconds 5` |
+| Why a program hangs | `tinydock trace web --seconds 5`, `--json` for one object per line |
+| Why a request fails: missing files, refused connections | `tinydock trace web --errors -- curl -s localhost:8080/orders` |
+| Why it fails when it starts | `tinydock trace web --errors --restart --seconds 10` |
 | Where its time goes | `tinydock trace web --count --seconds 5` |
 | Whom it contacts, and what was refused | `tinydock net web --seconds 10`, `--json` for one object per line |
 | Anything else, as root in the VM | `tinydock exec "dmesg \| tail"` |
 
 The containers need no preparation and no tools of their own, so this works with images that
-have no shell. `inspect` ends with what looks wrong:
+have no shell. `trace` and `net` see only what happens while they run. So give them the command that
+causes it after `--`: it begins when they watch, and they end with it and with its exit code. Its
+output goes to stderr. Programs often hide the reason for a failure, and `--errors` shows it.
+
+`inspect` ends with what looks wrong:
 
 ```
 lab: up 24 s, CPU 9%, memory 177 MiB of 1495 MiB, Docker's data 1 MiB of 748 MiB
@@ -67,6 +87,9 @@ Look at:
 
 For copying files without `--share`: `tinydock exec "cat > /root/data.csv" < data.csv`, and the other way
 around `tinydock exec "cat /root/out.csv" > out.csv`.
+
+In a machine without Docker, use `tinydock trace --pid PID` with a number from `tinydock inspect`, and
+`tinydock net` for the whole machine.
 
 `net` shows each connection with the name that was looked up:
 

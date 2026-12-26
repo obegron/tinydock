@@ -137,7 +137,7 @@ try anything, see what happens, and go back.
 
 ```sh
 tinydock inspect                  # what runs, what is busy, what looks wrong
-tinydock trace web --seconds 5    # why it fails: missing files, refused connections
+tinydock trace web --errors -- curl localhost:8080   # why this fails: missing files, refused connections
 tinydock net web --seconds 5      # whom it contacts, and what was blocked
 tinydock pause                    # stop everything, with its clock, and think
 tinydock checkpoint               # before the risky step. tinydock reset goes back
