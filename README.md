@@ -22,9 +22,6 @@ Bochs emulator as WebAssembly, with Alpine Linux and Docker.
 For the commands below, install it: `npm install --global tinydock`. For the tests of a Node.js project, use
 `npm install --save-dev tinydock`, and write `npx` before them.
 
-> tinydock is not on npm yet, so none of these three commands work today. Until then, use
-> `npx --allow-git=root github:obegron/tinydock` (without `--allow-git=root` before npm 12).
-
 **What to expect.** Emulation costs speed. A shell, a web server or a database for tests works
 well. Work that computes a lot is many times slower than normal, and the first start of a large
 Java app takes minutes. You can [save it running](#start-slow-things-once), and it starts in
