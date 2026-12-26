@@ -54,6 +54,7 @@ test("snapshot --dist overrides TINYDOCK_DIST and reports a missing image", () =
   });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /missing-image has no tinydock image/);
+  assert.match(spawnSync(process.execPath, [cli, "snapshot", "restore", "saved", "--", "npm", "test"], { encoding: "utf8" }).stderr, /tinydock snapshot test DIR -- COMMAND/);
 });
 
 test("the Bochs emulator comes from TINYDOCK_BOCHS_DIR or the pinned, verified release", async t => {
