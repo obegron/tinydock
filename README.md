@@ -637,7 +637,8 @@ tinydock reset           # as after the checkpoint, in about 0.3 s
 - `DOCKER_HOST` and the published ports stay the same. Open connections to the VM
   end at a checkpoint and at a reset, so clients have to connect again.
 - There is one checkpoint at a time. It lasts until the next one, or until tinydock ends.
-- It needs memory, for example 0.3 to 0.6 GB with a small PostgreSQL. With `--disk`, the
+- It needs memory on your computer: 0.3 to 0.6 GB with a small PostgreSQL, and up to
+  the VM's own memory after much work, because Linux keeps files that it has read. With `--disk`, the
   old content of blocks that change is kept in a file without a name beside the image.
 - Files of a `--share` folder are on your computer and do not go back.
 - It works for one VM with at most 3 GiB of memory, not for clusters.
