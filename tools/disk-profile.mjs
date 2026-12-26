@@ -50,7 +50,7 @@ if (isMainThread) {
           assert.equal(Number(done), count);
           const host = await diskStats(vm);
           assert.ok(host[op + "Sync"]?.bytes >= count * 4096);
-          if (op === "write") assert.ok(host.fsyncSync?.calls >= count, "missing host flushes");
+          if (op === "write") assert.ok(host.fdatasyncSync?.calls >= count, "missing host flushes");
           console.log(JSON.stringify({ trial, virtio: disk.virtio, op, count, ms, iops: count * 1000 / ms, host }));
         }
       }
@@ -68,7 +68,7 @@ if (isMainThread) {
           const host = await diskStats(vm);
           if (dir === "/mnt/data") {
             assert.ok(host[op + "Sync"]?.bytes >= 64 * 1024 ** 2);
-            if (op === "write") assert.ok(host.fsyncSync?.calls > 0, "guest fsync did not reach the host");
+            if (op === "write") assert.ok(host.fdatasyncSync?.calls > 0, "guest fsync did not reach the host");
           }
           console.log(JSON.stringify({ trial, virtio: disk.virtio, dir, op, ms, MiBs: 64000 / ms, host }));
         }
@@ -85,7 +85,7 @@ if (isMainThread) {
 } else {
   // Instrument only the emulator worker and only the image descriptor.
   let stats = {};
-  for (const name of ["readSync", "writeSync", "fsyncSync"]) {
+  for (const name of ["readSync", "writeSync", "fdatasyncSync"]) {
     const original = fs[name];
     fs[name] = function (fd, ...args) {
       if (fd !== workerData.disk.fd) return original(fd, ...args);
