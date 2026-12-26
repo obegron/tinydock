@@ -18,7 +18,7 @@ Bochs build.
 Run this setup once with a new directory. The capture stops the guest.
 
 ```js
-import { save, alias } from "tinydock";
+import { save, alias } from "tinydock/snapshot";
 
 const saved = await save("./ready", {
   title: "Test fixture",
@@ -440,7 +440,7 @@ the suite's exit status. Only run host commands you trust. Use
 The same runner is available from Node.js.
 
 ```js
-import { runTests } from "tinydock";
+import { runTests } from "tinydock/snapshot";
 
 process.exitCode = await runTests("@tests", [process.execPath, "--test"], {
   signal: AbortSignal.timeout(300_000),

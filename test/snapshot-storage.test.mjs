@@ -729,7 +729,7 @@ test("snapshot help and argument errors work without a guest image", () => {
     [["pack", "dir", "out", "--base", "base"], /--base-digest/],
   ]) {
     assert.throws(() => cli(...args), error => {
-      assert.equal(error.status, 1);
+      assert.equal(error.status, 2);
       assert.match(error.stderr, expected);
       assert.match(error.stderr, /snapshot --help/);
       assert.doesNotMatch(error.stderr, /at file:/);
@@ -740,7 +740,7 @@ test("snapshot help and argument errors work without a guest image", () => {
 
 test("native aliases bind an exact manifest and never replace names or delete snapshots", async t => {
   const { dir, m } = fixture(t);
-  const { alias, aliases, unalias, restore } = await import("tinydock");
+  const { alias, aliases, unalias, restore } = await import("tinydock/snapshot");
   t.mock.method(os, "homedir", () => dir);
   const cli = (...args) => JSON.parse(execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],
     { encoding: "utf8", stdio: "pipe", env: { ...process.env, HOME: dir, USERPROFILE: dir } }));
@@ -766,7 +766,7 @@ test("native aliases bind an exact manifest and never replace names or delete sn
 });
 
 test("public API rejects invalid options and pre-aborted calls before starting a VM", async () => {
-  const { save, restore } = await import("tinydock");
+  const { save, restore } = await import("tinydock/snapshot");
   const signal = AbortSignal.abort();
   await assert.rejects(save("unused", { signal }), { name: "AbortError" });
   await assert.rejects(restore("unused", { signal }), { name: "AbortError" });
@@ -779,7 +779,7 @@ test("public API rejects invalid options and pre-aborted calls before starting a
 
 test("packed aliases keep their digest through inspection and full verification", async t => {
   const { dir, m } = fixture(t);
-  const { alias, aliases, unalias, restore } = await import("tinydock");
+  const { alias, aliases, unalias, restore } = await import("tinydock/snapshot");
   const { pack } = await import("../lib/snapshot/packs.mjs");
   t.mock.method(os, "homedir", () => dir);
   const cli = (...args) => JSON.parse(execFileSync(process.execPath, ["bin/tinydock.mjs", "snapshot", ...args],

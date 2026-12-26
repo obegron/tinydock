@@ -1,0 +1,118 @@
+/** Experimental: names and options can change until version 1.0. */
+
+/** An address on this computer that leads to a port of a container. */
+export interface Endpoint { host: string; port: number }
+
+export interface RunningVM {
+  /** For DOCKER_HOST, such as tcp://127.0.0.1:41234. Undefined without Docker. */
+  readonly dockerHost?: string;
+  /** Runs a shell script as root in the VM, outside its containers. Rejects with exitCode and output when it fails. */
+  exec(script: string): Promise<string>;
+  /** Opens a free port on this computer for a published port of a container. port is the one inside the container. */
+  endpoint(container: string, port: number): Promise<Endpoint>;
+  /** Remembers the VM as it is now: containers, their data and memory. Ends connections to the VM. */
+  checkpoint(): Promise<{ ms: number; bytes: number }>;
+  /** Goes back to the checkpoint, as often as you like. Ends connections to the VM. */
+  reset(): Promise<{ ms: number }>;
+  /** Stops the VM. Can be called more than once. */
+  close(): Promise<void>;
+  /** Resolves when the VM has ended, with the reason if it ended by itself. */
+  readonly closed: Promise<unknown>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
+export interface StartedVM extends RunningVM {
+  /** Its name in tinydock list. */
+  readonly name?: string;
+  /** Stops the whole VM with its clock, so nothing in it runs into a timeout. */
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+}
+
+interface Common {
+  /** What the VM can reach: "none", or a list such as "public,*.example.com:443". Default: everything this computer can. */
+  network?: string;
+  /** Translates the code that runs most. Faster for long work, and uses more memory. */
+  jit?: boolean;
+  /** Another VM image folder. */
+  dist?: string;
+  /** Gets progress messages. */
+  log?(message: string): void;
+  /** Cancels the start, or stops the running VM. */
+  signal?: AbortSignal;
+}
+
+export interface StartOptions extends Common {
+  /** false: plain Linux, which starts faster. Default true. */
+  docker?: boolean;
+  /** Memory in MiB. Default 1536, at most 8192. */
+  mem?: number;
+  /** Disk image that keeps images, containers and volumes. Created if missing. */
+  disk?: string;
+  /** Size of a new disk image. Default "20G". */
+  diskSize?: string;
+  /** Folder of this computer that containers can mount. It is at /mnt/host in the VM. */
+  share?: string;
+  /** Port of the Docker API. Default 0: a free one. */
+  port?: number;
+  /** Address for the Docker API and published ports. Default 127.0.0.1. */
+  bind?: string;
+  /** For tinydock list and exec. */
+  name?: string;
+}
+
+/** Starts a VM. Downloads the VM image and the emulator once. */
+export function start(options?: StartOptions): Promise<StartedVM>;
+
+export interface SaveOptions extends Common {
+  /** Default false: plain Linux. */
+  docker?: boolean;
+  title?: string;
+  /** An image to pull before exec. */
+  pull?: string;
+  /** A shell script that runs in the VM before the save. It stops at the first error (set -e). */
+  exec?: string;
+  /** Prepares the VM from this computer, for example with Testcontainers. */
+  prepare?(vm: { dockerHost: string; exec(script: string): Promise<string>; signal: AbortSignal }): unknown;
+  /** Memory in MiB, at most 3072. */
+  mem?: number;
+  disk?: string;
+  diskSize?: string;
+  /** Limit for exec or prepare. Default 10 minutes for exec. */
+  setupTimeoutMs?: number;
+  onSetupOutput?(text: string): void;
+  onTiming?(event: unknown): void;
+}
+
+/** Saves a VM with everything that runs in it, in a new folder. */
+export function save(dir: string, options?: SaveOptions): Promise<{ path: string; id: string; output: string }>;
+
+export interface RestoreOptions extends Common {
+  packDigest?: string;
+  /** "HOST:VM" ports. */
+  publish?: string[];
+  /** Opens the published ports on this computer. Default true. */
+  autoForward?: boolean;
+  bind?: string;
+  shareJit?: boolean;
+  /** Keeps the unpacked memory for later restores in this process. */
+  keepMemory?: boolean;
+  waitForReady?(vm: { dockerHost?: string; exec(script: string): Promise<string>; endpoint(container: string, port: number): Promise<Endpoint>; signal: AbortSignal }): unknown;
+  onTiming?(event: unknown): void;
+}
+
+/** Starts a copy of a saved VM, in about a second. ref: a folder, "@name" or a digest. */
+export function restore(ref: string, options?: RestoreOptions): Promise<RunningVM>;
+
+export interface Fixture {
+  /** Builds the VM if needed, and returns its folder. */
+  ready(): Promise<string>;
+  /** A fresh copy for one test. */
+  restore(options?: RestoreOptions): Promise<RunningVM>;
+}
+
+/** A saved VM that is built at its first use, and again when its options change. */
+export function fixture(dir: string, options?: SaveOptions & {
+  /** What else a change of should build it again. */
+  key?: unknown;
+}): Fixture;

@@ -18,7 +18,17 @@
   },
   "license": "MIT",
   "type": "module",
-  "exports": "./lib/index.mjs",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.mjs"
+    },
+    "./snapshot": {
+      "types": "./lib/snapshot/index.d.ts",
+      "default": "./lib/snapshot/index.mjs"
+    }
+  },
   "bin": {
     "tinydock": "bin/tinydock.mjs"
   },

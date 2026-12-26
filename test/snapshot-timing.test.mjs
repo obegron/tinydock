@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { save, restore } from "tinydock";
+import { save, restore } from "tinydock/snapshot";
 import { decodeTimings, timings } from "../lib/snapshot/timing.mjs";
 
 test("worker decode intervals accumulate without double counting or extra phase events", () => {

@@ -13,7 +13,7 @@ test("cached operations use the exact bytes verified against their S3 or OCI pin
   t.mock.method(os, "homedir", () => home);
   const { cache, ensureCache, cachePath } = await import("../lib/snapshot/cache.mjs");
   const { storageCommand } = await import("../lib/snapshot/transfer.mjs");
-  const { alias, unalias, restore } = await import("tinydock");
+  const { alias, unalias, restore } = await import("tinydock/snapshot");
   assert.ok(cache.startsWith(home + path.sep));
 
   fs.mkdirSync(path.dirname(cache), { recursive: true });

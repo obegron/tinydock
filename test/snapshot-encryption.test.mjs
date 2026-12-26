@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { generateKey, encrypt, decrypt } from "tinydock";
+import { generateKey, encrypt, decrypt } from "tinydock/snapshot";
 import { bochsAbi as abi, digest, identity, sha } from "../lib/snapshot/format.mjs";
 
 const block = 1 << 20;
@@ -145,7 +145,7 @@ test("CLI requires explicit key files and never silently falls back to plaintext
 });
 
 test("encrypted S3 transfer sends only sealed files and preserves native storage", async t => {
-  const { pushEncrypted, pullEncrypted } = await import("tinydock");
+  const { pushEncrypted, pullEncrypted } = await import("tinydock/snapshot");
   const { root, source, m, keyFile, dest } = await fixture(t);
   const target = "s3://tinydock/demo";
   const objects = new Map();
@@ -222,7 +222,7 @@ test("encrypted S3 transfer sends only sealed files and preserves native storage
 });
 
 test("streaming recovery handles split tags, late failures and cancellation without a ciphertext spool", async t => {
-  const { pullEncrypted } = await import("tinydock");
+  const { pullEncrypted } = await import("tinydock/snapshot");
   const { root, sealed, source, keyFile, dest } = await fixture(t);
   const original = process.env;
   process.env = { ...original, TINYDOCK_S3_ENDPOINT: "http://127.0.0.1:9000",
@@ -293,7 +293,7 @@ test("encrypted transport refuses unknown formats, unsafe roles and oversized de
 });
 
 test("encrypted OCI publication omits guest annotations and authenticates layer descriptors", async t => {
-  const { pushEncrypted, pullEncrypted } = await import("tinydock");
+  const { pushEncrypted, pullEncrypted } = await import("tinydock/snapshot");
   const { root, source, m, keyFile, dest } = await fixture(t);
   const repo = "oci://localhost:5000/demo";
   const objects = new Map();
@@ -333,7 +333,7 @@ test("encrypted OCI publication omits guest annotations and authenticates layer 
 });
 
 test("rotation creates a new sealed export and leaves the original intact", async t => {
-  const { rekey } = await import("tinydock");
+  const { rekey } = await import("tinydock/snapshot");
   const { root, source, keyFile, sealed, revision, dest } = await fixture(t);
   const newKeyFile = root + "/next";
   fs.copyFileSync(keyFile, newKeyFile);

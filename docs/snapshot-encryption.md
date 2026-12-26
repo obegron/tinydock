@@ -40,7 +40,7 @@ The Node.js API uses the same files and accepts an optional `signal` for
 encryption and decryption.
 
 ```js
-import { generateKey, encrypt, decrypt } from "tinydock";
+import { generateKey, encrypt, decrypt } from "tinydock/snapshot";
 
 const keyFile = process.env.HOME + "/.tinydock/keys/another-guest.key";
 await generateKey(keyFile);
@@ -62,7 +62,7 @@ tinydock snapshot rekey ./sealed ./rotated --key-file "$key" --new-key-file "$ne
 The Node.js API accepts the same two key files and an optional abort signal.
 
 ```js
-import { rekey } from "tinydock";
+import { rekey } from "tinydock/snapshot";
 
 const keys = process.env.HOME + "/.tinydock/keys";
 const rotated = await rekey("./sealed", "./rotated", {
@@ -112,7 +112,7 @@ pin), `revision` (native manifest digest) and `path`. Restore separately
 with a compatible VM image.
 
 ```js
-import { pushEncrypted, pullEncrypted } from "tinydock";
+import { pushEncrypted, pullEncrypted } from "tinydock/snapshot";
 
 const keyFile = process.env.HOME + "/.tinydock/keys/test-guest.key";
 const target = "s3://my-private-bucket/fixtures/demo";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { save, restore, alias, aliases, unalias } from "tinydock";
+import { save, restore, alias, aliases, unalias } from "tinydock/snapshot";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-api-"));
 process.env.HOME = process.env.USERPROFILE = home;

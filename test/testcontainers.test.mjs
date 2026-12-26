@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { restore, runTests, save } from "tinydock";
+import { restore, runTests, save } from "tinydock/snapshot";
 import { defaultJobs, hostCommand, runSuite } from "../lib/snapshot/tests.mjs";
 
 test("the test runner passes literal arguments and preserves exit status", async () => {

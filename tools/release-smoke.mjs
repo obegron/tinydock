@@ -82,9 +82,13 @@ try {
   assert.equal(snapshot("restore", ...packed, "--exec", "cat /tmp/marker"), "hello");
   run(process.execPath, ["--input-type=module", "-e", `
     import assert from "node:assert/strict";
-    import { restore, alias, unalias } from "tinydock";
+    import { restore, alias, unalias } from "tinydock/snapshot";
     await alias("demo", "./ready");
     await alias("compact", "./packed", { packDigest: process.argv[1] });
+    const { start } = await import("tinydock");
+    const plain = await start({ docker: false });
+    try { assert.equal((await plain.exec("echo hello")).trim(), "hello"); }
+    finally { await plain.close(); }
     for (const ref of ["@demo", "@compact"]) {
       const vm = await restore(ref);
       try { assert.equal((await vm.exec("cat /tmp/marker")).trim(), "hello"); }
