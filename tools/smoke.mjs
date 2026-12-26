@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import { localBochs } from "../lib/dist.mjs";
 import { freePort } from "../lib/relay.mjs";
 
@@ -27,7 +28,8 @@ async function boot(docker, driver) {
   });
   const exited = once(child, "exit");
   const timer = setTimeout(() => child.kill("SIGKILL"), 180000);
-  let output = "";
+  let output = "", messages = "";
+  child.stderr.on("data", chunk => { messages = (messages + chunk).slice(-4096); });
   child.stdout.on("data", chunk => { output = (output + chunk).slice(-4096); });
   const device = driver === "virtio" ? "vda" : "nbd0";
   const checkMount = `grep -q '^/dev/${device} /mnt/data ' /proc/mounts`;
@@ -71,7 +73,9 @@ async function boot(docker, driver) {
       assert.ok(fs.existsSync(file) && fs.readFileSync(file).equals(payload), "Disk or share data changed");
     }
   } catch (error) {
-    console.error(output);
+    // It may have ended on its own. The loop above did not read why.
+    await Promise.race([exited, sleep(2000)]);
+    console.error(`${output}\n--- last messages, ${child.exitCode === null ? "still running" : `exit code ${child.exitCode}`}:\n${messages}`);
     throw error;
   } finally {
     clearTimeout(timer);
