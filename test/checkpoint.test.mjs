@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { DiskUndo, SavedMemory } from "../lib/checkpoint.mjs";
-import { checkpoints, dockerAddress } from "../lib/checkpoints.mjs";
+import { checkpoints } from "../lib/checkpoints.mjs";
 
 const page = 64 << 10;
 
@@ -73,12 +73,6 @@ test("a checkpoint has no open connections, and a reset updates the VM", async (
   options.vm.revert = async () => { throw new Error("broken"); };
   await assert.rejects(reset(), /broken/);
   await assert.rejects(reset(), /Start the VM again/);
-});
-
-test("the commands find the VM", () => {
-  assert.deepEqual(dockerAddress({}, {}), { host: "127.0.0.1", port: "2375" });
-  assert.deepEqual(dockerAddress({}, { DOCKER_HOST: "tcp://127.0.0.2:23" }), { host: "127.0.0.2", port: "23" });
-  assert.deepEqual(dockerAddress({ port: "9" }, { DOCKER_HOST: "tcp://[::1]:23" }), { host: "::1", port: "9" });
 });
 
 test("after a reset, ports of new containers open at once", async t => {

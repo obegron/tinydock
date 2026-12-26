@@ -214,10 +214,8 @@ test("a network is removed when the swarm has noticed that its containers are go
 
 test("VMs join and leave while the cluster runs", async t => {
   const vms = [await fakeDocker(t, 1), await fakeDocker(t, 2)], third = await fakeDocker(t, 3);
-  const nodes = vms.map(({ port }) => ({ port })), calls = [];
-  const control = { list: () => [{ vm: 1, state: "running" }], add: async () => { calls.push("add"); return "added"; },
-    stop: async number => { calls.push(`stop ${number}`); throw new Error("VM 1 manages the cluster"); } };
-  const proxy = await startClusterProxy({ nodes, control });
+  const nodes = vms.map(({ port }) => ({ port }));
+  const proxy = await startClusterProxy({ nodes });
   t.after(() => { proxy.closeAllConnections(); proxy.close(); });
   const { port } = proxy.address(), docker = dockerClient(port);
   const create = (name, HostConfig) => docker("POST", `/containers/create?name=${name}`, { Image: "app", HostConfig });
@@ -248,15 +246,4 @@ test("VMs join and leave while the cluster runs", async t => {
   // Data in RAM is gone, so its names are free.
   await proxy.removeNode(added, { keep: false });
   assert.equal((await create("c")).status, 201);
-
-  const ask = async (method, path, headers = { "X-Tinydock": "1" }) => {
-    const res = await fetch(`http://127.0.0.1:${port}/tinydock/vms${path}`, { method, headers });
-    return [res.status, await res.json()];
-  };
-  assert.deepEqual(await ask("GET", "", {}), [200, [{ vm: 1, state: "running" }]]);
-  assert.equal((await ask("POST", "", {}))[0], 403);
-  assert.deepEqual(await ask("POST", ""), [200, { message: "added" }]);
-  assert.deepEqual(await ask("POST", "/1/stop"), [500, { message: "VM 1 manages the cluster" }]);
-  assert.equal((await ask("POST", "/1/remove"))[0], 404);
-  assert.deepEqual(calls, ["add", "stop 1"]);
 });

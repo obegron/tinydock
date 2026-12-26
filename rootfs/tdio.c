@@ -1253,6 +1253,9 @@ static int exec_session(int sock)
         sigprocmask(SIG_SETMASK, &old, NULL);
         signal(SIGPIPE, SIG_DFL);
         signal(SIGHUP, SIG_DFL);
+        // The agent was started with & by a script, which ignores these two.
+        signal(SIGINT, SIG_DFL);
+        signal(SIGQUIT, SIG_DFL);
         if (*args[1])
             setenv("TERM", args[1], 1);
         setenv("HOME", "/root", 0);

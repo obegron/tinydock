@@ -96,11 +96,13 @@ test("running VMs have names, and those that ended are forgotten", async () => {
   const all = await running(vms);
   assert.deepEqual(all.map(({ name }) => name), ["tinydock", "tinydock-2"]);
   assert.equal(fs.existsSync(path.join(vms, "old.json")), false);
-  assert.throws(() => choose(all), /several are running: tinydock, tinydock-2/);
+  assert.throws(() => choose(all, undefined, ""), /several are running: tinydock, tinydock-2/);
   assert.equal(choose(all, "tinydock-2").entry, all[1]);
   assert.throws(() => choose(all, "tinydock/2"), /no VM 2/);
+  all[1].dockerHost = "tcp://127.0.0.1:2400";
+  assert.equal(choose(all, undefined, "tcp://localhost:2400").entry, all[1]);
   assert.throws(() => choose(all, "x"), /no VM with the name x/);
-  assert.throws(() => choose([]), /no VM is running/);
+  assert.throws(() => choose([], undefined, ""), /no VM is running/);
   assert.deepEqual(await request(all[1], "/double?n=4", { method: "POST" }), { n: 8 });
   await assert.rejects(request(all[0], "/exec", { upgrade: true }), /still starting/);
   if (process.platform !== "win32") assert.equal(fs.statSync(all[0].socket).mode & 0o777, 0o600);
