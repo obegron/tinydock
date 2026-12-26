@@ -53,12 +53,14 @@ Testcontainers needs nothing else. For the `docker` command, you need
 ```sh
 tinydock --disk ./docker.img     # keep images, containers and volumes
 tinydock --share .               # for Compose files that mount ./config
-tinydock --web                   # a dashboard in the browser
+tinydock ui                      # a page to start, open and stop all your machines
+tinydock --web                   # a dashboard of this one in the browser
 tinydock --detach                # in the background, until tinydock stop
 ```
 
 Without `--disk`, everything is gone when tinydock stops. `docker compose`, `docker build` and
-buildx work. Images must be for x86-64. More in the [Docker guide](docs/docker.md).
+buildx work. Images must be for x86-64. More in the [Docker guide](docs/docker.md)
+and about [the page for all machines](docs/ui.md).
 
 ## Reset a database in 0.2 seconds
 

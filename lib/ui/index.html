@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tinydock</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/ui.css">
+  <script defer src="/ui.js"></script>
+</head>
+<body>
+  <header>
+    <strong id="brand">tinydock</strong>
+    <button id="create" class="primary">New machine</button>
+  </header>
+  <div id="banner" role="alert" hidden><span id="bannerText"></span></div>
+  <main id="page">
+    <section>
+      <p id="message" role="alert" hidden><span></span><button aria-label="Dismiss message">×</button></p>
+      <div class="heading"><h1>Machines</h1><span id="machineCount"></span></div>
+      <div id="machines" class="cards"></div>
+      <div id="noMachines" class="welcome" hidden>
+        <p>No machine is running. A machine is a Linux computer of its own, with Docker if you like. It starts in about 15 seconds.</p>
+        <button id="first" class="primary">Start a machine with Docker</button>
+      </div>
+      <div class="heading second"><h1>Snapshots</h1><span id="snapshotCount"></span><button id="fresh">Refresh</button></div>
+      <p class="note">Machines that were saved while they ran. Each start makes a new copy in about a second, and leaves the snapshot as it is.</p>
+      <div id="snapshots" class="cards"></div>
+      <p id="noSnapshots" class="note" hidden>None yet. Start an app once, and keep it as it runs:<br><code>tinydock snapshot save ./my-app -- docker compose up -d --wait</code></p>
+    </section>
+  </main>
+  <dialog id="createDialog" aria-labelledby="createTitle">
+    <form id="createForm">
+      <h2 id="createTitle">New machine</h2>
+      <fieldset class="kinds"><legend>What should it be?</legend>
+        <label><input type="radio" name="kind" value="docker" checked><span><b>Docker</b><small>One machine with Docker. Ready in 15 s</small></span></label>
+        <label><input type="radio" name="kind" value="linux"><span><b>Linux</b><small>A plain Linux shell. Ready in 3 s</small></span></label>
+        <label><input type="radio" name="kind" value="cluster"><span><b>Docker cluster</b><small>Several machines as one Docker</small></span></label>
+        <label><input type="radio" name="kind" value="k3s"><span><b>Kubernetes</b><small>k3s. The first start takes 3 to 10 minutes</small></span></label>
+      </fieldset>
+      <label>Name<input id="name" placeholder="Automatic" autocomplete="off" spellcheck="false" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,40}" title="Letters, digits, dots, dashes and underscores"></label>
+      <label id="nodesField" hidden>Number of machines<input id="nodes" type="number" min="1" max="8" value="2"></label>
+      <label class="check"><input type="checkbox" id="keep">Keep its data when it stops</label>
+      <small id="keepNote"></small>
+      <details id="more"><summary>More</summary>
+        <label id="diskField" hidden>Where to keep it<input id="disk" autocomplete="off" spellcheck="false"></label>
+        <label>Memory<input id="mem" placeholder="Automatic, or for example 2g" autocomplete="off"></label>
+        <label>Folder of this computer to share<input id="share" autocomplete="off" spellcheck="false"><small>The machine sees it at /mnt/host, and containers can mount paths inside it. It can change the files.</small></label>
+        <label>What it can reach
+          <select id="network"><option value="">Everything that this computer can</option><option value="public">The internet, but not your local network</option><option value="none">Nothing</option><option value="list">Only these addresses…</option></select>
+          <input id="networkList" placeholder="pypi.org:443, *.example.com:443" autocomplete="off" spellcheck="false" aria-label="Addresses" hidden></label>
+        <label class="check"><input type="checkbox" id="jit">Faster for long work (experimental, uses more memory)</label>
+      </details>
+      <p id="createError" role="alert" hidden></p>
+      <div class="dialogActions"><button type="button" id="cancel">Cancel</button><button type="submit" id="submit" class="primary">Start</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+    <form method="dialog"><h2 id="confirmTitle"></h2><p id="confirmText"></p>
+      <div class="dialogActions"><button value="cancel" id="confirmCancel">Cancel</button><button value="ok" id="confirmOk"></button></div></form>
+  </dialog>
+  <dialog id="logDialog" aria-labelledby="logTitle">
+    <h2 id="logTitle"></h2><pre id="logText" tabindex="0"></pre>
+    <form method="dialog" class="dialogActions"><button class="primary">Close</button></form>
+  </dialog>
+  <footer><span id="state" role="status">Connecting…</span><span id="memory"></span><span id="hint">Machines go on when you close this page</span></footer>
+</body>
+</html>

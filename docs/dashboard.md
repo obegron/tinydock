@@ -5,6 +5,8 @@ a window of its own, without an address bar. Both show the VM's terminal and a D
 On Windows, `--app` looks for Microsoft Edge first and then Google Chrome, and elsewhere for
 the Chromium-based browsers that are installed. `TINYDOCK_BROWSER` is the path of another one.
 
+[`tinydock ui`](ui.md) opens the same dashboard for any machine that runs, also without `--web`.
+
 **Terminal** connects to the Alpine shell. It supports ANSI 24-bit color,
 Unicode emoji, window resizing, and Ctrl+Shift+C / Ctrl+Shift+V for copy
 and paste. The page serves xterm.js and the terminal font, JetBrains Mono Nerd
