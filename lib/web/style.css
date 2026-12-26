@@ -259,3 +259,5 @@ dialog label.check input { width: 17px; height: 17px; margin: 0; accent-color: v
 #vms .off button { margin-top: 8px }
 #vms .add { display: flex; align-items: center; justify-content: center; border-style: dashed }
 tr.system { opacity: .65 }
+#snapshotView { overflow: auto; min-width: 0 }
+#snapshotView .note { text-align: left; margin: 12px 0 24px; padding: 0 }

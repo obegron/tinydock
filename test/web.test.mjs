@@ -364,9 +364,32 @@ test("a cluster has one dashboard with each VM's console and load", {
   ws.send(JSON.stringify({ type: "vm", action: "add" }));
   assert.equal(JSON.parse(await next()).text, "Not enough free memory");
   assert.deepEqual(asked, [2]);
-  ws.send(JSON.stringify({ type: "status", list: true, protocol: 8 }));
+  ws.send(JSON.stringify({ type: "status", list: true, protocol: 9 }));
   const later = JSON.parse(await next());
   assert.deepEqual(later.slots, slots);
   assert.equal(later.vms[1], null);
   assert.equal(later.usage.memory, 400 * 1024);
+});
+
+test("the page lists the snapshots, also without Docker, and says when it cannot", {
+  skip: !startWeb && "web dependencies omitted", timeout: 10000,
+}, async t => {
+  const vm = Object.assign(new EventEmitter(), { write() {}, resize() {} });
+  let snapshots = () => [{ dir: "/s", bytes: 1 }];
+  const copies = Object.assign(new EventEmitter(), { list: () => [], close() {} });
+  const web = await startWeb({ vm, mem: 256, docker: false, snapshots: async () => snapshots(), copies });
+  t.after(() => web.close());
+  const url = new URL(web.url), ws = new WebSocket(`ws://${url.host}/console`, url.hash.slice(1), { origin: url.origin });
+  t.after(() => ws.terminate());
+  await once(ws, "message");
+  const ask = () => new Promise(resolve => {
+    ws.on("message", function answer(data) {
+      const message = JSON.parse(data);
+      if (message.type === "snapshots") { ws.off("message", answer); resolve(message); }
+    });
+    ws.send('{"type":"snapshots"}');
+  });
+  assert.deepEqual(await ask(), { type: "snapshots", snapshots: [{ dir: "/s", bytes: 1 }] });
+  snapshots = () => { throw new Error("no access"); };
+  assert.deepEqual(await ask(), { type: "snapshots", error: "no access" });
 });

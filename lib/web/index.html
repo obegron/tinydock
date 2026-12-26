@@ -16,6 +16,7 @@
     <nav aria-label="Views" role="tablist">
       <button id="shell" role="tab" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>Terminal</button>
       <button id="docker" role="tab" aria-selected="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h16q1-3 4-2l-3 4q-3 7-11 5-5-1-6-7Z M5 12V8h12v4M9 12V4h4v8"/></svg>Docker</button>
+      <button id="snapshots" role="tab" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h4l2-3h4l2 3h4v11H4Z"/><circle cx="12" cy="13" r="3.5"/></svg>Snapshots</button>
       <div id="sessionTab" hidden>
         <button id="session" role="tab" aria-selected="false"><span id="sessionName"></span></button>
         <button id="closeTab" aria-label="Close container tab" title="Close container tab">×</button>
@@ -112,6 +113,30 @@
           <tbody id="imageRows"></tbody>
         </table>
         <p id="noImages">Loading images…</p>
+      </div>
+    </section>
+  </main>
+  <main id="snapshotView" hidden>
+    <section>
+      <div class="heading"><h1>Snapshots</h1><span id="snapshotCount"></span><button id="refreshSnapshots">Refresh</button></div>
+      <p class="note">VMs that were saved on this computer. <strong>Start</strong> makes a new VM from one, which does not change the snapshot or this VM.</p>
+      <div id="copies" hidden>
+        <h2>Running copies</h2>
+        <div class="table">
+          <table>
+            <thead><tr><th>VM</th><th>State</th><th>DOCKER_HOST</th><th>Ports</th><th>Actions</th></tr></thead>
+            <tbody id="copyRows"></tbody>
+          </table>
+        </div>
+        <p class="note">They stop with this tinydock, and lose their changes. For a shell: tinydock exec --vm NAME</p>
+        <h2>Saved</h2>
+      </div>
+      <div class="table">
+        <table>
+          <thead><tr><th>Snapshot</th><th>Saved</th><th>Size</th><th>Saved with</th><th>Works here</th><th>New VM</th></tr></thead>
+          <tbody id="snapshotRows"></tbody>
+        </table>
+        <p id="noSnapshots">Loading snapshots…</p>
       </div>
     </section>
   </main>

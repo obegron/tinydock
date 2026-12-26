@@ -212,7 +212,8 @@ The API has no password. Every program and user on this computer that can reach
 are out of reach. On a computer that you share with others, keep that in mind.
 
 - Web pages cannot use the API: tinydock refuses requests that come from a page or use
-  another name than `localhost` or an address.
+  another name than `localhost` or an address. VMs from snapshots do not check this yet. Their API has a
+  different port each time.
 - `--bind ADDR` opens the API and the published ports on another address, for example for
   other computers. Then everybody who can reach that address controls the VM.
 - Containers can reach your local network unless you use `--network`.

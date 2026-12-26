@@ -81,6 +81,12 @@ It shows each snapshot that was saved on this computer, its size, the versions o
 emulator, VM image and Node.js it was saved with, and whether it works with what you have now. For one that
 was copied here, give its folder: `tinydock snapshot list ./their-app`. `--json` has all details.
 
+The page of `tinydock --web` and `--app` shows the same list under **Snapshots**. **Start** makes a new VM
+from one, with its own `DOCKER_HOST`. If the ports of its containers are in use, they open on 127.0.0.2 or a
+following address instead (not on macOS). Such a VM stops with the tinydock that shows the page.
+
+VMs from snapshots with Docker are in `tinydock list`, so [`exec`, `inspect` and the others](agents.md#look-inside) work with them.
+
 ## Snapshots in detail
 
 Each snapshot needs the exact emulator, VM image and Node.js version it was
