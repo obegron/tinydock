@@ -7,6 +7,24 @@ export function alias(name: string, source: string, options?: { packDigest?: str
 export function aliases(): Promise<Alias[]>;
 export function unalias(name: string): Promise<Alias>;
 
+export interface SavedSnapshot {
+  dir: string;
+  /** Its alias, such as "@demo". */
+  name?: string;
+  title?: string;
+  docker: boolean;
+  mem?: number;
+  bytes: number;
+  saved: string;
+  /** The versions it was saved with. Older snapshots know only Node.js. */
+  made: { node: string; tinydock?: string; emulator?: string; image?: string };
+  /** Undefined if the VM image or emulator is not downloaded yet. */
+  works?: boolean;
+  needs?: string[];
+}
+/** The snapshots that were saved on this computer, and those in folders. */
+export function list(options?: { dist?: string; folders?: string[] }): Promise<SavedSnapshot[]>;
+
 /** Runs a command with DOCKER_HOST set to a restored VM. With files, once for each file. */
 export function runTests(ref: string, argv: string[], options?: RestoreOptions & { files?: string[]; jobs?: number; cwd?: string; env?: Record<string, string> }): Promise<unknown>;
 

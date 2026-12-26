@@ -71,6 +71,16 @@ On a laptop with 8 cores, from the command to the first answer:
 - To keep your changes too, use a [cluster with disks](cluster.md#sleep). It
   goes on where you stopped it.
 
+## Which snapshots do I have?
+
+```sh
+tinydock snapshot list
+```
+
+It shows each snapshot that was saved on this computer, its size, the versions of tinydock,
+emulator, VM image and Node.js it was saved with, and whether it works with what you have now. For one that
+was copied here, give its folder: `tinydock snapshot list ./their-app`. `--json` has all details.
+
 ## Snapshots in detail
 
 Each snapshot needs the exact emulator, VM image and Node.js version it was
