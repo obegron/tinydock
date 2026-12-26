@@ -58,9 +58,9 @@ async function fakeDocker(t, number, containers = []) {
   return { port: server.address().port, created, seen, tasks, images, volumes };
 }
 
-async function cluster(t, { saved = [], forwards = [], guests = [], mapMounts } = {}) {
+async function cluster(t, { saved = [], forwards = [], guests = [], mapMounts, change } = {}) {
   const vms = [await fakeDocker(t, 1, saved[0]), await fakeDocker(t, 2, saved[1])];
-  const proxy = await startClusterProxy({ nodes: vms.map(({ port }, i) => ({ port, forwards: forwards[i], vm: guests[i] })), mapMounts });
+  const proxy = await startClusterProxy({ nodes: vms.map(({ port }, i) => ({ port, forwards: forwards[i], vm: guests[i] })), mapMounts, change });
   t.after(() => { proxy.closeAllConnections(); proxy.close(); });
   const docker = dockerClient(proxy.address().port);
   const create = (name, config) => docker("POST", `/v1.50/containers/create?name=${name}`, { Image: "app", ...config });
@@ -80,6 +80,13 @@ test("containers created at the same moment are spread over the VMs", async t =>
   const { json: { Id } } = await docker("POST", "/containers/d/exec", {});
   assert.equal((await docker("POST", `/exec/${Id}/start`, {})).json.vm, vm);
   assert.equal((await docker("GET", "/containers/missing/json")).status, 404);
+});
+
+test("a file of the VM that tinydock adds itself does not decide the VM", async t => {
+  const { vms, create, names } = await cluster(t, { change: config => { (config.HostConfig ??= {}).Binds = ["/etc/ssl/ca:/etc/ssl/ca:ro"]; } });
+  await Promise.all(["a", "b", "c", "d"].map(name => create(name)));
+  assert.deepEqual(names().map(list => list.length), [2, 2]);
+  assert.deepEqual(vms[1].created[0].HostConfig.Binds, ["/etc/ssl/ca:/etc/ssl/ca:ro"]);
 });
 
 test("containers that share a namespace stay together", async t => {

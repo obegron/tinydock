@@ -10,7 +10,7 @@ test("the sink answers and records every connection, and none leaves the process
     child.on("message", ({ type, entry, results }) => { if (type === "sink") sink.add(entry); if (results) resolve(results); });
     child.on("exit", code => reject(new Error(`ended with ${code}`)));
   });
-  assert.deepEqual(results, { dns: "8.8.8.8 198.18.0.1", again: "1.1.1.1 198.18.0.1", http: "200 ok", post: "200 ok", https: "200 ok", address: "200 ok", untrusted: "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  assert.deepEqual(results, { own: "ECONNREFUSED", dns: "8.8.8.8 198.18.0.1", again: "1.1.1.1 198.18.0.1", http: "200 ok", post: "200 ok", https: "200 ok", address: "200 ok", untrusted: "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
     raw: "", pieces: results.pieces, silent: "", slow: "HTTP/1.1 200 OK", mail: results.mail, local: "200 ok", path: "tinydock sink: no such address" });
   assert.match(results.pieces, /^HTTP\/1\.1 200 OK/);
   assert.match(results.mail, /^220 .*\r\n250-.*\r\n.*250 .*\r\n250 ok\r\n354 .*\r\n250 ok\r\n221 bye\r\n$/s);

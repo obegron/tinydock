@@ -33,7 +33,7 @@ says what seems most useful now; nothing here is a promise.
 
 ## Later
 
-- **`--network sink` and `tinydock network` for clusters.**
+- **Checkpoints, `tinydock diff` and pause for clusters.**
 - **Kubernetes:** images from `docker build` without a registry, HTTPS for
   Ingress, and trying common Helm charts.
 - **MariaDB 11.4 and newer.** Its start script waits about 30 s for a server that makes a

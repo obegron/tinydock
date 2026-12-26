@@ -206,6 +206,9 @@ tinydock sink --json                                           # everything so f
   `--network sink`, or in an image.
 - `tinydock network sink` turns it on in a machine that runs, and `tinydock network --clear` off again. Containers
   from before do not trust its certificates: create them again.
+- All of this works for a cluster too, with one list for all its machines. A Kubernetes pod does not get the
+  certificates by itself: mount `/etc/ssl/certs/ca-certificates.crt` as a `hostPath`. The same goes for services
+  of `docker service` and `docker stack`, as a bind mount.
 - A program that expects a certain answer stops at "ok". Give it one, see below. Other protocols are recorded without an answer.
 
 ### Decide how it answers

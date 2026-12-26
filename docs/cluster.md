@@ -22,6 +22,8 @@ docker compose up -d
 - `--type k3s` makes it a [Kubernetes cluster](kubernetes.md) as well.
 - `--web` or `--app` opens the dashboard. It shows all containers with their
   VM, the load of each VM, and a terminal for each VM.
+- `--network` and `--mock` work as [for one VM](agents.md#a-fake-internet), and so do `tinydock network`, `mock`,
+  `sink` and `record` while the cluster runs. The rules are for all its VMs together.
 - `--verbose` shows which VM each container gets.
 - It needs the VM image from v0.3.7 or later.
 

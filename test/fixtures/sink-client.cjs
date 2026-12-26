@@ -7,6 +7,7 @@ let ca;
 const send = process.send.bind(process);
 process.send = (message, ...rest) => { if (message.type === "sink-ready") ca = message.ca; return send(message, ...rest); };
 process.env.TINYDOCK_SINK = "1";
+process.env.HOST_PORTS = "5000:47611,2375:47612"; // a server of tinydock itself, for a cluster
 require("../../lib/relay-sink.cjs");
 
 const get = (options, body) => new Promise(resolve => {
@@ -29,6 +30,8 @@ const ask = (name, server = "8.8.8.8") => new Promise(resolve => {
 
 (async () => {
   const results = {};
+  // Nothing listens there, so an answer would be from the sink.
+  results.own = await get({ host: "127.0.0.1", port: 47611, path: "/" });
   results.dns = await ask("api.example.com");
   results.again = await ask("API.example.com", "1.1.1.1");
   results.http = await get({ host: "198.18.0.1", port: 80, path: "/a?b=1", headers: { Host: "api.example.com" } });
