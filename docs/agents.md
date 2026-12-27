@@ -37,6 +37,12 @@ Docker are needed on your computer.
 So it is also the place for what a container cannot do or should not: an installer that wants root,
 firewall rules, a full disk, little memory, or a kernel setting that may not start.
 
+**It does not start like a server.** Its first program is a small script of tinydock, not OpenRC or systemd. It ignores
+`/etc/fstab` and services, and `reboot` does nothing: use `tinydock stop` and a new start. Without `--disk`,
+`/` is not an ordinary file system either. For tests of locks or `fsync`, use `--disk FILE` and a folder in `/mnt/data`, which is ext4.
+To try how a certain distribution boots, with its own kernel or disk image, a full VM such as QEMU is the better tool.
+For services of systemd, see [below](#services-with-systemd).
+
 ## Start
 
 ```sh
@@ -280,6 +286,29 @@ Other source addresses for a test come from `ip netns add` and a `veth` pair.
 Few settings differ from a Linux as it comes: `vm.max_map_count` is 1048576, as many servers with Docker have it, and
 processes can open 524288 files. There is no swap. For a test with swap, start with `--disk` and
 make a swap file in `/mnt/data`.
+
+## Services with systemd
+
+A container can run systemd with all its units, timers and the journal:
+
+```sh
+cat > Dockerfile <<'END'
+FROM debian:12
+RUN apt-get update && apt-get install -y systemd
+STOPSIGNAL SIGRTMIN+3
+CMD ["/lib/systemd/systemd"]
+END
+docker build -t debian-systemd .
+docker run -d --name server --privileged --tmpfs /run debian-systemd
+until docker exec server test -S /run/systemd/private; do sleep 1; done    # after each start, before systemctl
+docker exec server systemctl is-system-running --wait
+docker exec server systemctl --failed
+docker restart server                                    # its services start in their order, as after a reboot
+```
+
+- `docker cp my.service server:/etc/systemd/system/` brings a unit into it. `systemd-analyze verify` in the container finds circles in the order.
+- It shares the kernel and the clock with the machine. `date -s` changes both, and tinydock corrects the clock after
+  two minutes at most.
 
 ## Several machines: find what hangs in a swarm
 

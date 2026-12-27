@@ -26,5 +26,7 @@ tinydock stop lab
   addresses answer, `tinydock record FILE` writes such a file from real ones, and `tinydock network` sets what can be reached.
 - It is an emulator: work that computes a lot is many times slower than on the computer itself. Where
   a normal Docker is at hand and the task is ordinary, that is faster.
+- It is Alpine Linux with a start of its own: no systemd, and `/etc/fstab` and `reboot` do nothing. The guide shows systemd in a
+  container. To see how another distribution boots, use a full VM.
 - In a new shell, `eval "$(tinydock env lab)"` sets `DOCKER_HOST` again.
 - The machine sees folders of this computer only with `--share DIR`.
