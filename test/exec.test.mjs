@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { once } from "node:events";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
-import { commandLine, openSession, runSession } from "../lib/exec.mjs";
+import { commandLine, openSession, runSession, sayWhenLockedOut } from "../lib/exec.mjs";
 import { choose, register, request, running } from "../lib/registry.mjs";
 
 // The guest's helper is a usual Linux program, so it can be tested here.
@@ -116,4 +117,22 @@ test("running VMs have names, and those that ended are forgotten", async () => {
   first.close(); second.close();
   assert.deepEqual(await running(vms), []);
   assert.deepEqual(fs.readdirSync(vms), []);
+});
+
+test("a command that a firewall in the VM keeps out says so", async t => {
+  const server = net.createServer(socket => t.after(() => socket.destroy())).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const run = async rc => {
+    const socket = net.connect(server.address().port, "127.0.0.1"), errors = new PassThrough();
+    t.after(() => socket.destroy());
+    await once(socket, "connect");
+    sayWhenLockedOut({ run: async () => ({ rc, output: "" }) }, socket, 4711, 20);
+    const code = await Promise.race([runSession(socket, { args: ["true"], errors, output: new PassThrough() }), new Promise(resolve => setTimeout(resolve, 200, "still runs"))]);
+    return [code, String(errors.read() ?? "")];
+  };
+  const [code, text] = await run(1);
+  assert.equal(code, 125);
+  assert.match(text, /tinydock reset/);
+  assert.deepEqual(await run(0), ["still runs", ""]); // only slow
 });

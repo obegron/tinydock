@@ -272,7 +272,9 @@ tinydock --kernel-args psi=1 -- tinydock exec "cat /proc/pressure/cpu"    # what
 ```
 
 `iptables` and `nft` know limits per address (`connlimit`, `hashlimit`, `recent`) and rules for a user or a cgroup
-(`owner`, `cgroup`). Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
+(`owner`, `cgroup`). Before a rule that closes `INPUT`,
+run `iptables -I INPUT -s 10.0.2.2 -j ACCEPT`: tinydock comes from this address, and `tinydock exec` and Docker's API
+need it. If you are locked out, `tinydock reset` still works. Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
 Other source addresses for a test come from `ip netns add` and a `veth` pair.
 
 Few settings differ from a Linux as it comes: `vm.max_map_count` is 1048576, as many servers with Docker have it, and
