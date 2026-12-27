@@ -11,7 +11,7 @@ import { startClusterProxy } from "../lib/cluster/proxy.mjs";
 
 // Enough of a Docker API to see what each VM was asked to do.
 async function fakeDocker(t, number, containers = []) {
-  const created = [], seen = [], tasks = [], images = new Set(["app"]), volumes = new Map();
+  const created = [], seen = [], tasks = [], images = new Set(["app"]), volumes = new Map(), ids = {}, times = {};
   const server = http.createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -35,9 +35,17 @@ async function fakeDocker(t, number, containers = []) {
     }
     if (kind === "exec") return reply(200, { vm: number });
     if (kind === "images") {
-      if (id === "load") { images.add(text); return reply(200, {}); }
+      if (id === "json") return reply(200, [...images].map(name => ({ Id: ids[name] ?? name, RepoTags: [name] })));
+      if (id === "load") {
+        const [name, Id = name] = text.split("@");
+        images.add(name);
+        ids[name] = Id;
+        delete times[name];
+        return reply(200, { stream: `Loaded image: ${name}\n` });
+      }
       if (!images.has(id)) return reply(404, { message: "No such image" });
-      return action === "get" ? res.end(id) : reply(200, { Id: id });
+      if (action === "tag") { times[id] = new Date().toISOString(); return reply(201); }
+      return action === "get" ? res.end(`${id}@${ids[id] ?? id}`) : reply(200, { Id: ids[id] ?? id, Metadata: { LastTagTime: times[id] ?? "0001-01-01T00:00:00Z" } });
     }
     if (kind === "networks" && req.method === "DELETE") return tasks.length ? reply(403, { message: tasks.shift() }) : reply(204);
     if (target === "POST /networks/create") return reply(201, JSON.parse(text));
@@ -55,7 +63,7 @@ async function fakeDocker(t, number, containers = []) {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  return { port: server.address().port, created, seen, tasks, images, volumes };
+  return { port: server.address().port, created, seen, tasks, images, ids, times, volumes };
 }
 
 async function cluster(t, { saved = [], forwards = [], guests = [], mapMounts, change } = {}) {
@@ -168,6 +176,30 @@ test("networks reach across VMs and images follow their containers", async t => 
   await create("two", { Image: "built" });
   assert.deepEqual(names(), [["one"], ["two"]]);
   assert.ok(vms[1].images.has("built"));
+
+  // A new build has the same name. The old copy must not run.
+  Object.assign(vms[0].ids, { built: "second" });
+  vms[0].times.built = "2026-12-27T12:00:00Z";
+  assert.deepEqual((await docker("GET", "/images/json")).json.filter(({ RepoTags }) => RepoTags.includes("built")).map(({ Id }) => Id), ["second"]);
+  await create("three", { Image: "built" });
+  await create("four", { Image: "built" });
+  assert.equal(vms[1].ids.built, "second");
+  const loads = () => vms.map(({ seen }) => seen.filter(one => one === "POST /images/load").length);
+  assert.deepEqual(loads(), [0, 2]);
+
+  // docker commit can make the latest one on another VM
+  Object.assign(vms[1].ids, { built: "third" });
+  vms[1].times.built = "2026-12-27T12:01:00Z";
+  assert.equal((await docker("GET", "/images/built/json")).json.Id, "third");
+  await create("five", { Image: "built" });
+  await create("six", { Image: "built" });
+  assert.equal(vms[0].ids.built, "third");
+  assert.deepEqual(loads(), [1, 2]);
+
+  // All that have it get the new name, and a removed name is gone everywhere.
+  vms.forEach(({ seen }) => { seen.length = 0; });
+  await docker("POST", "/images/built/tag?repo=other&tag=1");
+  assert.ok(vms.every(({ seen }) => seen.includes("POST /images/built/tag")));
 });
 
 test("a new container avoids a busy or full VM", async t => {
