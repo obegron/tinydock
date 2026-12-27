@@ -100,6 +100,38 @@ test("IPC restore surfaces a failed bind and leaves no partial batch", async t =
   assert.deepEqual(await relay.api("GET", "/api/rules"), []);
 });
 
+test("a port that another program takes during a checkpoint is reported, and comes back", async t => {
+  const free = await listenWhereUdpIsFree(), { port } = free.address();
+  await new Promise(resolve => free.close(resolve));
+  const relay = new Relay();
+  t.after(() => relay.stop());
+  await relay.start();
+  const warnings = [], f = new AutoForward({ relay, vmIp: ip, warn: text => warnings.push(text) });
+  f.watch = () => {};
+  f.get = async path => path === "/containers/json" ? [{ Id: "web" }]
+    : path === "/services" ? null : { Name: "/web", NetworkSettings: { Ports: { "80/tcp": [{ HostPort: String(port) }] } } };
+  const api = await relay.forwardLocal(ip, 2375);
+  await f.start();
+  const open = async () => (await relay.api("GET", "/api/rules")).map(({ host_port }) => host_port).sort();
+  assert.deepEqual(await open(), [api.host_port, port].sort());
+
+  const reopen = await relay.closeConnections();
+  const thief = net.createServer().listen(port, "127.0.0.1");
+  t.after(() => thief.close());
+  await once(thief, "listening");
+  await reopen();
+  assert.deepEqual(await open(), [api.host_port], "the checkpoint goes on, with the other ports");
+  await f.reconcile();
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^web is not reachable/);
+  await new Promise(resolve => thief.close(resolve));
+  await f.reconcile();
+  assert.deepEqual(await open(), [api.host_port, port].sort());
+  await (await relay.closeConnections())();
+  await f.stop();
+  assert.deepEqual(await open(), [api.host_port]);
+});
+
 test("explicit remaps use one live Docker list for readiness and port checks", async t => {
   const { probeDocker, checkPorts } = await import("../lib/snapshot/ports.mjs");
   const calls = [];
