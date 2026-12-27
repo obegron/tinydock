@@ -4,7 +4,7 @@ import http from "node:http";
 import { once } from "node:events";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { followPulls } from "../lib/web/images.mjs";
-import { startDockerProxy } from "../lib/docker-proxy.mjs";
+import { pullAnswer, startDockerProxy } from "../lib/docker-proxy.mjs";
 
 // `docker run --rm` waits on /containers/ID/wait: headers come at once, the
 // body only when the container exits. If the VM connection breaks first,
@@ -44,12 +44,24 @@ async function proxyTo(t, handler, options = {}) {
   return { url: `http://127.0.0.1:${proxy.address().port}`, upstreamPort };
 }
 
-test("a pull that fails on the host and in the VM ends with an error the docker command sees", { timeout: 15000 }, async t => {
+test("a pull that fails on the host and in the VM ends with an error that every client sees", { timeout: 15000 }, async t => {
   const { url } = await proxyTo(t, (req, res) => res.writeHead(404).end(JSON.stringify({ message: "manifest unknown" })), { fastPullEnabled: true });
   // Pull by digest is always left to the VM, so this needs no network.
   const response = await fetch(`${url}/images/create?fromImage=alpine&tag=sha256:${"0".repeat(64)}`, { method: "POST" });
-  const events = (await response.text()).trim().split("\r\n").map(JSON.parse);
-  assert.deepEqual(events.at(-1), { error: "manifest unknown", errorDetail: { message: "manifest unknown" } });
+  // Testcontainers does not read errors in the stream, so nothing must say 200 first.
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { message: "manifest unknown" });
+});
+
+test("a pull that fails after it has begun reports the error in the stream", () => {
+  const sent = [], res = { writeHead: status => sent.push(status), write: text => sent.push(text), end: () => sent.push("end") };
+  const answer = pullAnswer(res);
+  answer.emit({ status: "Pulling from x" }, { open: false });
+  assert.deepEqual(sent, []);
+  answer.emit({ status: "Pulling fs layer" });
+  answer.fail("gone", 404);
+  assert.deepEqual(sent, [200, '{"status":"Pulling from x"}\r\n', '{"status":"Pulling fs layer"}\r\n',
+    '{"error":"gone","errorDetail":{"message":"gone"}}\r\n', "end"]);
 });
 
 test("starting a container fails when another program has its host port", { timeout: 15000 }, async t => {

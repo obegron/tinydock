@@ -6,6 +6,7 @@ import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { GenericContainer, getContainerRuntimeClient } from "testcontainers";
 import pg from "pg";
 
+const patience = 300_000; // a machine with one slow CPU needs more than the usual two minutes
 const begin = performance.now();
 let last = begin;
 const lap = what => { const now = performance.now(); console.log(`LAP ${what}: ${((now - last) / 1000).toFixed(1)} s`); last = now; };
@@ -18,7 +19,7 @@ test("Docker answers", async () => {
 });
 
 test("Redis keeps a value", async () => {
-  const redis = await new GenericContainer("redis:8-alpine").withExposedPorts(6379).start();
+  const redis = await new GenericContainer("redis:8-alpine").withExposedPorts(6379).withStartupTimeout(patience).start();
   lap("Redis: pull and start");
   assert.match((await redis.exec(["redis-cli", "set", "lane", "1"])).output, /OK/);
   assert.match((await redis.exec(["redis-cli", "get", "lane"])).output, /1/);
@@ -27,7 +28,7 @@ test("Redis keeps a value", async () => {
 });
 
 test("PostgreSQL adds up 10,000 rows", async () => {
-  const database = await new PostgreSqlContainer("postgres:17-alpine").start();
+  const database = await new PostgreSqlContainer("postgres:17-alpine").withStartupTimeout(patience).start();
   lap("PostgreSQL: pull and start");
   const client = new pg.Client({ connectionString: database.getConnectionUri() });
   await client.connect();

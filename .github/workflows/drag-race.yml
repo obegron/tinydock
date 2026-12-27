@@ -8,14 +8,23 @@ on:
       version:
         description: version of tinydock on npm, or source for this commit
         default: latest
+      cpu:
+        description: machines. all has the small one without Docker too
+        type: choice
+        options: [all, x64, arm64]
+        default: all
 permissions:
   contents: read
   actions: read
 jobs:
   docker:
-    name: lane Docker, normal machine (${{ matrix.round }})
-    strategy: { fail-fast: false, matrix: { round: [1, 2, 3] } }
-    runs-on: ubuntu-24.04
+    name: lane Docker, ${{ matrix.cpu }} (${{ matrix.round }})
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
+        cpu: ${{ fromJSON(inputs.cpu == 'all' && '["x64", "arm64"]' || format('["{0}"]', inputs.cpu)) }}
+    runs-on: ${{ matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     defaults: { run: { working-directory: tools/drag-race } }
     steps:
@@ -27,9 +36,13 @@ jobs:
         run: npm test
 
   container:
-    name: lane tinydock, in a node:24 container (${{ matrix.round }})
-    strategy: { fail-fast: false, matrix: { round: [1, 2, 3] } }
-    runs-on: ubuntu-24.04
+    name: lane tinydock, node:24 container, ${{ matrix.cpu }} (${{ matrix.round }})
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
+        cpu: ${{ fromJSON(inputs.cpu == 'all' && '["x64", "arm64"]' || format('["{0}"]', inputs.cpu)) }}
+    runs-on: ${{ matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     container: node:24
     timeout-minutes: 15
     defaults: { run: { working-directory: tools/drag-race } }
@@ -41,6 +54,7 @@ jobs:
         run: ./tinydock.sh --jit -- npm test
 
   slim:
+    if: inputs.cpu == 'all'
     name: lane tinydock, small machine without Docker (${{ matrix.round }})
     strategy: { fail-fast: false, matrix: { round: [1, 2, 3] } }
     runs-on: ubuntu-slim
