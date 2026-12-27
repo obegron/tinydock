@@ -4,7 +4,7 @@ const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt
 const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`, { headers: { Authorization: `Bearer ${token}` } });
 if (!res.ok) throw new Error(`GitHub answers ${res.status}`);
 const seconds = (from, to) => (Date.parse(to) - Date.parse(from)) / 1000;
-const lanes = (await res.json()).jobs.filter(({ name }) => name.startsWith("lane ")).map(({ name, conclusion, created_at, started_at, completed_at, steps }) => {
+const lanes = (await res.json()).jobs.filter(({ name, conclusion }) => name.startsWith("lane ") && conclusion !== "skipped").map(({ name, conclusion, created_at, started_at, completed_at, steps }) => {
   const tests = steps.find(step => step.name === "Race");
   return { name, conclusion, wait: seconds(created_at, started_at), prepare: tests?.started_at ? seconds(started_at, tests.started_at) : NaN,
     race: tests?.completed_at ? seconds(tests.started_at, tests.completed_at) : NaN, all: seconds(created_at, completed_at) };
