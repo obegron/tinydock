@@ -12,9 +12,9 @@ export interface RunningVM {
   /** Opens a free port on this computer for a published port of a container. port is the one inside the container. */
   endpoint(container: string, port: number): Promise<Endpoint>;
   /** Remembers the VM as it is now: containers, their data and memory. Ends connections to the VM. */
-  checkpoint(): Promise<{ ms: number; bytes: number }>;
-  /** Goes back to the checkpoint, as often as you like. Ends connections to the VM. */
-  reset(): Promise<{ ms: number }>;
+  checkpoint(name?: string): Promise<{ ms: number; bytes: number }>;
+  /** Goes back to the checkpoint, as often as you like. Ends connections to the VM. clock: its clock goes back too. */
+  reset(name?: string, options?: { clock?: boolean }): Promise<{ ms: number }>;
   /** Stops the whole VM with its clock, so nothing in it runs into a timeout. */
   pause(): Promise<void>;
   resume(): Promise<void>;

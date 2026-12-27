@@ -54,7 +54,7 @@ tinydock stop lab                                         # at the end
 
 `--detach` returns when the VM is ready, and prints the line that sets `DOCKER_HOST`. If you have a new
 shell for every command, begin each one that uses Docker with `eval "$(tinydock env lab)";`. If port
-2375 is in use, add `--port`. With several VMs, each command takes `--vm NAME`. Without it, a command is for
+2375 is in use, add `--port 0` for a free one. With several VMs, each command takes `--vm NAME`. Without it, a command is for
 the VM that `DOCKER_HOST` names, or for the only one. It never guesses.
 
 For one command, this does everything and exits with its result:
@@ -453,6 +453,7 @@ then find it under the same path as on your computer. `tinydock share --off` tak
 tinydock checkpoint
 tinydock clock "2026-12-31 23:59:50"      # UTC. Watch what happens at midnight
 tinydock reset && tinydock clock +90d     # the clock stays where you set it, also after a reset
+tinydock reset --clock                    # the clock goes back to the time of the checkpoint
 tinydock clock now
 ```
 

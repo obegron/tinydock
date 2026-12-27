@@ -27,6 +27,8 @@ tinydock reset           # as after the checkpoint, in about 0.2 s
   `--disk`. New containers are gone, and removed ones are there again.
 - `tinydock diff` lists what has changed since the checkpoint: containers, volumes, packages, files,
   firewall rules, kernel settings, mounts, listening ports and processes. `!` marks what deserves a look.
+- The clock goes on, as if nothing had happened. With `tinydock reset --clock` it goes back too, to when the
+  checkpoint was made.
 - `DOCKER_HOST` and the published ports stay the same. Open connections to the VM
   end at a checkpoint and at a reset, so clients have to connect again.
 - With names there can be several: `tinydock checkpoint clean`, later `tinydock checkpoint filled`, and
