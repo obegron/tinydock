@@ -83,7 +83,7 @@ test("several checkpoints of a disk, from each to each", t => {
 // A VM that only records what it is asked to do.
 function fakes() {
   const did = [], ids = []; // the VM knows its checkpoints by ids
-  const vm = { jobs: new Map(), run: async script => { did.push(/tw_buckets/.test(script) ? "forget closed" : /netstat/.test(script) ? "check connections" : "update guest"); return { rc: 0, output: "" }; },
+  const vm = { jobs: new Map(), run: async script => { did.push(/netstat/.test(script) ? "check connections" : "update guest"); return { rc: 0, output: "" }; },
     checkpoint: async (id, undo) => { ids.push(id); did.push("checkpoint" + (undo ? " with disk" : "")); return { bytes: 5 }; },
     forget: async id => { did.push("forget " + ids.indexOf(id)); },
     revert: async id => { did.push("revert " + ids.indexOf(id)); return { changed: 3 }; } };
@@ -97,7 +97,7 @@ test("a checkpoint has no open connections, and a reset updates the VM", async (
   const { checkpoint, reset } = checkpoints(options);
   await assert.rejects(reset(), /no checkpoint yet/);
   assert.equal((await checkpoint()).bytes, 5);
-  assert.deepEqual(did.splice(0), ["forget closed", "close ports", "check connections", "checkpoint", "open ports", "update ports"]);
+  assert.deepEqual(did.splice(0), ["close ports", "check connections", "checkpoint", "open ports", "update ports"]);
   assert.equal((await reset()).changed, 3);
   assert.deepEqual(did.splice(0), ["forget address", "revert 0", "update guest", "wait for address", "update ports"]);
   // The ports open again when a checkpoint fails.

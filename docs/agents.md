@@ -70,7 +70,9 @@ tinydock start box                                          # tomorrow, with the
 containers and volumes.
 
 It is an emulator. Starting containers takes seconds, and programs that compute a lot take many
-times longer than usual. Allow for that in timeouts. `tinydock inspect` tells slow from stuck.
+times longer than usual. Start it with `--jit` for work that computes for more than some seconds: a loop in
+a shell script ran almost 5 times as fast. It cannot be switched on later. It takes up to 350 MiB more of
+your computer's memory. Allow for the slowness in timeouts. `tinydock inspect` tells slow from stuck.
 
 ## Try, and go back
 
@@ -273,6 +275,10 @@ tinydock --kernel-args psi=1 -- tinydock exec "cat /proc/pressure/cpu"    # what
 `iptables` and `nft` know limits per address (`connlimit`, `hashlimit`, `recent`) and rules for a user or a cgroup
 (`owner`, `cgroup`). Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
 Other source addresses for a test come from `ip netns add` and a `veth` pair.
+
+Few settings differ from a Linux as it comes: `vm.max_map_count` is 1048576, as many servers with Docker have it, and
+processes can open 524288 files. There is no swap. For a test with swap, start with `--disk` and
+make a swap file in `/mnt/data`.
 
 ## Examine a program that you do not trust
 
