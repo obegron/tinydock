@@ -82,11 +82,11 @@ test("several checkpoints of a disk, from each to each", t => {
 
 // A VM that only records what it is asked to do.
 function fakes() {
-  const did = [];
+  const did = [], ids = []; // the VM knows its checkpoints by ids
   const vm = { jobs: new Map(), run: async script => { did.push(/tw_buckets/.test(script) ? "forget closed" : /netstat/.test(script) ? "check connections" : "update guest"); return { rc: 0, output: "" }; },
-    checkpoint: async (name, undo) => { did.push("checkpoint" + (undo ? " with disk" : "")); return { bytes: 5 }; },
-    forget: async name => { did.push("forget " + name); },
-    revert: async name => { did.push("revert" + (name && " " + name)); return { changed: 3 }; } };
+    checkpoint: async (id, undo) => { ids.push(id); did.push("checkpoint" + (undo ? " with disk" : "")); return { bytes: 5 }; },
+    forget: async id => { did.push("forget " + ids.indexOf(id)); },
+    revert: async id => { did.push("revert " + ids.indexOf(id)); return { changed: 3 }; } };
   const relay = { closeConnections: async () => { did.push("close ports"); return async () => { did.push("open ports"); }; },
     forgetIP: () => did.push("forget address"), waitForIP: async () => { did.push("wait for address"); } };
   return { did, vm, relay, ip: "10.0.2.15", forwards: () => ({ rewatch: async () => { did.push("update ports"); } }) };
@@ -99,7 +99,7 @@ test("a checkpoint has no open connections, and a reset updates the VM", async (
   assert.equal((await checkpoint()).bytes, 5);
   assert.deepEqual(did.splice(0), ["forget closed", "close ports", "check connections", "checkpoint", "open ports", "update ports"]);
   assert.equal((await reset()).changed, 3);
-  assert.deepEqual(did.splice(0), ["forget address", "revert", "update guest", "wait for address", "update ports"]);
+  assert.deepEqual(did.splice(0), ["forget address", "revert 0", "update guest", "wait for address", "update ports"]);
   // The ports open again when a checkpoint fails.
   options.vm.checkpoint = async () => { throw new Error("busy"); };
   await assert.rejects(checkpoint(), /busy/);
@@ -121,12 +121,40 @@ test("checkpoints with names", async () => {
   await steps.reset({ name: "clean" });
   assert.equal(await names(), "clean* run1");
   await steps.reset();
-  assert.deepEqual(did.filter(one => one.startsWith("revert")), ["revert clean", "revert clean"]);
+  assert.deepEqual(did.filter(one => one.startsWith("revert")), ["revert 0", "revert 0"]);
   await assert.rejects(steps.reset({ name: "other" }), /no checkpoint named other. There is: clean, run1/);
   await steps.reset(); // a wrong name breaks nothing
   await steps.list({ drop: "clean" });
-  assert.ok(did.includes("forget clean"));
+  assert.ok(did.includes("forget 0"));
   assert.equal(await names(), "run1*");
+});
+
+test("the VMs of a cluster are saved and go back together", async () => {
+  const did = [], wait = ms => new Promise(resolve => setTimeout(resolve, ms)), ids = [];
+  const machine = number => ({ number, ip: `10.0.2.${14 + number}`, vm: { jobs: new Map(), run: async () => ({ rc: 0, output: "" }),
+    checkpoint: async (id, undo, { hold }) => { await wait(number * 5); if (!ids.includes(id)) ids.push(id); if (machine.fails === number) throw new Error("busy"); did.push(`save ${number}${hold ? " and stand still" : ""}`); return { bytes: number }; },
+    release: async () => { did.push("go on"); }, forget: async id => { did.push(`forget ${ids.indexOf(id)}`); },
+    leave: async () => { await wait(number * 5); did.push(`leave ${number}`); }, revert: async id => { await wait(number * 5); did.push(`revert ${number} to ${ids.indexOf(id)}`); return { changed: 1 }; } } });
+  const all = [machine(1), machine(2)], relay = { closeConnections: async () => async () => {}, forgetIP() {}, waitForIP: async () => {}, afterReset: async target => { did.push(target); } };
+  const steps = checkpoints({ relay, members: () => all, target: "everyone", after: () => did.push("after") });
+  assert.equal((await steps.checkpoint("clean")).bytes, 3);
+  assert.deepEqual(did.splice(0), ["save 1 and stand still", "save 2 and stand still", "go on", "go on"]);
+  assert.equal((await steps.reset()).changed, 2);
+  assert.deepEqual(did.splice(0), ["leave 1", "leave 2", "revert 1 to 0", "revert 2 to 0", "everyone", "after"]);
+  // When one fails, all go on, and the old one with this name is still whole.
+  machine.fails = 2;
+  await assert.rejects(steps.checkpoint("clean"), /VM 2: busy/);
+  assert.deepEqual(did.splice(0), ["save 1 and stand still", "forget 1", "forget 1", "go on", "go on"]);
+  await steps.reset("clean");
+  assert.deepEqual(did.splice(0).slice(2, 4), ["revert 1 to 0", "revert 2 to 0"]);
+  // Another VM was not there at the checkpoint.
+  all.push(machine(3));
+  await assert.rejects(steps.reset("clean"), /other VMs now than at the checkpoint clean/);
+  assert.deepEqual((await steps.list()).checkpoints, []);
+  all.pop();
+  await steps.reset("clean"); // and it can be shut down again
+  all[1] = { ...all[1], vm: { ...all[1].vm, paused: true } };
+  await assert.rejects(steps.checkpoint(), /VMs are paused/);
 });
 
 test("after a reset, ports of new containers open at once", async t => {

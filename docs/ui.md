@@ -12,7 +12,7 @@ command. It does not need a running VM.
 - **Open** shows its dashboard in a new window: the containers, and a shell in the machine. See
   [the dashboard](dashboard.md). It works for every machine, also without `--web`.
 - **Checkpoint** remembers a machine as it is now, and **Go back** returns to that. **Pause** stops
-  it with its clock. These three work for single machines, not for clusters.
+  it with its clock. A cluster does this with all its VMs together.
 - **Start a copy** makes a new machine from a [snapshot](snapshots.md) in about a second. If the ports
   of its containers are in use, they open on 127.0.0.2 or a following address (not on macOS).
 

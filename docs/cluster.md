@@ -82,6 +82,28 @@ tinydock cluster --from ./my-app --jit
 - A copy needs the memory of the original, so after an update of tinydock or
   Node.js, start the original once with `--disk`, start its containers, and stop it.
 
+## Go back to a checkpoint
+
+`tinydock checkpoint` remembers all VMs of a running cluster at one moment, and `tinydock reset` takes
+them back together, in 0.2 to 0.3 s with two VMs. It works as for [one VM](snapshots.md#go-back-to-a-checkpoint),
+with names, `tinydock diff` and `--disk`:
+
+```sh
+tinydock checkpoint clean
+npm test
+tinydock diff            # what has changed, for each VM
+tinydock reset clean
+```
+
+- Connections between containers stay open, also from one VM to another. A program that wrote to PostgreSQL
+  in another VM all the time went on after each reset, and no row was missing or there twice. Connections
+  from outside the cluster end, as with one VM.
+- After you add a VM or shut one down, earlier checkpoints cannot be used any more. Shut down again a VM that
+  you have added, and they can.
+- It takes the memory of a checkpoint for each VM: 0.4 GB for two VMs with small containers, and several GB
+  with Kubernetes.
+- `tinydock pause` and `tinydock resume` stop and continue all VMs. `--vm NAME/2` does not work for these commands.
+
 ## Add and shut down VMs while it runs
 
 Use the buttons on the dashboard, or these commands in another terminal:

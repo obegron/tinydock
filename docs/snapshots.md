@@ -39,7 +39,8 @@ tinydock reset           # as after the checkpoint, in about 0.2 s
 - Files of a `--share` folder are on your computer and do not go back.
 - With several VMs, `--vm NAME` says which one. Without it, a command is for the VM that `DOCKER_HOST`
   names, or for the only one.
-- It works for one VM with at most 3 GiB of memory, not for clusters.
+- It works with at most 3 GiB of memory per VM.
+- [A cluster](cluster.md#go-back-to-a-checkpoint) goes back with all its VMs together.
 - For VMs from snapshots there are [`vm.checkpoint()` and `vm.reset()`](node-api.md) in Node.js.
 
 ## Keep a started Compose project
