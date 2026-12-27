@@ -31,6 +31,15 @@ says what seems most useful now; nothing here is a promise.
    when asked for. VMs, snapshots and clusters have been tried with Node.js for
    Windows, but under Wine. Longer use on real computers is missing.
 
+From user tests with firewalls, cgroups, kernel settings and a hanging swarm, most useful first:
+
+- **Wait until a server really answers.** Docker says that a service runs while the
+  program in it is still starting, which takes long here.
+- **Commands in the background**, and a way to wait for their end.
+- **The packets of one container**, with `tinydock capture`, also those between containers.
+- **Networks that stay silent.** An address that `--network` does not allow is refused
+  at once. Many routers do not answer, and programs behave differently then.
+
 ## Later
 
 - **Kubernetes:** images from `docker build` without a registry, HTTPS for
