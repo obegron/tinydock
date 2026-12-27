@@ -31,10 +31,6 @@ says what seems most useful now; nothing here is a promise.
    when asked for. VMs, snapshots and clusters have been tried with Node.js for
    Windows, but under Wine. Longer use on real computers is missing.
 
-From user tests with puzzles about broken systems, most useful first:
-
-- **A filter for `tinydock sink`**, by host.
-
 ## Later
 
 - **Kubernetes:** images from `docker build` without a registry, HTTPS for

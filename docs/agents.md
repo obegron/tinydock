@@ -247,6 +247,7 @@ tinydock --detach --no-docker --name lab --network sink
 tinydock sink --data -- tinydock exec "sh /root/install.sh"     # what it sends, and to whom
 tinydock sink --json                                           # everything so far
 tinydock sink --hosts                                          # only who was asked, and how often
+tinydock sink --data pay.example.com "*.stripe.com"            # only what was for these
 ```
 
 ```
