@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: version of tinydock on npm
+        description: version of tinydock on npm, or source for this commit
         default: latest
 permissions:
   contents: read
@@ -37,7 +37,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: npm install --no-audit --no-fund
       - name: Race
-        run: npx -y tinydock@${{ inputs.version }} --jit -- npm test
+        env: { VERSION: "${{ inputs.version }}" }
+        run: ./tinydock.sh --jit -- npm test
 
   slim:
     name: lane tinydock, small machine without Docker (${{ matrix.round }})
@@ -51,9 +52,10 @@ jobs:
         with: { node-version: 24 }
       - run: npm install --no-audit --no-fund
       - name: Race
+        env: { VERSION: "${{ inputs.version }}" }
         run: |
           echo "$(nproc) CPU, $(free -m | awk '/Mem/ {print $2}') MiB, docker: $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo none)"
-          npx -y tinydock@${{ inputs.version }} --jit -- npm test
+          ./tinydock.sh --jit -- npm test
 
   result:
     name: result
