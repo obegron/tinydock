@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.35.2, and ideas for what comes next. What each
+Where tinydock stands after v0.36.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -35,7 +35,6 @@ From user tests with puzzles about broken systems, most useful first:
 
 - **Two VMs that reach each other** without being a cluster.
 - **A filter for `tinydock sink`**, by host.
-- **`curl` in the VM.** It has only `wget`. For the next change of the VM image.
 
 ## Later
 
