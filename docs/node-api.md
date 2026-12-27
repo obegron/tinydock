@@ -25,7 +25,7 @@ try {
 - `vm.exec(script)` runs a shell script as root in the VM and returns its output. If it fails, the
   error has `exitCode` and `output`.
 - `vm.endpoint(container, port)` opens a free port on this computer for a published port.
-- `vm.checkpoint()`, `vm.reset()`, `vm.pause()` and `vm.resume()` work like the commands with these
+- `vm.checkpoint()`, `vm.reset()`, `vm.pause()`, `vm.resume()` and `vm.clock("+3d")` work like the commands with these
   names, and `vm.close()` stops the VM. `await using vm = await start()` does that by itself.
 - The VM has a process of its own, and ends with your program. `tinydock list`, `exec` and `inspect`
   see it, so you can look into a test that hangs.

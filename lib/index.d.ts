@@ -18,6 +18,8 @@ export interface RunningVM {
   /** Stops the whole VM with its clock, so nothing in it runs into a timeout. */
   pause(): Promise<void>;
   resume(): Promise<void>;
+  /** Sets the clock of the VM and its containers: a Date, "2026-12-31 23:59:50" (UTC), "+3d", or "now" for the real time. */
+  clock(when?: Date | number | string): Promise<{ time: string; offset: number }>;
   /** Its name in tinydock list. */
   readonly name?: string;
   /** Stops the VM. Can be called more than once. */

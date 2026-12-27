@@ -73,6 +73,7 @@ tinydock stop box
 tinydock start box                                          # tomorrow, with the same options
 ```
 
+`tinydock stop box --power-cut` pulls the plug instead, for example to see what a database or a backup makes of it.
 `tinydock list --all` also shows machines that have stopped. With Docker, `--disk` keeps images,
 containers and volumes.
 
@@ -361,8 +362,7 @@ docker restart server                                    # its services start in
 ```
 
 - `docker cp my.service server:/etc/systemd/system/` brings a unit into it. `systemd-analyze verify` in the container finds circles in the order.
-- It shares the kernel and the clock with the machine. `date -s` changes both, and tinydock corrects the clock after
-  two minutes at most.
+- It shares the kernel and the clock with the machine. `tinydock clock TIME` changes both.
 
 ## Several machines: find what hangs in a swarm
 
@@ -424,9 +424,30 @@ tinydock exec "strace -f -e trace=execve,connect sh /root/install.sh"
 - A program can notice `strace`, `gdb` or `tcpdump` in the VM and behave itself meanwhile. It cannot
   notice `tinydock capture`. So run it once with nothing else in the VM, and compare:
   `tinydock capture --data -w run1.pcap -- tinydock exec "sh /root/install.sh"`.
-- cron does not run until you start it with `crond`. For a job that comes later, set the clock with
-  `date -s`. The VM corrects it after at most two minutes.
+- cron does not run until you start it with `crond`. For a job that comes later, [move the clock](#move-the-clock).
+- `docker build` downloads its base image inside the machine, which is slow. `docker pull` the image in `FROM` first: that
+  uses your computer.
+- To run the same test many times, keep one container and use `docker exec`. `docker run` and `docker compose run` take
+  seconds each time.
+- A published port on your computer belongs to its container, and closes when that stops. To replace a server without a
+  gap, keep a proxy with the port in front of it.
+- Two machines cannot reach each other, and a server on your computer's `127.0.0.1` is closed to them. For several that
+  talk to each other, use `tinydock cluster`: its machines are 10.0.2.15, 10.0.2.16 and so on.
 - With `--network public`, names are looked up by the DNS server of your computer. `--dns 1.1.1.1` uses another one.
+
+## Move the clock
+
+```sh
+tinydock checkpoint
+tinydock clock "2026-12-31 23:59:50"      # UTC. Watch what happens at midnight
+tinydock reset && tinydock clock +90d     # the clock stays where you set it, also after a reset
+tinydock clock now
+```
+
+For certificates and tokens that end, jobs that run at night, and dates around the turn of the year. All containers, and
+all machines of a cluster, have this time. Programs that wait for 10 minutes still do: only the date moves. A program on
+your computer has the real date, so check certificates from inside: `tinydock exec`, or a container. HTTPS to real servers fails with a wrong date.
+`crond` looks once a minute, and skips jobs at a jump. So set a time a minute or two before the job.
 
 ## Stop the time
 
