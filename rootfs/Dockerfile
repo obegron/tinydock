@@ -58,6 +58,7 @@ RUN apk add --no-cache \
         nftables \
         iproute2 \
         ca-certificates \
+        curl \
         e2fsprogs \
         e2fsprogs-extra \
         pigz \

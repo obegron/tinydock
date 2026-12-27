@@ -41,7 +41,9 @@ echo 1048576 > /proc/sys/vm/max_map_count
 # docker export captures the build container's hosts/hostname/resolv.conf: rewrite them.
 host=tinydock${TD_NODE:+-$TD_NODE}
 echo "$host" > /etc/hostname
-printf '127.0.0.1 localhost %s\n::1 localhost\n' "$host" > /etc/hosts
+# BusyBox wget only tries ::1 if localhost has both, but a port that is published at
+# 127.0.0.1 has no ::1.
+printf '127.0.0.1 localhost %s\n::1 ip6-localhost\n' "$host" > /etc/hosts
 : > /etc/resolv.conf
 hostname -F /etc/hostname
 ip link set lo up
