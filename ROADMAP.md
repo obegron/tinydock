@@ -37,6 +37,7 @@ From user tests with puzzles about broken systems, most useful first:
   until it times out.
 - **Two VMs that reach each other** without being a cluster.
 - **A filter for `tinydock sink`**, by host.
+- **`curl` in the VM.** It has only `wget`. For the next change of the VM image.
 
 ## Later
 

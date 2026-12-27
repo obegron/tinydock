@@ -34,6 +34,11 @@ test("a container is ready when its published ports are open inside and from her
   assert.deepEqual(await look(["web"], [{ ...open, health: "healthy" }]), ["ready: answers on port 8080 and is healthy"]);
 });
 
+test("a port that another program has ends the wait", async () => {
+  const web = { name: "web", ports: { "80/tcp": 8080 }, sockets: tcp([ALL, 80]) }, { results } = await check({ targets: parseTargets(["web"]), busy: new Set([8080]), ...lab([web]) });
+  assert.equal(results[0].taken, true);
+});
+
 test("without published ports, one that the image names is enough", async () => {
   const queue = { name: "queue", exposed: ["5672/tcp", "15672/tcp", "53/udp"] };
   assert.deepEqual(await look(["queue"], [queue]), ["not yet: does not listen on port 5672 or 15672 yet"]);
