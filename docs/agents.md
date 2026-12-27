@@ -329,6 +329,10 @@ work, and `dmsetup` makes a disk that reports faults (`flakey`) or is slow (`del
 tinydock exec 'iptables -A INPUT -p tcp --dport 81 -m limit --limit 5/min -j LOG --log-prefix "dropped: "'
 tinydock exec 'dmesg | grep "dropped: "'                          # what the rule has seen
 tinydock exec "tc qdisc add dev docker0 root netem delay 200ms loss 5%"   # a slow, lossy way to the containers
+tinydock slow web --network 200ms --loss 5% --rate 1mbit                 # the same for what one container sends
+tinydock slow db --disk 100ms                                            # each fsync of its programs takes so long
+tinydock slow db --disk fail                                             # or fails: does the server notice?
+tinydock slow db --off                                                   # all is normal again
 tinydock --kernel-args psi=1 -- tinydock exec "cat /proc/pressure/cpu"    # what the machine is short of
 ```
 
@@ -435,6 +439,11 @@ tinydock exec "strace -f -e trace=execve,connect sh /root/install.sh"
 - Two machines cannot reach each other, and a server on your computer's `127.0.0.1` is closed to them. For several that
   talk to each other, use `tinydock cluster`: its machines are 10.0.2.15, 10.0.2.16 and so on.
 - With `--network public`, names are looked up by the DNS server of your computer. `--dns 1.1.1.1` uses another one.
+
+## Share a folder later
+
+`tinydock share .` shows a folder of your computer to a machine that runs, at `/mnt/host`. `docker run -v` and Compose
+then find it under the same path as on your computer. `tinydock share --off` takes it away.
 
 ## Move the clock
 
