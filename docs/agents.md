@@ -101,6 +101,14 @@ A machine takes more of this computer's memory than its `--mem`: up to 350 MiB f
 checkpoint takes. `tinydock list` shows it under USES. Images are in the memory of the machine too, unless it has a
 `--disk`: with `--mem 800m` there is room for about 390 MiB.
 
+
+### In a strict sandbox
+
+tinydock needs no root, no KVM and no Docker, but it must be allowed to start processes, to write to the home folder
+(or another one that `HOME` names), and to open ports on 127.0.0.1. The first start downloads from GitHub. Unix sockets are not needed: where
+they are forbidden, tinydock uses a port and a key that only your user can read. If each command runs in a network of its
+own, later commands cannot reach the VM. Then do everything in one: `tinydock -- sh -c "..."`.
+
 ## Try, and go back
 
 ```sh
