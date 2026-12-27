@@ -30,5 +30,6 @@ tinydock stop lab
   a normal Docker is at hand and the task is ordinary, that is faster.
 - It is Alpine Linux with a start of its own: no systemd, and `/etc/fstab` and `reboot` do nothing. The guide shows systemd in a
   container. To see how another distribution boots, use a full VM.
+- `tinydock cluster --nodes 2` is a Docker swarm of two machines, and with `--type k3s` it is Kubernetes for `kubectl`.
 - In a new shell, `eval "$(tinydock env lab)"` sets `DOCKER_HOST` again.
 - The machine sees folders of this computer only with `--share DIR`.

@@ -117,6 +117,10 @@ test("in a cluster, a chain goes on in the other VM, also behind the address of 
   await Promise.all([a.load(), b.load()]);
   const round = whyText(await a.explain("app"));
   assert.match(round, /^5 {2}prog {2}in app {2}on VM 1\n {2}2 threads wait for data[^\n]*\n {2}5 {2}prog {2}in db {2}on VM 2\n[^]*5 {2}prog {2}in app {2}on VM 1\n {6}a circle, back at 5/);
+  // The pods of Kubernetes are processes in the container of their node.
+  const uid = "12345678-1234-1234-1234-123456789abc";
+  const pods = new Why(vm(both.map(one => ({ ...one, id: `${app}/kubepods/besteffort/pod${uid}/${db}` }))), { pods: new Map([[uid, "web-1"]]), names: new Map([["10.0.0.9", "orders"]]) });
+  assert.match(whyText(await (await pods.load()).explain("web-1")), /^5 {2}prog {2}in web-1\n/);
   const alone = whyText(await (await new Why(one, { vm: 2, names }).load()).explain("app"));
   assert.match(alone, /The other end is not in the cluster/);
 });

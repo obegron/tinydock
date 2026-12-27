@@ -33,6 +33,8 @@ seconds from then on.
 - [A database that goes back to a known state in 0.2 seconds](#reset-a-database-in-02-seconds)
 - [A Linux machine](#a-linux-machine) on a locked-down PC, much like WSL
 - [A sandbox that an agent can use](#a-sandbox-that-an-agent-can-use), and look into
+- [Finding out why something hangs](#find-out-why-something-hangs), also across several machines
+- A place to practise: break a disk, a firewall, a swarm or a release, repair it, and go back
 - [Kubernetes, or several machines as one Docker](#kubernetes-and-clusters)
 
 ## Docker and Testcontainers
@@ -42,6 +44,12 @@ at the end:
 
 ```sh
 npx tinydock -- npm test
+```
+
+A container that runs is often not ready yet. `tinydock wait` waits until its servers really answer:
+
+```sh
+docker compose up -d && tinydock wait -- npm test
 ```
 
 Testcontainers needs nothing else. For the `docker` command, you need
@@ -136,6 +144,7 @@ outside, and go back.
 ```sh
 tinydock inspect                  # what runs, what is busy, what looks wrong
 tinydock trace web --errors -- curl localhost:8080   # why this fails: missing files, refused connections
+tinydock why web                  # why it hangs: on whom it waits, and what that one waits for
 tinydock net web --seconds 5      # whom it contacts, and what was blocked
 tinydock capture port 5432 --data # every packet, taken outside the machine
 tinydock exec "sysctl -a"          # anything else, as root on the machine
@@ -150,6 +159,24 @@ opens only these sites. `--network sink` is a fake internet: it answers every co
 and `tinydock sink` shows what was sent, HTTPS included. `tinydock guide` prints
 the [guide for agents](docs/agents.md), and `tinydock guide --skill` a small skill that tells them when
 to use it.
+
+## Find out why something hangs
+
+Everything is healthy, nothing is in the logs, and no request comes back. `tinydock why` follows the
+chain to its end, through containers, locks, pipes and other machines:
+
+```
+$ tinydock why shop_orders.1
+1833  python -u /shop.py  in shop_orders.1  on VM 2
+  4 threads wait for data from shop_payments:80. The other end is probably at:
+  906  python -u /shop.py  in shop_payments.1  on VM 1
+    4 threads wait for data from shop_orders:80. The other end is probably at:
+    1833  python -u /shop.py  in shop_orders.1  on VM 2
+      a circle, back at 1833: each waits until another one says something
+```
+
+It only reads, so nothing is stopped or slowed down. It takes a container, a process, or a pod of
+Kubernetes. [More about finding faults](docs/agents.md)
 
 ## Kubernetes and clusters
 

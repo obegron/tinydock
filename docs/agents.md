@@ -377,6 +377,10 @@ tinydock checkpoint --vm shop                            # and tinydock reset, f
   own. BusyBox `wget` is lighter.
 - With `--network public`, an address in a private network is refused at once. With `--network public,silent`, nobody answers.
 
+For Kubernetes, `tinydock cluster --type k3s` is the same with pods, and `tinydock why` takes the name of a pod or a
+deployment. The first start takes minutes, later ones seconds. More in
+[docs/kubernetes.md](https://github.com/obegron/tinydock/blob/main/docs/kubernetes.md).
+
 ## Examine a program that you do not trust
 
 ```sh

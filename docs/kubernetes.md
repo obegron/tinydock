@@ -102,6 +102,22 @@ volumes:
 
 Changes on either side show up on the other within about a second.
 
+## Find out what is wrong
+
+```sh
+tinydock why POD                     # or a deployment: what it waits for, also in pods on other VMs
+tinydock inspect --vm k3s/1          # what the VM of a node is busy with
+tinydock checkpoint                  # and tinydock reset, for the whole cluster together
+```
+
+- The ingress asks up to three times when a pod refuses a `GET`, so it hides some of the faults of a
+  service. To count them, ask the service itself: `kubectl port-forward` always takes the same pod, so use its
+  `NodePort`, or a pod in the cluster.
+- Each node has one emulated core. When a drain or a release starts many pods there at once, probes and requests
+  with short limits can fail. A `PodDisruptionBudget` lets them move one at a time.
+- A pod that a service lists is not always one that answers. Without a `readinessProbe`, it gets requests as
+  soon as it runs, which can be long before its program listens.
+
 ## How it works
 
 - k3s checks passwords in a way that is slow on purpose, for every request, and
