@@ -266,7 +266,18 @@ tinydock --no-docker --boot-log --kernel-args "root=/dev/sda1"
 every message of the kernel from its first line on. It comes over a serial port, so it also shows why
 a kernel stops before it has a console, a disk or a network. With either option, tinydock ends
 with the reason and exit code 1 if the kernel gives up. Later messages: `tinydock exec dmesg`. The kernel is Linux 6.18, without
-loadable modules and ftrace. `tinydock exec "zcat /proc/config.gz"` lists what it has.
+loadable modules and ftrace. `tinydock exec "zcat /proc/config.gz"` lists what it has. It has no
+XFS, Btrfs, NFS, RAID, IPsec, SELinux, AppArmor or `bpftrace`.
+
+## Disks to break and repair
+
+```sh
+tinydock exec 'truncate -s 400M /root/d.img; mkfs.ext4 -q -N 3000 /root/d.img; mkdir -p /data; mount -o loop /root/d.img /data'
+tinydock exec 'df -h /data; df -i /data'      # room and inodes. Either can run out
+```
+
+A file can be a disk, with ext4, VFAT, ISO 9660 or SquashFS. With `apk add device-mapper lvm2 cryptsetup losetup`, LVM and LUKS
+work, and `dmsetup` makes a disk that reports faults (`flakey`) or is slow (`delay`).
 
 ## Try out firewall rules and a bad network
 
