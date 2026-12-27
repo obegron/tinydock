@@ -97,6 +97,12 @@ test("paused containers, connections that nobody accepts, and hosts that do not 
   assert.match(idle, /waits for new connections on port 5432\n\nThey wait for work/);
 });
 
+test("a program that waits for itself is not idle", async () => {
+  const text = whyText(await why("2", [{ pid: 2, call: 45, args: [3], fds: { 3: "socket:[7]", 4: "socket:[8]" } }], { net: { host: "u_str ESTAB 0 0 * 7 * 8\nu_str ESTAB 0 0 * 8 * 7" } }));
+  assert.match(text, /waits for data from a socket whose other end only it has itself/);
+  assert.doesNotMatch(text, /They wait for work/);
+});
+
 test("in a cluster, a chain goes on in the other VM, also behind the address of a service", async () => {
   // The swarm gives the caller another address on the way (10.0.0.6), and leaves the ports.
   const one = vm([{ pid: 10, id: app, network: "1", call: 0, args: [3], fds: { 3: "socket:[100]" } }], { net: { 1: socket(0, "0C00000A:9DEC", "0900000A:1B58", "01", 100) } });
