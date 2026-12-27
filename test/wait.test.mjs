@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
 import test from "node:test";
-import { check, listening, parseTargets, probesOf, waitText } from "../lib/wait.mjs";
+import { check, listening, parseTargets, probesOf, stillWaiting, waitText } from "../lib/wait.mjs";
 
 const tcp = (...ports) => ports.map(([address, port], i) => `   ${i}: ${address}:${port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A 0 0 0 0 0 9`).join("\n");
 const ALL = "00000000", HERE = "0100007F";
@@ -38,7 +38,8 @@ test("without published ports, one that the image names is enough", async () => 
   const queue = { name: "queue", exposed: ["5672/tcp", "15672/tcp", "53/udp"] };
   assert.deepEqual(await look(["queue"], [queue]), ["not yet: does not listen on port 5672 or 15672 yet"]);
   assert.deepEqual(await look(["queue"], [{ ...queue, sockets: tcp([ALL, 5672]) }]), ["ready: answers on port 5672"]);
-  assert.deepEqual(await look(["job"], [{ name: "job" }]), ["ready: runs. It names no port and has no health check, so more cannot be said"]);
+  assert.deepEqual(await look(["job"], [{ name: "job" }]), ["ready: runs. It names no port, listens nowhere so far and has no health check, so more cannot be said"]);
+  assert.deepEqual(await look(["job"], [{ name: "job", sockets: tcp([ALL, 3000]) }]), ["ready: answers on port 3000"]);
 });
 
 test("what has ended, stands still or does not exist", async () => {
@@ -88,4 +89,10 @@ test("targets are names, ports or addresses", () => {
   assert.throws(() => parseTargets(["localhost:80"]), /is not a name, a port or an address/);
   assert.deepEqual([...listening(tcp([ALL, 80], [HERE, 81])).open], [80]);
   assert.equal(waitText({ name: "web", text: "answers", ready: true }, 12345), "web answers, after 12.3 s");
+});
+
+test("a long wait says what is missing, and how to go on without it", () => {
+  const results = [{ name: "edge", ready: true, text: "answers" }, { name: "loop", ready: false, text: "does not listen on port 80 yet" }];
+  assert.deepEqual(stillWaiting(results, true), ["still waiting: loop does not listen on port 80 yet", "if this is no server, name the others: tinydock wait edge"]);
+  assert.equal(stillWaiting(results, false).length, 1);
 });
