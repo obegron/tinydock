@@ -50,7 +50,7 @@
         <label>What it can reach
           <select id="network"><option value="">Everything that this computer can</option><option value="public">The internet, but not your local network</option><option value="none">Nothing</option><option value="list">Only these addresses…</option></select>
           <input id="networkList" placeholder="pypi.org:443, *.example.com:443" autocomplete="off" spellcheck="false" aria-label="Addresses" hidden></label>
-        <label class="check"><input type="checkbox" id="jit">Faster for long work (experimental, uses more memory)</label>
+        <label class="check"><input type="checkbox" id="jit" checked>Faster for long work, uses up to 350 MiB more memory</label>
       </details>
       <p id="createError" role="alert" hidden></p>
       <div class="dialogActions"><button type="button" id="cancel">Cancel</button><button type="submit" id="submit" class="primary">Start</button></div>

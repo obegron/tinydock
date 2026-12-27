@@ -18,8 +18,8 @@ kubectl apply -f app.yaml
   when the cluster stops.
 - `DOCKER_HOST` works as for the [other type of cluster](cluster.md). Images from
   `docker build` are not in Kubernetes: push them to a registry first.
-- Each VM gets 3 GiB of RAM by default, and `--jit` is on. `TINYDOCK_JIT=0` turns
-  it off, but k3s has time limits that are then hard to meet.
+- Each VM gets 3 GiB of RAM by default. Leave out `--no-jit`: k3s has time limits
+  that are hard to meet with it.
 
 ## Reach your app
 

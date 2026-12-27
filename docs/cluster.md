@@ -56,8 +56,8 @@ Large apps start slowly in a VM. Start one once, let the cluster sleep, and
 begin from there every time:
 
 ```sh
-tinydock cluster --disk ./my-app --jit -- docker compose up -d --wait
-tinydock cluster --from ./my-app --jit
+tinydock cluster --disk ./my-app -- docker compose up -d --wait
+tinydock cluster --from ./my-app
 ```
 
 - The command after `--` runs on this computer, with `DOCKER_HOST` set. When it
@@ -160,4 +160,5 @@ the same time:
 - A published port does not reach a program that listens only on its container's
   address in the project network, because it arrives through a second one, as in
   any Docker swarm. SeaweedFS does this: start it with `-ip.bind=0.0.0.0`.
-- `docker service` and `docker stack` are not supported: the kernel has no IPVS.
+- `docker service` and `docker stack` work, and published ports of services are on your computer
+  too. Swarm downloads their images inside each VM, which takes longer than `docker pull` here.

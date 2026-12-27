@@ -76,9 +76,8 @@ test("guest changes are disposable", async t => {
   The logical ID is different from a cached revision digest. `mem` sets the
   guest RAM in MiB, up to 3072 (default 1536, or 256 with `docker: false`).
   A restore keeps the saved size.
-- `save` and `restore` with `jit: true` translate the guest code that runs
-  most, like `tinydock --jit`. `TINYDOCK_JIT=1` sets it for all VMs, and
-  `jit: false` turns it off for one. Restored VMs of one process share what they
+- `save` and `restore` translate the guest code that runs most. `jit: false` turns
+  it off for one VM, like `tinydock --no-jit`, and `TINYDOCK_JIT=0` for all. Restored VMs of one process share what they
   translated, which helps when short VMs follow each other. Shared code is about
   4% slower in itself, so set `shareJit: false` for a single VM that runs long.
 - `save` and `restore` with `network` limit what a Docker VM can reach, like

@@ -70,9 +70,8 @@ tinydock start box                                          # tomorrow, with the
 containers and volumes.
 
 It is an emulator. Starting containers takes seconds, and programs that compute a lot take many
-times longer than usual. Start it with `--jit` for work that computes for more than some seconds: a loop in
-a shell script ran almost 5 times as fast. It cannot be switched on later. It takes up to 350 MiB more of
-your computer's memory. Allow for the slowness in timeouts. `tinydock inspect` tells slow from stuck.
+times longer than usual. Code gets faster once it has run for a second or two. Allow for this in timeouts.
+`tinydock inspect` tells slow from stuck.
 
 ## Try, and go back
 

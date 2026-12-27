@@ -50,10 +50,10 @@ function fixture(t, { driver = true } = {}) {
   return dir;
 }
 
-test("the translator runs only when asked for", { timeout: 10000 }, async t => {
+test("the translator runs unless it is turned off", { timeout: 10000 }, async t => {
   const distDir = fixture(t);
-  for (const [env, jit, want] of [[, undefined, undefined], [, true, { limit: 7, ran: 2 }],
-    ["1", undefined, { limit: 7, ran: 2 }], ["1", false, undefined], [, { limit: 5 }, { limit: 5, ran: 2 }]]) {
+  for (const [env, jit, want] of [[, undefined, { limit: 7, ran: 2 }], [, false, undefined],
+    ["0", undefined, undefined], ["0", true, { limit: 7, ran: 2 }], [, { limit: 5 }, { limit: 5, ran: 2 }]]) {
     if (env) process.env.TINYDOCK_JIT = env; else delete process.env.TINYDOCK_JIT;
     const vm = new VM({ distDir, jit }).start();
     try {

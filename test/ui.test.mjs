@@ -57,8 +57,8 @@ test("the key stays the same until a new one is asked for", t => {
 
 test("what the form says cannot become another option", () => {
   const disk = path.resolve("/data/x.img");
-  assert.deepEqual(startArgs({ kind: "docker", name: "lab", mem: "2g", disk, network: "public", port: 2376, jit: true }),
-    ["--name=lab", "--mem=2048", `--disk=${disk}`, "--network=public", "--jit", "--port=2376"]);
+  assert.deepEqual(startArgs({ kind: "docker", name: "lab", mem: "2g", disk, network: "public", port: 2376, jit: false }),
+    ["--name=lab", "--mem=2048", `--disk=${disk}`, "--network=public", "--no-jit", "--port=2376"]);
   assert.deepEqual(startArgs({ kind: "k3s", name: "k", nodes: 3, port: 1 }), ["cluster", "--type=k3s", "--name=k", "--nodes=3", "--port=1"]);
   assert.deepEqual(startArgs({ kind: "linux", name: "l", port: 1 }), ["--no-docker", "--name=l"]);
   for (const wrong of [{ kind: "constructor" }, { name: "--bind=0.0.0.0" }, { mem: "x" }, { mem: "100g" }, { disk: "relative" }, { share: "--app" }, { network: "publc" }, { kind: "cluster", nodes: 99 }, { disk: disk + "\n" }]) {

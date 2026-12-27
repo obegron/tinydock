@@ -113,12 +113,12 @@ Some things differ from Docker on the host:
 - **Java servers start faster with one option.** For tests and development, give the
   container `JAVA_TOOL_OPTIONS=-XX:TieredStopAtLevel=1`, for example under `environment:`
   in Compose. It turns off Java's second compiler, which costs more than it gives during
-  a start. With `--jit`, Kafka 3.9 started in 57 s instead of 92 s, and Keycloak 26 in
+  a start. Kafka 3.9 started in 57 s instead of 92 s, and Keycloak 26 in
   about 9 minutes instead of 15. A server that runs for long under load is slower with it.
 - **Python starts faster with compiled libraries.** The official `python` images leave
   Python's own library uncompiled, so each new container compiles what it imports. Add
   `RUN python -m compileall -q /usr/local/lib/python3.13` to your Dockerfile, after
-  `pip install` and with your image's version. With `--jit`, importing 14 common modules
+  `pip install` and with your image's version. Importing 14 common modules
   in a new container took 2.3 s instead of 12.2 s. The build step took about a minute,
   and the image grew from 118 to 136 MB.
 - **Node.js programs can keep compiled code.** Set `NODE_COMPILE_CACHE` to a folder in a volume,
@@ -132,7 +132,7 @@ Some things differ from Docker on the host:
 MySQL's image loads a table of all time zones at the first start, which alone
 takes minutes here. If you do not use named time zones in SQL, set
 `MYSQL_INITDB_SKIP_TZINFO=1`. Then the first start of `mysql:8.4` takes about
-a minute with `--jit`, and several minutes on a busy computer. A [snapshot](snapshots.md) of the running
+a minute, and several minutes on a busy computer. A [snapshot](snapshots.md) of the running
 database avoids it.
 
 `mariadb:11.4` makes a TLS key at its first start, although its entrypoint asks

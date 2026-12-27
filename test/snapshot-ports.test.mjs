@@ -75,7 +75,7 @@ test("restore reuses validated port summaries and reconciles changes after start
   assert.deepEqual(requests, []);
   assert.deepEqual(added, [[5432, 25432, "tcp"], [5432, 25432, "udp"], [8080, 8080, "tcp"]]);
   await f.reconcile();
-  assert.deepEqual(requests, ["/containers/json", "/containers/replacement/json"]);
+  assert.deepEqual(requests, ["/containers/json", "/containers/replacement/json", "/services"]);
   assert.deepEqual(removed, [1, 2]);
   assert.deepEqual(added[3], [5432, 25432, "tcp"]);
   await f.stop();
@@ -174,4 +174,25 @@ test("ports of containers that run already are open when start() returns", async
   assert.deepEqual(added, [8080]);
   f.get = async () => { throw new Error("not ready"); };
   await f.start(); // the event stream tries again
+});
+
+test("ports of swarm services follow the service", async () => {
+  const open = new Map();
+  let ids = 0, services = [];
+  const relay = { api: (method, path, batch) => batch.map(rule => { open.set(++ids, `${rule.host_port}/${rule.protocols[0]}`); return { id: ids }; }), unforward: id => open.delete(id) };
+  const f = new AutoForward({ relay });
+  f.watch = () => {};
+  f.get = async path => path === "/services" ? services : [];
+  const service = (...ports) => ({ ID: "s1", Spec: { Name: "web" }, Endpoint: { Ports: ports.map(([PublishedPort, Protocol, PublishMode]) => ({ PublishedPort, Protocol, PublishMode })) } });
+  const ports = async (...list) => { services = list; await f.reconcile(); return [...open.values()].sort(); };
+  await f.start();
+  assert.deepEqual(await ports(service()), []); // Swarm has given it none yet
+  assert.deepEqual(await ports(service([8080, "tcp", "ingress"], [53, "udp", "ingress"], [9000, "tcp", "host"])), ["53/udp", "8080/tcp"]);
+  const before = ids;
+  await f.reconcile();
+  assert.equal(ids, before);
+  assert.deepEqual(await ports(service([8081, "tcp", "ingress"])), ["8081/tcp"]);
+  assert.deepEqual(await ports(), []);
+  services = null; // not a manager
+  await f.reconcile();
 });

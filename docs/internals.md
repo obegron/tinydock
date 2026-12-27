@@ -91,7 +91,7 @@ Now the host also turns each layer into an EROFS image, a read-only file system
 (`lib/erofs.mjs`), and the VM mounts that instead of creating every file. This
 happens for pulls through the launcher, on a disk and in RAM. Docker still unpacks
 layers from `docker load`, and the few that an image cannot hold. On a disk, with
-`--jit`, the Nextcloud image (1.4 GB, 49,000 files and folders) is ready in the VM
+translated code, the Nextcloud image (1.4 GB, 49,000 files and folders) is ready in the VM
 in 48 s instead of 174 s, and removed in 5 s instead of 22 s.
 
 On the PostgreSQL fixture tools with a virtio-blk disk, random 4 KiB writes
@@ -132,13 +132,13 @@ the Docker API. Larger bursts or no pacing slowed traffic out of the guest.
 - It's an emulator: CPU-heavy work runs hundreds of times slower than native
   (sha256 at about 2.6 MB/s, gzip at about 0.8 MB/s).
 
-## `--jit` (experimental)
+## Translated code (`--no-jit`)
 
-Bochs interprets the guest's instructions. With `--jit`, or `TINYDOCK_JIT=1`,
+Bochs interprets the guest's instructions. Unless `--no-jit` or `TINYDOCK_JIT=0` is set,
 tinydock also translates the guest code that runs most to WebAssembly, on a
 second thread, while the guest runs. The option works for `tinydock`,
 `tinydock cluster` and `tinydock snapshot save`, `restore` and `test`; the
-Node API takes `jit: true`.
+Node API takes `jit: false`. It was off by default up to v0.29.0 (`--jit`).
 
 - Long work gains most. Code that runs only once stays as fast as without.
 - Nothing new is translated while the computer has no core to spare, for
@@ -148,7 +148,7 @@ Node API takes `jit: true`.
 - Each VM needs up to about 350 MiB more memory. At most 48 MiB of
   WebAssembly is kept per VM; what was not used for longest is freed.
 - Snapshots hold no translated code. They can be saved and restored with and
-  without `--jit`, and the guest speeds up again after a restore.
+  without `--no-jit`, and the guest speeds up again after a restore.
 - With `snapshot test --each`, a VM uses what earlier ones translated. Eight
   database test files, one after another, take 33 s, and with four VMs at a
   time 12 s. Without sharing translated code and memory it was 42 s and 16 s,
@@ -156,7 +156,7 @@ Node API takes `jit: true`.
 
 On Linux with a Node.js that has `node:ffi`, such as 26.15, tinydock also asks for
 2 MB memory pages for the VM. That makes work 2 to 7% faster, also without
-`--jit`. `TINYDOCK_LARGE_PAGES=0` turns it off.
+`--no-jit`. `TINYDOCK_LARGE_PAGES=0` turns it off.
 
 ## Build
 

@@ -30,7 +30,7 @@ export interface RunningVM {
 interface Common {
   /** What the VM can reach: "none", or a list such as "pypi.org:443,*.example.com:443". Default: everything this computer can. */
   network?: string;
-  /** Translates the code that runs most. Faster for long work, and uses more memory. */
+  /** false: does not translate the code that runs most. Uses less memory, and long work takes longer. Default: true. */
   jit?: boolean;
   /** Another VM image folder. */
   dist?: string;

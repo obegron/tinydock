@@ -49,9 +49,9 @@ Large apps start slowly in a VM. Start them once, keep them in a snapshot, and
 begin from there every time:
 
 ```sh
-tinydock snapshot save ./my-app --jit --mem 3g --disk ./my-app.img -- \
+tinydock snapshot save ./my-app --mem 3g --disk ./my-app.img -- \
   docker compose up -d --wait
-tinydock snapshot restore ./my-app --jit
+tinydock snapshot restore ./my-app
 ```
 
 On a laptop with 8 cores, from the command to the first answer:
