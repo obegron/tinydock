@@ -1,0 +1,66 @@
+# The same Testcontainers test with real Docker, and with tinydock from npm on
+# machines without Docker. Started by hand. What counts is the time from the
+# request to the result, with the wait for a machine.
+name: drag race
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: version of tinydock on npm
+        default: latest
+permissions:
+  contents: read
+  actions: read
+jobs:
+  docker:
+    name: lane Docker, normal machine (${{ matrix.round }})
+    strategy: { fail-fast: false, matrix: { round: [1, 2, 3] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults: { run: { working-directory: tools/drag-race } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install --no-audit --no-fund
+      - name: Race
+        run: npm test
+
+  container:
+    name: lane tinydock, in a node:24 container (${{ matrix.round }})
+    strategy: { fail-fast: false, matrix: { round: [1, 2, 3] } }
+    runs-on: ubuntu-24.04
+    container: node:24
+    timeout-minutes: 15
+    defaults: { run: { working-directory: tools/drag-race } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-audit --no-fund
+      - name: Race
+        run: npx -y tinydock@${{ inputs.version }} --jit -- npm test
+
+  slim:
+    name: lane tinydock, small machine without Docker (${{ matrix.round }})
+    strategy: { fail-fast: false, matrix: { round: [1, 2, 3] } }
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    defaults: { run: { working-directory: tools/drag-race } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install --no-audit --no-fund
+      - name: Race
+        run: |
+          echo "$(nproc) CPU, $(free -m | awk '/Mem/ {print $2}') MiB, docker: $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo none)"
+          npx -y tinydock@${{ inputs.version }} --jit -- npm test
+
+  result:
+    name: result
+    needs: [docker, container, slim]
+    if: always()
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/drag-race/result.mjs
+        env: { GH_TOKEN: "${{ github.token }}" }

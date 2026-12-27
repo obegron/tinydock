@@ -1,0 +1,11 @@
+{
+  "name": "drag-race",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test race.mjs" },
+  "dependencies": {
+    "@testcontainers/postgresql": "^12.0.0",
+    "pg": "^8.0.0",
+    "testcontainers": "^12.0.0"
+  }
+}
