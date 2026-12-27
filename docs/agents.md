@@ -48,6 +48,7 @@ For services of systemd, see [below](#services-with-systemd).
 ```sh
 eval "$(tinydock --detach --name lab --network public)"   # ready after about 15 seconds
 docker compose up -d                                      # DOCKER_HOST is set
+tinydock wait                                             # until the servers in it really answer
 tinydock stop lab                                         # at the end
 ```
 
@@ -79,6 +80,10 @@ It is an emulator. Starting containers takes seconds, and programs that compute 
 times longer than usual. Code gets faster once it has run for a second or two. Allow for this in timeouts.
 `tinydock inspect` tells slow from stuck.
 
+Docker calls a container running as soon as its program starts, and here the server in it can need many more
+seconds. So use `tinydock wait` in the place of `sleep`: for all, or `tinydock wait web 5432 http://localhost:8080/health -- npm test`.
+If it gives up, it says what is missing, such as a server that listens only on 127.0.0.1 in its container.
+
 ## Try, and go back
 
 ```sh
@@ -101,7 +106,10 @@ tinydock --detach --no-docker --mem 128m                             # little me
 tinydock reset                                                       # everything as before
 ```
 
-The network line is for the machine itself. For containers: `docker network disconnect bridge web`.
+A firewall on the way often gives no answer at all, and programs then wait instead of failing at once.
+`tinydock network public,silent` does that for all addresses that are not allowed, and `tinydock network silent` for everything.
+
+The iptables line is for the machine itself. For containers: `docker network disconnect bridge web`.
 Something that takes long can run on without you:
 `tinydock exec "nohup sh /root/test.sh >/root/test.log 2>&1 &"`, and later `tinydock exec "tail /root/test.log"`.
 
@@ -110,7 +118,8 @@ Something that takes long can run on without you:
 | To know | Use |
 |---|---|
 | What runs, what is busy, what looks wrong | `tinydock inspect`, `--json` for all processes |
-| Why a program hangs | `tinydock trace web --seconds 5`, `--json` for one object per line |
+| Why a program hangs: what it waits for, and who has that | `tinydock why web`, or `tinydock why PID` |
+| What a program does now | `tinydock trace web --seconds 5`, `--json` for one object per line |
 | Why a request fails: missing files, refused connections | `tinydock trace web --errors -- curl -s localhost:8080/orders` |
 | Why it fails when it starts | `tinydock trace web --errors --restart --seconds 10` |
 | Where its time goes | `tinydock trace web --count --seconds 5` |
@@ -156,9 +165,26 @@ In a machine without Docker, use `tinydock trace --pid PID` with a number from `
 08:49:28  app               refused    1.1.1.1:80
 ```
 
-A program that already waits when `trace` starts is in its first lines, with what it waits for
-in the kernel: `do_epoll_wait` waits for a connection or data, `futex` for another thread, and
-`hrtimer_nanosleep` sleeps.
+"no answer" means that nobody has answered for a second. The connection can still open later.
+
+### Why it hangs
+
+`tinydock why` follows what a program waits for up to the end, through other containers, and other machines of a cluster:
+
+```
+$ tinydock why app
+1044  python app.py  in app
+  waits for data from orders:9000, which has not read 21 bytes that were sent to it. The other end is at:
+  940  python orders.py  in orders
+    waits for a lock on /data/db.lock. This one has it:
+    891  python backup.py  in backup
+      it sleeps by itself, 513.6 s more
+```
+
+It knows locks on files, connections, pipes, named pipes, child processes, paused containers, and circles of
+these. "Probably" marks what is concluded and not read from the kernel. Run it while the program hangs; it changes nothing.
+Two sides that only wait for each other's next message are a normal, idle connection. Locks in a
+database are not visible to the kernel: ask it, such as `pg_stat_activity` in PostgreSQL.
 
 ## Watch the network from outside
 
@@ -338,8 +364,10 @@ tinydock checkpoint --vm shop                            # and tinydock reset, f
   all, and `docker service ps NAME` says where each one is.
 - A service with a published port is in two networks, `ingress` and its own. A program that passes on its own
   address must take the one that the others can reach. The name of the service always works.
-- `docker service ls` says 1/1 as soon as a container runs. The program in it can need many seconds more.
-- With `--network public`, an address in a private network is refused at once. Without it, nobody answers.
+- `docker service ls` says 1/1 as soon as a container runs. The program in it can need many seconds more:
+  `tinydock wait` waits for it.
+- `tinydock why CONTAINER` follows a request that hangs to the container that has it, also on another machine and behind the address of a service.
+- With `--network public`, an address in a private network is refused at once. With `--network public,silent`, nobody answers.
 
 ## Examine a program that you do not trust
 

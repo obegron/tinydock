@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.30.1, and ideas for what comes next. What each
+Where tinydock stands after v0.31.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -33,12 +33,8 @@ says what seems most useful now; nothing here is a promise.
 
 From user tests with firewalls, cgroups, kernel settings and a hanging swarm, most useful first:
 
-- **Wait until a server really answers.** Docker says that a service runs while the
-  program in it is still starting, which takes long here.
 - **Commands in the background**, and a way to wait for their end.
 - **The packets of one container**, with `tinydock capture`, also those between containers.
-- **Networks that stay silent.** An address that `--network` does not allow is refused
-  at once. Many routers do not answer, and programs behave differently then.
 
 ## Later
 

@@ -38,7 +38,7 @@ test("what the sink has is shown in a line, or whole", () => {
 test("the sink cannot be combined, and forgets the oldest first", () => {
   assert.deepEqual(networkRules("sink"), { TINYDOCK_SINK: "1" });
   assert.throws(() => networkRules("sink,example.com"), /cannot be combined/);
-  assert.throws(() => networkRules("sync"), /public, lan, none or sink/);
+  assert.throws(() => networkRules("sync"), /public, lan, none, silent or sink/);
   const sink = new Sink("");
   for (let id = 1; id <= 20005; id++) sink.add({ id, data: "" });
   assert.equal(sink.since()[0].id, 6);

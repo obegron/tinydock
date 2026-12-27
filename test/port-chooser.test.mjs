@@ -18,9 +18,11 @@ test("ports that a container leaves to Docker are free on this computer", async 
 
 test("a network limit is said in words, and a typing mistake is no site", () => {
   assert.equal(describeNetwork("none"), "nothing");
+  assert.equal(describeNetwork("silent"), "nothing, and nobody answers");
+  assert.equal(describeNetwork("public,silent"), "the internet, not your local network. Others never answer");
   assert.equal(describeNetwork("public"), "the internet, not your local network");
   assert.equal(describeNetwork("lan,public"), "your local network and the internet");
   assert.equal(describeNetwork("pypi.org:443,lan"), "only pypi.org:443 and your local network");
-  assert.throws(() => networkRules("publc"), /publc is not public, lan, none or sink\. Did you mean public\?/);
+  assert.throws(() => networkRules("publc"), /publc is not public, lan, none, silent or sink\. Did you mean public\?/);
   assert.doesNotThrow(() => networkRules("public:443,*.example.com,192.168.1.2:80"));
 });

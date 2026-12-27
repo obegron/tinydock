@@ -8,6 +8,9 @@ import { save } from "../lib/snapshot/api.mjs";
 test("--network gives the relay its rules", () => {
   assert.deepEqual(networkRules(undefined), {});
   assert.deepEqual(networkRules("none"), { EGRESS: "" });
+  assert.deepEqual(networkRules("silent"), { EGRESS: "", TINYDOCK_SILENT: "1" });
+  assert.deepEqual(networkRules("public, silent"), { EGRESS: "public", TINYDOCK_SILENT: "1" });
+  assert.throws(() => networkRules("sink,silent"), /cannot be combined/);
   assert.deepEqual(networkRules("public, *.example.com:443"), { EGRESS: "public, *.example.com:443" });
   for (const text of ["", " ", ",", "none,lan", "lan,", "lan,,public", "http://a.com", "a.com:0"]) {
     assert.throws(() => networkRules(text), /must be/, text);

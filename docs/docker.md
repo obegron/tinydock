@@ -195,6 +195,7 @@ tinydock --network sink                                  # nothing, but every co
 tinydock --network public                                # the internet, not the local network
 tinydock --network 'public,192.168.1.20:5432'            # and one computer there
 tinydock --network 'pypi.org:443,*.pythonhosted.org:443' # only these sites
+tinydock --network public,silent                         # as public, but others never answer
 ```
 
 - `tinydock network LIST` changes the limits while the VM runs, and cuts open connections that they do not
@@ -207,7 +208,9 @@ tinydock --network 'pypi.org:443,*.pythonhosted.org:443' # only these sites
 - `docker pull` on this computer still works, because tinydock pulls images there, but not through
   `tinydock exec`, which runs it in the VM. `RUN` in a
   Dockerfile runs in the VM, so it needs a rule.
-- Names that are not allowed do not exist. An allowed name opens the addresses that DNS
+- What is not allowed is refused at once, so programs fail quickly. With `silent` in the list, it never answers,
+  as behind many firewalls, and names that are not allowed get an address where nobody answers.
+- Names that are not allowed do not exist, unless the list has `silent`. An allowed name opens the addresses that DNS
   gives for it, so other sites at the same address, such as a shared CDN, are open as well.
 - Allowed names are looked up by the DNS server of this computer, which can be one in your local
   network. Another one: `--dns 1.1.1.1`.

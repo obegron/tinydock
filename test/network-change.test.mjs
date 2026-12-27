@@ -29,6 +29,13 @@ test("the network rules change while the relay runs, and what they do not allow 
     await assert.rejects(actions.network({ rules: "pubilc" }), /Did you mean public/);
     assert.equal((await actions.network({})).network, "pypi.org", "a mistake changes nothing");
 
+    // Silence: only the first packet to what is not allowed is lost, and other names have an address.
+    assert.deepEqual(await say("hear", "heard"), { heard: [true, true, true, true], known: false });
+    await actions.network({ rules: "pypi.org,silent" });
+    assert.deepEqual(await say("hear", "heard"), { heard: [true, false, true, true], known: true });
+    await actions.network({ rules: "pypi.org" });
+    assert.deepEqual(await say("hear", "heard"), { heard: [true, true, true, true], known: false });
+
     fs.writeFileSync(file, '{"other.example":[{"status":500},{"status":200}]}');
     assert.deepEqual(await actions.mock({ file }), { file, network: "pypi.org", rules: [{ key: "other.example", answers: [{ status: 500, delay: 0, fail: undefined }, { status: 200, delay: 0, fail: undefined }] }] });
     assert.equal(await ask(), "100011");

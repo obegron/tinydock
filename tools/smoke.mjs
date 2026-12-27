@@ -102,6 +102,9 @@ function background() {
     const code = 'setTimeout(() => process.exit(0), 1500)';
     assert.match(run("trace", "--pid", pid, "--errors", "--", process.execPath, "-e", code), /open\("\/mnt\/data\/asked".* ENOENT/);
     run("exec", "kill " + pid);
+    // The last one of a chain is the one that sleeps.
+    const waiter = run("exec", "(flock /mnt/data/lock sleep 60 & sleep 0.5; flock /mnt/data/lock true & echo $!) 2>/dev/null </dev/null | head -1; sleep 0.5").trim();
+    assert.match(run("why", waiter), /a lock on \/mnt\/data\/lock\. This one has it:[^]* sleep 60\n +it sleeps by itself/);
     // Text on the screen that no one sees once overwrote memory of the emulator,
     // and no program could start after that.
     for (let i = 0; i < 3; i++) run("exec", "for i in $(seq 300); do echo line $i of a long text; done > /dev/tty1; printf '\\033c\\033[3J' > /dev/tty0");
@@ -148,6 +151,8 @@ function background() {
     assert.match(run(...both), /mine.*refused/s);
     run("network", "--vm", "some", "sink");
     assert.match(run(...both), /mine.*ok/s);
+    run("network", "--vm", "some", "public,silent");
+    assert.match(run("exec", "--vm", "some", "wget -T 2 -O- http://10.99.99.99/ 2>&1 || true"), /timed out/);
   }
   finally { run("stop", "some"); }
   run("start", "smoke");
