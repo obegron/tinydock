@@ -104,6 +104,8 @@ test("running VMs have names, and those that ended are forgotten", async () => {
   const all = await running(vms);
   assert.deepEqual(all.map(({ name }) => name), ["tinydock", "tinydock-2"]);
   assert.equal(fs.existsSync(path.join(vms, "old.json")), false);
+  assert.throws(() => choose([], undefined, ""), /no VM is running.*old ended without tinydock stop.*tinydock -- sh/);
+  assert.throws(() => choose(all, "old"), /no VM with the name old.*old ended without/);
   assert.throws(() => choose(all, undefined, ""), /several are running: tinydock, tinydock-2/);
   assert.equal(choose(all, "tinydock-2").entry, all[1]);
   assert.throws(() => choose(all, "tinydock/2"), /no VM 2/);
