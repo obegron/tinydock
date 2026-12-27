@@ -261,6 +261,19 @@ a kernel stops before it has a console, a disk or a network. With either option,
 with the reason and exit code 1 if the kernel gives up. Later messages: `tinydock exec dmesg`. The kernel is Linux 6.18, without
 loadable modules and ftrace. `tinydock exec "zcat /proc/config.gz"` lists what it has.
 
+## Try out firewall rules and a bad network
+
+```sh
+tinydock exec 'iptables -A INPUT -p tcp --dport 81 -m limit --limit 5/min -j LOG --log-prefix "dropped: "'
+tinydock exec 'dmesg | grep "dropped: "'                          # what the rule has seen
+tinydock exec "tc qdisc add dev docker0 root netem delay 200ms loss 5%"   # a slow, lossy way to the containers
+tinydock --kernel-args psi=1 -- tinydock exec "cat /proc/pressure/cpu"    # what the machine is short of
+```
+
+`iptables` and `nft` know limits per address (`connlimit`, `hashlimit`, `recent`) and rules for a user or a cgroup
+(`owner`, `cgroup`). Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
+Other source addresses for a test come from `ip netns add` and a `veth` pair.
+
 ## Examine a program that you do not trust
 
 ```sh
