@@ -144,6 +144,7 @@ outside, and go back.
 
 ```sh
 tinydock inspect                  # what runs, what is busy, what looks wrong
+tinydock inspect --watch 1m       # what leaks: memory, connections, logs, and when it is full
 tinydock trace web --errors -- curl localhost:8080   # why this fails: missing files, refused connections
 tinydock why web                  # why it hangs: on whom it waits, and what that one waits for
 tinydock net web --seconds 5      # whom it contacts, and what was blocked

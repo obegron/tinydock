@@ -84,6 +84,22 @@ Docker calls a container running as soon as its program starts, and here the ser
 seconds. So use `tinydock wait` in the place of `sleep`: for all, or `tinydock wait web 5432 http://localhost:8080/health -- npm test`.
 If it gives up, it says what is missing, such as a server that listens only on 127.0.0.1 in its container.
 
+Something that works at first and fails after hours is often a leak. While it gets its usual requests,
+`tinydock inspect --watch 1m` shows what grows in each container, and when it reaches its limit:
+
+```
+CONTAINER  WHAT            FIRST    NOW      A MINUTE  LIMIT       FULL IN
+leaky      memory          7.9 MiB  21 MiB   +26 MiB   100 MiB     3 min
+leaky      tmpfs /var/log  196 KiB  1.6 MiB  +2.8 MiB  12 MiB      3 min
+leaky      connections     6        66       +119.7    none known
+```
+
+A program that has just started grows for a while, so look twice. A database has its own limit of connections.
+
+A machine takes more of this computer's memory than its `--mem`: up to 350 MiB for faster code, and what each
+checkpoint takes. `tinydock list` shows it under USES. Images are in the memory of the machine too, unless it has a
+`--disk`: with `--mem 800m` there is room for about 390 MiB.
+
 ## Try, and go back
 
 ```sh
