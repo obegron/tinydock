@@ -128,7 +128,7 @@ A firewall on the way often gives no answer at all, and programs then wait inste
 
 The iptables line is for the machine itself. For containers: `docker network disconnect bridge web`.
 Something that takes long can run on without you:
-`tinydock exec "nohup sh /root/test.sh >/root/test.log 2>&1 &"`, and later `tinydock exec "tail /root/test.log"`.
+`tinydock exec --detach sh /root/test.sh`. It says where the output is, and the last line there has the exit code.
 
 ## Look inside
 
@@ -425,6 +425,7 @@ tinydock exec "strace -f -e trace=execve,connect sh /root/install.sh"
   notice `tinydock capture`. So run it once with nothing else in the VM, and compare:
   `tinydock capture --data -w run1.pcap -- tinydock exec "sh /root/install.sh"`.
 - cron does not run until you start it with `crond`. For a job that comes later, [move the clock](#move-the-clock).
+- Docker Compose is on your computer, not in the machine. For scripts in the machine: `tinydock exec apk add docker-cli-compose`.
 - `docker build` downloads its base image inside the machine, which is slow. `docker pull` the image in `FROM` first: that
   uses your computer.
 - To run the same test many times, keep one container and use `docker exec`. `docker run` and `docker compose run` take
