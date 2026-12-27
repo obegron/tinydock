@@ -74,3 +74,18 @@ test("the skill has a name and a description that agents accept", () => {
   assert.match(description, /^description: [^:]{100,1024}$/); // a colon would need quotes in YAML
   assert.match(body, /tinydock guide/);
 });
+
+test("packets from all interfaces of a container become Ethernet, and Docker's DNS is known", () => {
+  const ethernet = frame({ udp: true, port: 41234, from: "172.18.0.2", to: "127.0.0.11", data: answer("db", "172.18.0.3") }), cooked = Buffer.alloc(20);
+  ethernet.copy(cooked, 0, 12, 14);
+  cooked[11] = 6;
+  ethernet.copy(cooked, 12, 6, 12);
+  const head = pcapHeader(), seen = [];
+  head.writeUInt32LE(276, 20);
+  let started = 0;
+  pcapReader(packet => seen.push(packet), () => { started++; })(Buffer.concat([head, pcapRecord({ time: 5, data: Buffer.concat([cooked, ethernet.subarray(14)]) })]));
+  assert.equal(started, 1);
+  assert.deepEqual(seen[0].data.subarray(6), ethernet.subarray(6));
+  const names = new Map([[decoder()(seen[0]).from.address, "web"]]), text = packetText(decoder(names)(seen[0]));
+  assert.match(text, /web:\d+ \([\d.]+\) > Docker's DNS:41234 .*db A: 172.18.0.3/);
+});

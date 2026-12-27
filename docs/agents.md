@@ -206,7 +206,8 @@ database are not visible to the kernel: ask it, such as `pg_stat_activity` in Po
 ## Watch the network from outside
 
 `tinydock capture` takes the packets where the machine's network card ends, outside of it. Nothing
-has to run or change in the VM, and root in the VM can neither see nor stop it. It understands the
+has to run or change in the VM, and root in the VM can neither see nor stop it. Only with `--container`,
+tcpdump runs in the VM. It understands the
 usual filters of tcpdump:
 
 ```sh
@@ -214,6 +215,7 @@ tinydock capture port 53 or host example.com -- docker exec web wget -qO- https:
 tinydock capture --data tcp port 8080 -- curl -s localhost:8080/orders
 tinydock capture -w traffic.pcap -- npm test       # for Wireshark, or tcpdump -r
 tinydock --detach --capture all.pcap               # from the first packet at the start
+tinydock capture --container web tcp               # of one container, also to other containers
 ```
 
 ```
@@ -376,12 +378,11 @@ eval "$(tinydock env --vm shop)"
 docker stack deploy -c stack.yml shop                    # docker compose and docker run work too
 docker network inspect ingress shop_backend              # which addresses belong to which network
 docker pause CONTAINER                                   # a service that takes connections and never answers
-tinydock exec --vm shop/2 'nsenter -n -t $(docker inspect -f "{{.State.Pid}}" CONTAINER) tcpdump -ni any -c 20 tcp'
+tinydock capture --container CONTAINER -c 20 tcp         # its packets, whichever machine it is on
 tinydock checkpoint --vm shop                            # and tinydock reset, for all machines together
 ```
 
-- The last but one shows the packets of one container, also those between containers, which `tinydock capture`
-  does not see. Run it on the machine that has the container: `docker ps --format '{{.Names}} {{.ID}}'` lists those of
+- The last but one shows the packets of one container, also those between containers. `docker ps --format '{{.Names}} {{.ID}}'` lists those of
   all, and `docker service ps NAME` says where each one is.
 - A service with a published port is in two networks, `ingress` and its own. A program that passes on its own
   address must take the one that the others can reach. The name of the service always works.
