@@ -281,6 +281,26 @@ Few settings differ from a Linux as it comes: `vm.max_map_count` is 1048576, as 
 processes can open 524288 files. There is no swap. For a test with swap, start with `--disk` and
 make a swap file in `/mnt/data`.
 
+## Several machines: find what hangs in a swarm
+
+```sh
+tinydock cluster --detach --name shop --nodes 2          # two machines, one Docker. shop/1 is the manager
+eval "$(tinydock env --vm shop)"
+docker stack deploy -c stack.yml shop                    # docker compose and docker run work too
+docker network inspect ingress shop_backend              # which addresses belong to which network
+docker pause CONTAINER                                   # a service that takes connections and never answers
+tinydock exec --vm shop/2 'nsenter -n -t $(docker inspect -f "{{.State.Pid}}" CONTAINER) tcpdump -ni any -c 20 tcp'
+tinydock checkpoint --vm shop                            # and tinydock reset, for all machines together
+```
+
+- The last but one shows the packets of one container, also those between containers, which `tinydock capture`
+  does not see. Run it on the machine that has the container: `docker ps --format '{{.Names}} {{.ID}}'` lists those of
+  all, and `docker service ps NAME` says where each one is.
+- A service with a published port is in two networks, `ingress` and its own. A program that passes on its own
+  address must take the one that the others can reach. The name of the service always works.
+- `docker service ls` says 1/1 as soon as a container runs. The program in it can need many seconds more.
+- With `--network public`, an address in a private network is refused at once. Without it, nobody answers.
+
 ## Examine a program that you do not trust
 
 ```sh
