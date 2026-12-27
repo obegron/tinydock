@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.35.1, and ideas for what comes next. What each
+Where tinydock stands after v0.35.2, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
