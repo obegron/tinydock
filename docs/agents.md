@@ -219,6 +219,7 @@ exists, every connection opens, HTTP and HTTPS get "200 ok", and mail is accepte
 tinydock --detach --no-docker --name lab --network sink
 tinydock sink --data -- tinydock exec "sh /root/install.sh"     # what it sends, and to whom
 tinydock sink --json                                           # everything so far
+tinydock sink --hosts                                          # only who was asked, and how often
 ```
 
 ```
@@ -367,6 +368,13 @@ tinydock checkpoint --vm shop                            # and tinydock reset, f
 - `docker service ls` says 1/1 as soon as a container runs. The program in it can need many seconds more:
   `tinydock wait` waits for it.
 - `tinydock why CONTAINER` follows a request that hangs to the container that has it, also on another machine and behind the address of a service.
+- Services take images from a registry, not from the machine where you built them. Without a registry, bring yours to
+  the others: `docker save shop:1 | tinydock exec --vm shop/2 docker load`. Swarm also asks the registry in the name for it at
+  each start, and an image without one is asked for at Docker Hub.
+- A request from outside reaches the network of the container on the published port, and becomes the port of the program
+  only there. In `ingress`, all other ports of the container are closed.
+- Each machine has one slow processor. A health check or an alarm that starts Python every few seconds is a load of its
+  own. BusyBox `wget` is lighter.
 - With `--network public`, an address in a private network is refused at once. With `--network public,silent`, nobody answers.
 
 ## Examine a program that you do not trust

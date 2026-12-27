@@ -52,6 +52,10 @@ test("services of a swarm need all their containers, and those of Compose go by 
   assert.deepEqual(await look(["shop_api"], [task], { services: [service] }), ["not yet: has 1 of 2 containers: docker service ps shop_api"]);
   const enough = { ...service, ServiceStatus: { RunningTasks: 1, DesiredTasks: 1 } };
   assert.deepEqual(await look(["shop_api"], [task], { services: [enough] }), ["ready: answers on port 8000"]);
+  const during = (State, Message) => look(["shop_api"], [task], { services: [{ ...enough, UpdateStatus: { State, Message } }] });
+  assert.deepEqual(await during("updating"), ["not yet: is being updated: docker service ps shop_api"]);
+  assert.deepEqual(await during("paused", "task x failed"), ["failed: stopped in the middle of an update: task x failed"]);
+  assert.deepEqual(await during("completed"), ["ready: answers on port 8000"]);
   assert.deepEqual(await look(["shop_api"], [{ ...task, sockets: "" }], { services: [enough] }), ["not yet: shop_api.1.x does not listen on port 80 yet"]);
   assert.deepEqual(await look(["db"], [{ name: "shop-db-1", labels: { "com.docker.compose.service": "db" }, exposed: ["1/tcp"] }]), ["not yet: shop-db-1 does not listen on port 1 yet"]);
   // Without names: services, and containers that belong to none

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import test from "node:test";
 import { networkRules, Sink } from "../lib/relay.mjs";
-import { sinkJson, sinkText } from "../lib/sink.mjs";
+import { sinkHosts, sinkJson, sinkText } from "../lib/sink.mjs";
 
 test("the sink answers and records every connection, and none leaves the process", { timeout: 20000 }, async () => {
   const child = fork(new URL("./fixtures/sink-client.cjs", import.meta.url), { execArgv: [] }), sink = new Sink("");
@@ -33,6 +33,7 @@ test("what the sink has is shown in a line, or whole", () => {
   const binary = { id: 2, time: 0, protocol: "tcp", host: "1.2.3.4", port: 9, bytes: 2, data: Buffer.from([0, 255]).toString("base64") };
   assert.equal(sinkText(binary).slice(10), "tcp    1.2.3.4:9  2 bytes");
   assert.equal(JSON.parse(sinkJson(binary)).base64, "AP8=");
+  assert.equal(sinkHosts([{ protocol: "dns", host: "a.example", bytes: 30 }, entry, binary, entry]), "a.example  1 dns, 2 https  6 bytes\n1.2.3.4    1 tcp  2 bytes");
 });
 
 test("the sink cannot be combined, and forgets the oldest first", () => {

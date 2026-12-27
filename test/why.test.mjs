@@ -116,7 +116,7 @@ test("in a cluster, a chain goes on in the other VM, also behind the address of 
   const b = new Why(vm(twoWay, { net: { 1: `${socket(0, "0A00000A:1B58", "0600000A:9DEC", "01", 200)}\n${socket(1, "0A00000A:1B58", "0600000A:9DED", "01", 200)}` } }), { vm: 2, others: async () => [a] });
   await Promise.all([a.load(), b.load()]);
   const round = whyText(await a.explain("app"));
-  assert.match(round, /^5 {2}prog {2}in app {2}on VM 1\n {2}2 threads: waits for data[^\n]*\n {2}5 {2}prog {2}in db {2}on VM 2\n[^]*5 {2}prog {2}in app {2}on VM 1\n {6}a circle, back at 5/);
+  assert.match(round, /^5 {2}prog {2}in app {2}on VM 1\n {2}2 threads wait for data[^\n]*\n {2}5 {2}prog {2}in db {2}on VM 2\n[^]*5 {2}prog {2}in app {2}on VM 1\n {6}a circle, back at 5/);
   const alone = whyText(await (await new Why(one, { vm: 2, names }).load()).explain("app"));
   assert.match(alone, /The other end is not in the cluster/);
 });
