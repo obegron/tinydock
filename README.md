@@ -195,8 +195,9 @@ you stop it, and goes on in seconds. See [clusters](docs/cluster.md) and
 - **Experimental.** Until version 1.0, options and formats can change with any release.
 - **Tested on Linux.** The tests also run on Windows, but nobody has used it there for long yet.
   Please report what happens on Windows and macOS.
-- **The Docker API has no password.** Every program on this computer can use it, and through it
-  the machine and the `--share` folder. Web pages cannot. See
+- **Only this computer can use the machine.** Web pages and other computers cannot. The programs and users
+  here can, without a password, as with most local servers for development: they control the machine
+  and its `--share` folder, and none of your other files. See
   [who can use it](docs/docker.md#who-can-use-the-docker-api).
 - **Company proxy:** `HTTPS_PROXY` works. [Details](docs/docker.md#company-proxies)
 - **Size:** about 210 MB on disk, and up to 10 GB for downloaded images, in `~/.cache/tinydock`.

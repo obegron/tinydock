@@ -222,9 +222,9 @@ tinydock --network public,silent                         # as public, but others
 
 ## Who can use the Docker API
 
-The API has no password. Every program and user on this computer that can reach
-127.0.0.1:2375 controls the VM, and can read and change the `--share` folder. Your other files
-are out of reach. On a computer that you share with others, keep that in mind.
+Only programs and users on this computer, as the API listens on 127.0.0.1. They need no password. They
+control the VM, and can read and change the `--share` folder. Your other files are out of reach.
+On a computer that you share with others, keep that in mind.
 
 - Web pages cannot use the API: tinydock refuses requests that come from a page or use
   another name than `localhost` or an address. VMs that a program restores with

@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.31.0, and ideas for what comes next. What each
+Where tinydock stands after v0.31.1, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -31,7 +31,7 @@ says what seems most useful now; nothing here is a promise.
    when asked for. VMs, snapshots and clusters have been tried with Node.js for
    Windows, but under Wine. Longer use on real computers is missing.
 
-From user tests with firewalls, cgroups, kernel settings and a hanging swarm, most useful first:
+From user tests with firewalls, cgroups, kernel settings, swarms and Kubernetes, most useful first:
 
 - **Commands in the background**, and a way to wait for their end.
 - **The packets of one container**, with `tinydock capture`, also those between containers.
