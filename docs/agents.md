@@ -338,6 +338,8 @@ tinydock slow db --off                                                   # all i
 tinydock --kernel-args psi=1 -- tinydock exec "cat /proc/pressure/cpu"    # what the machine is short of
 ```
 
+For two machines with a bad line or a firewall between them, see [links](link.md).
+
 `iptables` and `nft` know limits per address (`connlimit`, `hashlimit`, `recent`) and rules for a user or a cgroup
 (`owner`, `cgroup`). Before a rule that closes `INPUT`,
 run `iptables -I INPUT -s 10.0.2.2 -j ACCEPT`: tinydock comes from this address, and `tinydock exec` and Docker's API

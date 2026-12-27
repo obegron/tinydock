@@ -193,6 +193,9 @@ faster. The first start of Kubernetes takes 3 to 10 minutes. With `--disk`, a cl
 you stop it, and goes on in seconds. See [clusters](docs/cluster.md) and
 [Kubernetes](docs/kubernetes.md).
 
+Two machines can also reach each other without being a cluster, over a good, slow or broken line:
+`tinydock link office datacenter`. See [links](docs/link.md).
+
 ## Good to know
 
 - **Experimental.** Until version 1.0, options and formats can change with any release.

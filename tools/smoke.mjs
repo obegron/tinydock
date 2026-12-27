@@ -161,6 +161,25 @@ function background() {
     assert.match(run("exec", "--vm", "some", "wget -T 2 -O- http://10.99.99.99/ 2>&1 || true"), /timed out/);
   }
   finally { run("stop", "some"); }
+  // Two VMs that reach each other, one of them without the internet
+  for (const [name, ...more] of [["office", "--network", "none"], ["center"]]) run("--detach", "--no-docker", "--name", name, "--dist", args[2], ...more);
+  try {
+    run("exec", "--vm", "center", "(while :; do printf 'HTTP/1.0 200 OK\\r\\n\\r\\nhello' | nc -l -p 80; done) >/dev/null 2>&1 </dev/null &");
+    const ask = () => run("exec", "--vm", "office", "curl -s -m 5 http://center/ || echo nothing").trim();
+    run("link", "office", "center");
+    assert.equal(ask(), "hello");
+    run("link", "office", "center", "--ports", "443");
+    assert.equal(ask(), "nothing");
+    run("link", "center", "office", "--network", "100ms");
+    assert.ok(Number(/= [\d.]+\/([\d.]+)/.exec(run("exec", "--vm", "office", "ping -c 3 center"))[1]) >= 100);
+    run("checkpoint", "--linked", "--vm", "office");
+    run("exec", "--vm", "center", "touch /root/new");
+    run("reset", "--linked", "--vm", "office");
+    assert.match(run("exec", "--vm", "center", "ls /root/new 2>&1 || true"), /No such file/);
+    assert.equal(ask(), "hello");
+    run("link", "office", "center", "--off");
+    assert.equal(ask(), "nothing");
+  } finally { for (const name of ["office", "center"]) run("stop", name); }
   run("start", "smoke");
   try { run("exec", "test -s /mnt/data/marker"); } finally { run("stop", "smoke"); }
   assert.deepEqual(JSON.parse(run("list", "--json")), []);
