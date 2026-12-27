@@ -20,7 +20,7 @@ const guest = { timeout: 20000, skip: built?.status === 0 ? false : "needs Linux
 
 const rules = [];
 const relay = { forwardLocal: async (ip, port) => ({ host_port: port, id: port }), unforward: async id => rules.push(id) };
-const vm = { run: async script => ({ rc: 0, output: execFileSync(tdio, script.split(" ").slice(1), { encoding: "utf8" }) }) };
+const vm = { run: async script => ({ rc: 0, output: execFileSync(tdio, script.split("\n").at(-1).split(" ").slice(1), { encoding: "utf8" }) }) };
 async function exec(args, { input, tty = false, act, ...options } = {}) {
   const output = new PassThrough(), errors = new PassThrough(), text = ["", ""];
   output.on("data", data => { text[0] += data; act?.(text[0], socket, from); });

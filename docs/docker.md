@@ -18,6 +18,9 @@
 Testcontainers and other libraries need only `DOCKER_HOST`. For the `docker` command itself,
 you do not need Docker Desktop or admin rights: it is one file.
 
+Or use the one in the VM, with Compose: start `tinydock --share .`, and in the same folder
+`tinydock exec "docker compose up -d"`. Builds and mounts such as `./config` work there too.
+
 1. Get the newest archive for your system:
    [Windows](https://download.docker.com/win/static/stable/x86_64/),
    [Linux](https://download.docker.com/linux/static/stable/x86_64/),

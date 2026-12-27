@@ -429,7 +429,8 @@ tinydock exec "strace -f -e trace=execve,connect sh /root/install.sh"
   notice `tinydock capture`. So run it once with nothing else in the VM, and compare:
   `tinydock capture --data -w run1.pcap -- tinydock exec "sh /root/install.sh"`.
 - cron does not run until you start it with `crond`. For a job that comes later, [move the clock](#move-the-clock).
-- Docker Compose is on your computer, not in the machine. For scripts in the machine: `tinydock exec apk add docker-cli-compose`.
+- `docker compose` works in the machine too, also if your computer has no Docker at all: `tinydock share .`, and then
+  `tinydock exec "docker compose up -d"` in the same folder. Its first use downloads Compose once (34 MB).
 - `docker build` downloads its base image inside the machine, which is slow. `docker pull` the image in `FROM` first: that
   uses your computer.
 - To run the same test many times, keep one container and use `docker exec`. `docker run` and `docker compose run` take
