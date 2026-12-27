@@ -110,6 +110,13 @@ test("in a cluster, a chain goes on in the other VM, also behind the address of 
   const names = new Map([["10.0.0.9", "back"]]), other = await new Why(two, { vm: 1, names }).load();
   const text = whyText(await (await new Why(one, { vm: 2, names, others: async () => [other] }).load()).explain("app"));
   assert.match(text, /^10 {2}prog {2}in app {2}on VM 2\n {2}waits for data from back:7000, which has not read 2 bytes .* is probably at:\n {2}10 {2}prog {2}in db {2}on VM 1\n {4}it is stopped by a signal/);
+  // And back again: the same process in the first VM closes the circle, and threads with the same aim are one line.
+  const both = [{ pid: 5, id: app, network: "1", threads: [{ call: 0, args: [3] }, { call: 0, args: [4] }], fds: { 3: "socket:[100]", 4: "socket:[101]" } }], twoWay = [{ pid: 5, id: db, network: "1", call: 0, args: [3], fds: { 3: "socket:[200]" } }];
+  const a = new Why(vm(both, { net: { 1: `${socket(0, "0C00000A:9DEC", "0900000A:1B58", "01", 100)}\n${socket(1, "0C00000A:9DED", "0900000A:1B58", "01", 101)}` } }), { vm: 1, others: async () => [b] });
+  const b = new Why(vm(twoWay, { net: { 1: `${socket(0, "0A00000A:1B58", "0600000A:9DEC", "01", 200)}\n${socket(1, "0A00000A:1B58", "0600000A:9DED", "01", 200)}` } }), { vm: 2, others: async () => [a] });
+  await Promise.all([a.load(), b.load()]);
+  const round = whyText(await a.explain("app"));
+  assert.match(round, /^5 {2}prog {2}in app {2}on VM 1\n {2}2 threads: waits for data[^\n]*\n {2}5 {2}prog {2}in db {2}on VM 2\n[^]*5 {2}prog {2}in app {2}on VM 1\n {6}a circle, back at 5/);
   const alone = whyText(await (await new Why(one, { vm: 2, names }).load()).explain("app"));
   assert.match(alone, /The other end is not in the cluster/);
 });

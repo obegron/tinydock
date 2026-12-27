@@ -138,7 +138,9 @@ The VMs are nodes of a Docker swarm on one relay. A proxy
 - Networks become attachable overlay networks, which reach across the VMs.
 - A container that mounts `/var/run/docker.sock`, such as Traefik, gets a socket that
   leads to this proxy, so it sees the containers on all VMs.
-- Pulled images go to every VM. Others are copied when a container needs them.
+- Pulled images go to every VM. Others are copied when a container needs them. Services of `docker service` and
+  `docker stack` are placed by the swarm, which needs a registry for images from `docker build`, as everywhere. Without one:
+  `docker save shop:1 | tinydock exec --vm NAME/2 docker load`.
 
 ## Results
 

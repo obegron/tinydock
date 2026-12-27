@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
 import test from "node:test";
-import { check, listening, parseTargets, probes, waitText } from "../lib/wait.mjs";
+import { check, listening, parseTargets, probesOf, waitText } from "../lib/wait.mjs";
 
 const tcp = (...ports) => ports.map(([address, port], i) => `   ${i}: ${address}:${port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A 0 0 0 0 0 9`).join("\n");
 const ALL = "00000000", HERE = "0100007F";
@@ -29,6 +29,7 @@ test("a container is ready when its published ports are open inside and from her
   const open = { ...web, sockets: tcp([ALL, 80]) };
   assert.deepEqual(await look(["web"], [open]), ["ready: answers on port 8080"]);
   assert.deepEqual(await look(["web"], [open], { closed: [8080] }), ["not yet: listens, but port 8080 is closed on this computer"]);
+  assert.deepEqual((await check({ targets: parseTargets(["web"]), busy: new Set([8080]), ...lab([open]) })).results[0].text, "listens, but port 8080 belongs to another program on this computer. Publish another one");
   assert.deepEqual(await look(["web"], [{ ...open, health: "starting" }]), ["not yet: is not healthy yet: not yet"]);
   assert.deepEqual(await look(["web"], [{ ...open, health: "healthy" }]), ["ready: answers on port 8080 and is healthy"]);
 });
@@ -62,7 +63,7 @@ test("services of a swarm need all their containers, and those of Compose go by 
 test("a port must stay open, and an address answer well", async () => {
   const servers = [], listen = async server => { servers.push(server.listen(0, "127.0.0.1")); await new Promise(resolve => server.once("listening", resolve)); return server.address().port; };
   try {
-    const { port, url } = probes("127.0.0.1");
+    const { port, url } = probesOf("127.0.0.1");
     assert.equal(await port(await listen(net.createServer(() => {})), 50), undefined);
     assert.equal(await port(await listen(net.createServer(socket => socket.end())), 500), "closes connections at once");
     let status = 503;
