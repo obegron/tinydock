@@ -373,6 +373,14 @@ tinydock checkpoint --vm shop                            # and tinydock reset, f
   each start, and an image without one is asked for at Docker Hub.
 - A request from outside reaches the network of the container on the published port, and becomes the port of the program
   only there. In `ingress`, all other ports of the container are closed.
+- Lose a machine and get it back: `tinydock pause --vm shop/2`, and later `tinydock resume --vm shop/2`. The swarm says
+  `Down` after some 15 seconds and starts the containers elsewhere. This works for the manager too, but `DOCKER_HOST` leads to it, so
+  ask another one meanwhile: `tinydock exec --vm shop/2 docker ps`.
+- `docker pull` through `DOCKER_HOST` pulls on all machines, and `docker images` is one list for all. For one machine alone:
+  `tinydock exec --vm shop/2 docker pull IMAGE`.
+- Why a service does not get its image, or a machine left the swarm, stands in the log of Docker on that machine:
+  `tinydock exec --vm shop/2 tail /var/log/docker.log`.
+- Is a published port in use by another program on this computer? `tinydock list` says so.
 - Each machine has one slow processor. A health check or an alarm that starts Python every few seconds is a load of its
   own. BusyBox `wget` is lighter.
 - With `--network public`, an address in a private network is refused at once. With `--network public,silent`, nobody answers.

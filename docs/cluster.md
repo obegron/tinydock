@@ -122,6 +122,7 @@ tinydock cluster start 3
   Until then, tinydock refuses to create containers or volumes with the same
   names. The next `tinydock cluster --disk DIR` starts all VMs.
 - Without `--disk`, everything on that VM is lost.
+- `tinydock pause --vm NAME/2` stops one VM at once, like a machine that is lost, and `tinydock resume` brings it back.
 - VM 1 manages the cluster and runs as long as the cluster does. A cluster has
   at most 8 VMs.
 
