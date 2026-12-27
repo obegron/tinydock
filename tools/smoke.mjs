@@ -161,6 +161,8 @@ function background() {
     assert.match(run("exec", "--vm", "some", "wget -T 2 -O- http://10.99.99.99/ 2>&1 || true"), /timed out/);
   }
   finally { run("stop", "some"); }
+  // The lessons that need no image
+  for (const number of ["4", "5"]) assert.match(run("learn", number, "--play"), /is done/);
   // Two VMs that reach each other, one of them without the internet
   for (const [name, ...more] of [["office", "--network", "none"], ["center"]]) run("--detach", "--no-docker", "--name", name, "--dist", args[2], ...more);
   try {

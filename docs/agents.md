@@ -109,6 +109,9 @@ tinydock needs no root, no KVM and no Docker, but it must be allowed to start pr
 they are forbidden, tinydock uses a port and a key that only your user can read. If each command runs in a network of its
 own, later commands cannot reach the VM. Then do everything in one: `tinydock -- sh -c "..."`.
 
+To see how the commands work together, `tinydock learn 3 --play` starts a machine, runs a short lesson by itself and stops it. `tinydock learn --list` shows
+the lessons.
+
 ## Try, and go back
 
 ```sh

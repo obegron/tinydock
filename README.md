@@ -27,6 +27,8 @@ well. Work that computes a lot is many times slower than normal, and the first s
 Java app takes minutes. You can [save it running](#start-slow-things-once), and it starts in
 seconds from then on.
 
+New to this? `npx tinydock learn` has five short lessons on real machines. Each step shows a command, and Enter runs it.
+
 ## What people use it for
 
 - [Docker and Testcontainers](#docker-and-testcontainers) where Docker cannot be installed
