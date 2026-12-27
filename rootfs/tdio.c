@@ -908,7 +908,8 @@ static int sh_readlink(const char *path, char *out, size_t size)
 static int sh_open(const char *path, struct fuse_file_info *fi)
 {
     char extra[64];
-    snprintf(extra, sizeof(extra), "&flags=%d", fi->flags & O_ACCMODE);
+    /* The kernel leaves it to us to empty a file that is opened with O_TRUNC. */
+    snprintf(extra, sizeof(extra), "&flags=%d%s", fi->flags & O_ACCMODE, fi->flags & O_TRUNC ? "&trunc=1" : "");
     return sh_call("open", path, extra, NULL, 0, NULL, NULL);
 }
 
@@ -944,8 +945,11 @@ static int sh_mode_op(const char *op, const char *path, mode_t mode)
 
 static int sh_create(const char *path, mode_t mode, struct fuse_file_info *fi)
 {
-    (void)fi;
-    return sh_mode_op("create", path, mode);
+    char extra[64];
+    /* The host can have made the file since the kernel looked. */
+    snprintf(extra, sizeof(extra), "&mode=%o%s%s", (unsigned)mode & 07777,
+             fi->flags & O_TRUNC ? "&trunc=1" : "", fi->flags & O_EXCL ? "&excl=1" : "");
+    return sh_call("create", path, extra, NULL, 0, NULL, NULL);
 }
 static int sh_mkdir(const char *path, mode_t mode) { return sh_mode_op("mkdir", path, mode); }
 static int sh_chmod(const char *path, mode_t mode, struct fuse_file_info *fi)
@@ -977,8 +981,8 @@ static int sh_symlink(const char *target, const char *path)
 static int sh_truncate(const char *path, off_t size, struct fuse_file_info *fi)
 {
     char extra[64];
-    (void)fi;
-    snprintf(extra, sizeof(extra), "&size=%lld", (long long)size);
+    /* fi: ftruncate(), of a file that was opened for writing */
+    snprintf(extra, sizeof(extra), "&size=%lld%s", (long long)size, fi ? "&opened=1" : "");
     return sh_call("truncate", path, extra, NULL, 0, NULL, NULL);
 }
 

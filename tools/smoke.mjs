@@ -94,7 +94,13 @@ function background() {
     return stdout;
   };
   try {
-    run("--detach", "--no-docker", "--name", "smoke", "--dist", args[2], "--disk", disk);
+    run("--detach", "--no-docker", "--name", "smoke", "--dist", args[2], "--disk", disk, "--share", share);
+    // The shared folder does what a disk does.
+    fs.copyFileSync("tools/file-ops.sh", path.join(share, "ops.sh"));
+    const [onDisk, shared] = ["/mnt/data", "/mnt/host"].map(folder => run("exec", `sh /mnt/host/ops.sh ${folder}`));
+    assert.match(onDisk, /^shorter: 21 .*\n/);
+    assert.equal(shared, onDisk);
+    assert.match(run("exec", "curl --version; cat /etc/hosts"), /^curl [^]*^127\.0\.0\.1 localhost [^]*^::1 ip6-localhost$/m);
     assert.deepEqual(JSON.parse(run("list", "--json")).map(({ name }) => name), ["smoke"]);
     assert.match(run("exec", "--", "grep", "SigIgn", "/proc/self/status"), /[0189]\n$/);
     // The command begins when the trace does, so the file that it asks for is seen.

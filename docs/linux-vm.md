@@ -43,6 +43,7 @@ If you prefer the browser, `--web` and `--app` give you [a terminal there](dashb
 
 `--share DIR` shows a folder of your computer at `/mnt/host`. It is live and read-write in both
 directions.
+Hard links and named pipes do not work in it: programs like Git copy instead.
 
 The guest side is a FUSE filesystem (`tdio share`). Each file operation is one
 request over the `.fscmd` channel, and the launcher performs it inside the share
