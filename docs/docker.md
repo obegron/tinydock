@@ -260,6 +260,11 @@ If the image is already in the VM, the pull just re-tags it. If anything fails,
 the pull falls back to a normal pull inside the VM. Pulls by digest also use the
 in-VM path, because `docker load` can't record repo digests.
 
+tinydock also keeps what each image consists of. For an image that it has, it only asks the registry whether the
+tag has changed, which Docker Hub does not count as a download. If the registry refuses, because you have reached
+its limit, or cannot be reached, you get the image as you last had it, and the pull says so. Use an account
+(`docker login`) for more downloads. This is for `linux/amd64` images that you pull by tag, not for `docker build`.
+
 After a pull, tinydock keeps the layers in `~/.cache/tinydock/layers` below 10 GB.
 Those used longest ago go first, except any used within the last hour. Set
 `TINYDOCK_LAYER_CACHE_GB` for another limit. You can also delete the folder.
