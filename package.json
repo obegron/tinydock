@@ -1,6 +1,6 @@
 {
   "name": "tinydock",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "description": "A Linux computer with Docker in a Node.js process: no admin rights, no virtualization. For Testcontainers, locked-down PCs, and agents",
   "keywords": [
     "docker",

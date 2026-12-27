@@ -1,12 +1,12 @@
 # Roadmap
 
-Where tinydock stands after v0.34.0, and ideas for what comes next. What each
+Where tinydock stands after v0.35.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
 ## What works
 
-- Docker in a VM without root, with Compose, `docker build` and Testcontainers
+- Docker in a VM without root, with Compose (also inside the VM), `docker build` and Testcontainers
 - [Snapshots](docs/snapshots.md) that start in about a second, also of a
   [started Compose project](docs/snapshots.md#keep-a-started-compose-project)
 - [Several VMs as one Docker](docs/cluster.md), and [Kubernetes](docs/kubernetes.md). With `--disk`
@@ -31,10 +31,12 @@ says what seems most useful now; nothing here is a promise.
    when asked for. VMs, snapshots and clusters have been tried with Node.js for
    Windows, but under Wine. Longer use on real computers is missing.
 
-From user tests with firewalls, cgroups, kernel settings, swarms and Kubernetes, most useful first:
+From user tests with puzzles about broken systems, most useful first:
 
-- **Commands in the background**, and a way to wait for their end.
-- **The packets of one container**, with `tinydock capture`, also those between containers.
+- **Closed ports of this computer refuse at once.** From the VM, a connection to one of them waits
+  until it times out.
+- **Two VMs that reach each other** without being a cluster.
+- **A filter for `tinydock sink`**, by host.
 
 ## Later
 
@@ -53,8 +55,8 @@ From user tests with firewalls, cgroups, kernel settings, swarms and Kubernetes,
 - **Review of the encrypted snapshot format** by someone outside the project, after the
   [internal review](docs/snapshot-security-review.md). Also key rotation at the registry,
   and not exposing kept chunks when exporting shared packs.
-- **Disk faults.** Interrupt writes and make flushes fail on throwaway images. Check
-  that the VM sees the errors and that the order of writes holds.
+- **Disk faults below the file system.** `tinydock slow --disk fail` makes flushes of one container fail.
+  Interrupting writes of the disk image itself is not tried yet.
 
 ## Checks when changing the emulator
 
