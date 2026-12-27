@@ -6,6 +6,7 @@ import path from "node:path";
 import { BOCHS_FILES } from "../lib/dist.mjs";
 import { fixture } from "tinydock";
 import { fixtureKey } from "../lib/snapshot/fixture.mjs";
+import { snapshotIn } from "../lib/snapshot/format.mjs";
 
 // A stand-in VM image and emulator: only the files that identify them.
 function environment(t) {
@@ -33,7 +34,7 @@ test("a fixture is rebuilt when something that shapes it changes", t => {
   assert.match(key, /^[a-f0-9]{16}$/);
   assert.equal(fixtureKey({ exec: "true", pull: "redis", docker: true, dist, mem: undefined }), key);
   assert.equal(fixtureKey({ ...base, log() {}, onSetupOutput() {}, signal: AbortSignal.timeout(1000) }), key);
-  for (const change of [{ exec: "false" }, { pull: "redis:7" }, { mem: 2048 }, { key: 2 }, { prepare: () => 1 }]) {
+  for (const change of [{ exec: "false" }, { pull: "redis:7" }, { mem: 2048 }, { key: 2 }, { prepare: () => 1 }, { prepare: ["node", "a.js"] }, { files: [path.join(dist, "tinydock.cfg")] }]) {
     assert.notEqual(fixtureKey({ ...base, ...change }), key, JSON.stringify(change));
   }
   assert.notEqual(fixtureKey({ ...base, prepare: () => 1 }), fixtureKey({ ...base, prepare: () => 2 }));
@@ -51,4 +52,16 @@ test("an existing build is used without the lock", async t => {
   fs.writeFileSync(path.join(snapshot, "manifest.json"), "{}");
   assert.equal(await fixture(root, options).ready(), snapshot);
   assert.deepEqual(fs.readdirSync(root), [path.basename(snapshot)]);
+});
+
+test("the folder of a fixture stands for the snapshot in it", t => {
+  const dir = path.join(environment(t), "fixture"), one = path.join(dir, "0123456789abcdef"), two = path.join(dir, "0123456789abcdee");
+  fs.mkdirSync(one, { recursive: true });
+  assert.equal(snapshotIn(dir), dir);
+  fs.writeFileSync(path.join(one, "manifest.json"), "{}");
+  assert.equal(snapshotIn(dir), one);
+  assert.equal(snapshotIn(one), one);
+  fs.mkdirSync(two);
+  fs.writeFileSync(path.join(two, "manifest.json"), "{}");
+  assert.equal(snapshotIn(dir), dir);
 });

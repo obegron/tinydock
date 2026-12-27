@@ -158,7 +158,7 @@ time.
 - `fixture(dir, options)` takes the options of `save`. It builds again when they
   change, or the Node version, the VM image or the emulator, and then removes
   the old build. Values that a `prepare` function uses from outside are not
-  seen: list them in `key`. A newer image behind the same tag is not seen
+  seen: list them in `key`, or files in `files`. A newer image behind the same tag is not seen
   either: delete the directory to build again.
 - The first build can take minutes, longer than many test timeouts. Call
   `await postgres.ready()` in a global setup to build it before the tests.
@@ -449,6 +449,8 @@ name in place. Pull the same revision again to use the name offline. Use
 
 ## Testcontainers with snapshots
 
+A complete example for Node.js is in [Testcontainers](testcontainers.md).
+
 Install Testcontainers in your application as usual. Prepare a Docker guest
 once. For example, preload the image your tests use, then run an existing
 suite against a fresh copy of the guest each time.
@@ -560,8 +562,9 @@ name, or save with a command that only starts the containers.
 With Testcontainers for Java 1.20.1, RabbitMQ took 233 s to start in the VM
 and 1.3 s from the snapshot, in each of three runs.
 
-From Node.js, pass `prepare: async ({ dockerHost, exec, signal }) => { ... }`
-to `save`. Close your connections to the containers before it returns.
+From Node.js, pass `prepare: ["node", "start.js"]` to `save` or `fixture`. The command
+gets the same settings as with `--`. Or pass a function, `prepare: async ({ dockerHost, exec, signal }) => { ... }`,
+which has to set `TESTCONTAINERS_REUSE_ENABLE` itself. Close your connections to the containers before it returns.
 
 The runner turns Ryuk off, because the VM is thrown away with everything a test
 leaves behind, and Ryuk takes about 8 s to start in it. Set

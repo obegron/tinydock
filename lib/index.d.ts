@@ -72,8 +72,9 @@ export interface SaveOptions extends Common {
   pull?: string;
   /** A shell script that runs in the VM before the save. It stops at the first error (set -e). */
   exec?: string;
-  /** Prepares the VM from this computer, for example with Testcontainers. */
-  prepare?(vm: { dockerHost: string; exec(script: string): Promise<string>; signal: AbortSignal }): unknown;
+  /** Prepares the VM from this computer, for example with Testcontainers. An array is a command, such
+   * as ["node", "start.js"]. It runs with DOCKER_HOST set, and containers with reuse stay. */
+  prepare?: string[] | ((vm: { dockerHost: string; exec(script: string): Promise<string>; signal: AbortSignal }) => unknown);
   /** Memory in MiB, at most 3072. */
   mem?: number;
   disk?: string;
@@ -113,10 +114,14 @@ export interface Fixture {
   ready(): Promise<string>;
   /** A fresh copy for one test. */
   restore(options?: RestoreOptions): Promise<RunningVM>;
+  /** Runs a command with DOCKER_HOST set to a fresh copy, such as ["node", "--test"]. Gives its exit code. */
+  test(argv: string[], options?: RestoreOptions & { files?: string[]; jobs?: number; cwd?: string; env?: Record<string, string> }): Promise<number>;
 }
 
 /** A saved VM that is built at its first use, and again when its options change. */
 export function fixture(dir: string, options?: SaveOptions & {
   /** What else a change of should build it again. */
   key?: unknown;
+  /** Files whose changes should build it again. */
+  files?: string[];
 }): Fixture;

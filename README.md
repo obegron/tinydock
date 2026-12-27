@@ -7,7 +7,7 @@ nothing to install.
 npx tinydock
 ```
 
-The first start downloads 62 MB once. After about 15 seconds you have a real Docker Engine on
+The first start downloads 62 MB once, from the releases of this project, and checks them with SHA-256. After about 15 seconds you have a real Docker Engine on
 your computer:
 
 ```sh
@@ -52,7 +52,8 @@ A container that runs is often not ready yet. `tinydock wait` waits until its se
 docker compose up -d && tinydock wait -- npm test
 ```
 
-Testcontainers needs nothing else. For the `docker` command, you need
+Testcontainers needs nothing else, in any language. Saved with the database running, the same tests
+take seconds: [a complete example for Node.js](docs/testcontainers.md). For the `docker` command, you need
 [one file, without an installer](docs/docker.md#get-the-docker-command).
 
 ```sh
