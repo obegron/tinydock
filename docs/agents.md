@@ -356,7 +356,25 @@ For two machines with a bad line or a firewall between them, see [links](link.md
 (`owner`, `cgroup`). Before a rule that closes `INPUT`,
 run `iptables -I INPUT -s 10.0.2.2 -j ACCEPT`: tinydock comes from this address, and `tinydock exec` and Docker's API
 need it. If you are locked out, `tinydock reset` still works. Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
-Other source addresses for a test come from `ip netns add` and a `veth` pair.
+
+For visitors with other addresses, make a small internet in the VM: a network namespace, with a cable to it.
+
+```sh
+tinydock exec sh <<'END'
+ip netns add outside
+ip link add outside type veth peer name eth0 netns outside
+ip addr add 198.51.100.1/24 dev outside; ip addr add 2001:db8::1/64 dev outside nodad; ip link set outside up
+ip -n outside link set eth0 up
+ip -n outside addr add 198.51.100.2/24 dev eth0; ip -n outside route add default via 198.51.100.1
+# a visitor with any address, and the way back to it
+ip -n outside addr add 203.0.113.9/32 dev eth0; ip route add 203.0.113.0/24 via 198.51.100.2
+ip -n outside addr add 2001:db8::9/64 dev eth0 nodad
+END
+tinydock exec 'ip netns exec outside nc -z -w 2 -s 203.0.113.9 198.51.100.1 8080 && echo open || echo closed'
+tinydock exec 'ip netns exec outside nc -z -w 2 -s 2001:db8::9 2001:db8::1 22 && echo open || echo closed'
+```
+
+The firewall sees the visitor's own address, also at published ports of containers (IPv4). `tinydock exec ip netns del outside` removes it all.
 
 Docker writes its own firewall rules when it starts. If a test deleted them (`iptables -t nat -F`), or Docker must read
 a changed `/etc/docker/daemon.json`, restart it. The VM has no service manager, so do it by hand, in about 5 s:

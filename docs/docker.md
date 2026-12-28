@@ -263,7 +263,14 @@ in-VM path, because `docker load` can't record repo digests.
 tinydock also keeps what each image consists of. For an image that it has, it only asks the registry whether the
 tag has changed, which Docker Hub does not count as a download. If the registry refuses, because you have reached
 its limit, or cannot be reached, you get the image as you last had it, and the pull says so. Use an account
-(`docker login`) for more downloads. This is for `linux/amd64` images that you pull by tag, not for `docker build`.
+(`docker login`) for more downloads.
+
+At Docker Hub's limit, official images such as `nginx` or `postgres` that you do not have yet come from
+`public.ecr.aws` or `mirror.gcr.io`, which have the same ones. The pull says so, and whether Docker Hub confirmed that
+it is the same image. Your account's password is never sent there. `TINYDOCK_MIRRORS` sets other places, such as
+`registry.example.com/library`, separated by commas, and an empty one turns this off.
+
+All of this is for `linux/amd64` images that you pull by tag from outside of the VM, not for `docker build` or a `docker` command inside it.
 
 After a pull, tinydock keeps the layers in `~/.cache/tinydock/layers` below 10 GB.
 Those used longest ago go first, except any used within the last hour. Set

@@ -4,8 +4,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseReference } from "../lib/fast-pull.mjs";
-import { oldText, removeOldManifests, resolveImage } from "../lib/kept-images.mjs";
+import { mirrorsOf, parseReference } from "../lib/fast-pull.mjs";
+import { insteadText, oldText, removeOldManifests, resolveImage } from "../lib/kept-images.mjs";
 
 const sha256 = data => "sha256:" + crypto.createHash("sha256").update(data).digest("hex");
 
@@ -26,8 +26,8 @@ function setup(t) {
     },
     async blob(digest) { asked.push("blob"); if (hub.problem) throw hub.problem; return new Response(store.get(digest)); },
   };
-  const resolve = async () => { asked.length = 0; return resolveImage(reg, parseReference("app", "1"), cacheDir); };
-  return { cacheDir, asked, hub, release, resolve };
+  const resolve = async mirrors => { asked.length = 0; return resolveImage(reg, parseReference("app", "1"), cacheDir, mirrors); };
+  return { cacheDir, asked, hub, release, resolve, store, reg };
 }
 const text = image => JSON.parse(image.config).text;
 const http = status => Object.assign(new Error(`HTTP ${status}`), { status });
@@ -83,4 +83,65 @@ test("only manifests that nobody has used for long are removed", async t => {
   fs.utimesSync(path.join(dir, first), old, old);
   await removeOldManifests(cacheDir);
   assert.deepEqual(fs.readdirSync(dir).sort(), rest.sort());
+});
+
+// A registry that has what store has, and tag for the tag. broken: what it says instead.
+function mirror(name, store, tag, broken) {
+  const asked = [];
+  return { name, asked, reg: {
+    async manifest(reference) {
+      asked.push(reference);
+      if (broken?.status) throw broken;
+      const digest = reference.startsWith("sha256:") ? reference : tag, body = broken ? Buffer.from("{}") : store.get(digest);
+      return { json: JSON.parse(body), body, digest };
+    },
+    async blob(digest) { asked.push(digest); return new Response(store.get(digest)); },
+  } };
+}
+
+test("another registry helps when Docker Hub allows no more downloads", async t => {
+  const { hub, release, resolve, store, reg } = setup(t);
+  hub.problem = http(429);
+  const full = mirror("full", store, hub.tag, http(429)), liar = mirror("liar", store, hub.tag, true), good = mirror("good", store, hub.tag);
+  // Docker Hub still tells which image it is.
+  reg.head = async () => hub.tag;
+  const image = await resolve([full, liar, good]);
+  assert.equal(text(image), "first");
+  assert.equal(image.from, good.reg, "the layers come from there, too");
+  assert.equal(good.asked[0], hub.tag, "it is asked for exactly this image");
+  assert.match(insteadText("app:1", image.instead), /^Docker Hub allows no more downloads for now\. app:1 comes from good instead, and is the same image$/);
+  // A tag that has moved: rather the new image than the kept one.
+  hub.tag = release("second");
+  const moved = await resolve([good]);
+  assert.equal(text(moved), "second");
+  assert.equal(moved.old, undefined);
+});
+
+test("without the digest from Docker Hub, the tag of the other registry counts", async t => {
+  const { hub, resolve, store } = setup(t);
+  hub.problem = http(429);
+  const { instead, ...image } = await resolve([mirror("good", store, hub.tag)]);
+  assert.equal(text(image), "first");
+  assert.equal(instead.same, false);
+  assert.doesNotMatch(insteadText("app:1", instead), /same image/);
+});
+
+test("the first problem is reported when no other registry helps, and they are asked only at the limit", async t => {
+  const { hub, resolve, store } = setup(t), other = mirror("other", store, hub.tag, http(404));
+  hub.problem = http(429);
+  await assert.rejects(resolve([other]), hub.problem);
+  other.asked.length = 0;
+  for (const problem of [http(401), http(404), http(503)]) {
+    hub.problem = problem;
+    await assert.rejects(resolve([other]), problem);
+  }
+  assert.deepEqual(other.asked, []);
+});
+
+test("only official images have other registries", () => {
+  const at = (name, list) => mirrorsOf(parseReference(name, "1"), undefined, list).map(({ reg }) => reg.base);
+  assert.deepEqual(at("nginx"), ["https://public.ecr.aws/v2/docker/library/nginx", "https://mirror.gcr.io/v2/library/nginx"]);
+  for (const name of ["grafana/grafana", "ghcr.io/library/nginx", "quay.io/a/b"]) assert.deepEqual(at(name), []);
+  assert.deepEqual(at("nginx", "registry.example.com/hub/library/"), ["https://registry.example.com/v2/hub/library/nginx"]);
+  assert.deepEqual(at("nginx", ""), []);
 });
