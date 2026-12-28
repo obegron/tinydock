@@ -11,7 +11,8 @@ its own copy of a saved computer in which PostgreSQL already runs. It has been o
 | 24 December | 0.6.1, JIT | files at the same time | 79 to 81 s | 255 or 256 |
 | 24 December | what became 0.8.0, JIT | divided | 46 to 48 s | 256 |
 | 25 December | 0.9.0, JIT | divided | 42 to 43 s | 256 |
-| 26 December | 0.28.0, JIT | divided | **38 s** | 256 |
+| 26 December | 0.28.0, JIT | divided | 38 s | 256 |
+| 28 December | 0.39.0, JIT | divided | **34 to 36 s** | 256 |
 
 All on one laptop with a Ryzen 7 5800H (8 cores), and nothing else running in the later rows. The JIT is on by default
 now. *Divided* means that groups of the two slowest files run in processes of their own, because Vitest runs them one
@@ -25,6 +26,8 @@ much faster there, because nothing is emulated.
 
 - **Restore, don't start.** A copy is ready in under a second. In the first version that took 5 s, of which 3 s were
   spent unpacking memory.
+- **Unpack once.** Since 0.39.0, all processes share one unpacked copy of the memory (`keepMemory`). That saved 17% of
+  the CPU.
 - **The JIT.** It turns the guest's code into WebAssembly. Copies that run at the same time share what it has made.
 - **Use all cores, but not at once.** When everything started together, the computer was full for the first seconds,
   and tests missed their limits. `divided.sh` starts the longest groups first and the others a little later. Three

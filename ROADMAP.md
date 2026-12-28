@@ -1,6 +1,6 @@
 # Roadmap
 
-Where tinydock stands after v0.38.1, and ideas for what comes next. What each
+Where tinydock stands after v0.39.0, and ideas for what comes next. What each
 version brought is in its [release notes](releases). The order within a list
 says what seems most useful now; nothing here is a promise.
 
@@ -16,7 +16,7 @@ says what seems most useful now; nothing here is a promise.
 - A [Linux machine](docs/linux-vm.md) with shells and commands from outside, and [tools to look into it](docs/agents.md),
   also from outside: its packets, and what its kernel says while it starts
 - [Limits on what containers can reach](docs/docker.md#limit-the-network), such as only some sites
-- Effect's 256 PostgreSQL tests in about 38 s on a laptop with 8 cores
+- Effect's 256 PostgreSQL tests in about 35 s on a laptop with 8 cores
 
 ## Next
 
