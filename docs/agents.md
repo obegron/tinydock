@@ -358,6 +358,20 @@ run `iptables -I INPUT -s 10.0.2.2 -j ACCEPT`: tinydock comes from this address,
 need it. If you are locked out, `tinydock reset` still works. Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
 Other source addresses for a test come from `ip netns add` and a `veth` pair.
 
+Docker writes its own firewall rules when it starts. If a test deleted them (`iptables -t nat -F`), or Docker must read
+a changed `/etc/docker/daemon.json`, restart it. The VM has no service manager, so do it by hand, in about 5 s:
+
+```sh
+tinydock exec sh <<'END'
+p=$(pidof dockerd); xargs -0 -n1 < /proc/$p/cmdline > /tmp/dockerd.args
+kill $p; while [ -d /proc/$p ]; do sleep 0.1; done
+xargs setsid < /tmp/dockerd.args >> /var/log/docker.log 2>&1 &
+until docker info >/dev/null 2>&1; do sleep 0.2; done
+END
+```
+
+As on a server, all containers stop, and those with a restart policy such as `--restart always` start again.
+
 Few settings differ from a Linux as it comes: `vm.max_map_count` is 1048576, as many servers with Docker have it, and
 processes can open 524288 files. There is no swap. For a test with swap, start with `--disk` and
 make a swap file in `/mnt/data`.
