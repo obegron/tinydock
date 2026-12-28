@@ -42,8 +42,8 @@ others are done before it. Shorter restores no longer help here, only faster que
 - Save the server running, with its schema. [Testcontainers](testcontainers.md) has a complete example.
 - Look for the one file that takes longest, and divide it. More copies than the computer has cores for make every
   test slower.
-- A process that restores the same snapshot many times saves CPU with `keepMemory: true`, for about 0.9 GB of memory
-  per process. See the [Node.js guide](node-api.md).
+- Many restores of one snapshot save CPU with `keepMemory: true`, also in several processes at once. These tests use
+  it. See the [Node.js guide](node-api.md).
 - When a test misses a limit of 5 s, look at the load of the computer first. Try the test alone.
 - Before you compare two versions, close other programs, make more than one snapshot for each version, and change the
   order of the runs. Two snapshots made the same way can differ by a few percent.

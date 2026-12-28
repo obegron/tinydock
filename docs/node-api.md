@@ -84,9 +84,12 @@ test("guest changes are disposable", async t => {
   `tinydock --network`: `network: "none"` or `network: "pypi.org:443,*.example.com:443"`.
   It is not saved in the snapshot.
 - `restore` with `keepMemory: true` keeps the unpacked memory of the snapshot for
-  later restores in this process, on Linux. They then take about half the time and
-  a third of the CPU. It needs as much memory as the snapshot has unpacked, 0.9 GB
-  for a small PostgreSQL, until a minute after the last VM. `snapshot test --each`
+  later restores, on Linux, also in other processes of the same user that set it. The first one unpacks it, and those
+  that start meanwhile wait for that. With 8 processes that each restored a small
+  PostgreSQL, a restore took 1.1 s instead of 2.7 s, and a job a third less CPU. A single restore gets about 0.1 s slower.
+  There is one copy for all. It needs as much memory as the snapshot has unpacked, 0.9 GB
+  for this PostgreSQL, until a minute after the last VM of each process. It is never in a file with a name, and
+  goes away with the last process, also after a crash. `snapshot test --each`
   does this by itself.
 - When several VMs start at once in your own program, set the environment variable
   `UV_THREADPOOL_SIZE` to the number of cores before you start Node. By default, 4

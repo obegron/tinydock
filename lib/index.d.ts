@@ -102,7 +102,7 @@ export interface RestoreOptions extends Common {
   autoForward?: boolean;
   bind?: string;
   shareJit?: boolean;
-  /** Keeps the unpacked memory for later restores in this process. */
+  /** Keeps the unpacked memory for later restores, also in other processes of this user. Linux only. */
   keepMemory?: boolean;
   waitForReady?(vm: { dockerHost?: string; exec(script: string): Promise<string>; endpoint(container: string, port: number): Promise<Endpoint>; signal: AbortSignal }): unknown;
   onTiming?(event: unknown): void;
