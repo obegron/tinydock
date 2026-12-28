@@ -505,7 +505,9 @@ tinydock clock now
 
 For certificates and tokens that end, jobs that run at night, and dates around the turn of the year. All containers, and
 all machines of a cluster, have this time. Programs that wait for 10 minutes still do: only the date moves. A program on
-your computer has the real date, so check certificates from inside: `tinydock exec`, or a container. HTTPS to real servers fails with a wrong date.
+your computer has the real date, so check certificates from inside: `tinydock exec`, or a container. HTTPS to real servers fails with a wrong date, but works with the [fake internet](#a-fake-internet).
+The years 2001 to 2099 work, so you can also try 2038-01-19 03:14:07 UTC, the last second that fits into 32 bits.
+Without `--disk`, files outside of containers still get the real date.
 `crond` looks once a minute, and skips jobs at a jump. So set a time a minute or two before the job.
 
 ## Stop the time
