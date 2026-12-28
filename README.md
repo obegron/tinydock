@@ -30,8 +30,12 @@ seconds from then on.
 New to this? `npx tinydock learn` has five short lessons on real machines. Each step shows a command, and Enter runs it.
 
 **On an Android phone,** it works in [Termux](https://termux.dev), without root: `pkg install nodejs`, then `npx tinydock`. On a
-Samsung Galaxy A52 from 2021, plain Linux was ready in 6.6 seconds, and the phone's browser showed a website from a container.
+Samsung Galaxy A52s from 2021, plain Linux was ready in 6.6 seconds, and the phone's browser showed a website from a container.
 Android can end Termux in the background. *Acquire wakelock* in its notification helps against that.
+`--disk` keeps your files for the next time. On an SD card, add `--disk-size 4G`: most cards cannot leave empty space out, so
+the whole disk is written at the start.
+
+![btop in tinydock on the phone: Linux with 1.46 GiB of memory, on what it takes for an Intel i7-4770](https://raw.githubusercontent.com/obegron/tinydock/main/docs/android.jpg)
 
 ## What people use it for
 

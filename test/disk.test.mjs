@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { prepareDisk, lockDisk, diskIO, DiskFlushes } from "../lib/disk.mjs";
+import { openDisk, prepareDisk, lockDisk, diskIO, DiskFlushes } from "../lib/disk.mjs";
 
 function tempDisk(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-"));
@@ -17,6 +17,25 @@ test("invalid sizes leave no file behind", (t) => {
     assert.throws(() => prepareDisk(file, size), /invalid --disk-size/);
     assert.equal(fs.existsSync(file), false);
   }
+});
+
+test("a disk on a card that cannot leave empty space out", async (t) => {
+  const said = [], say = text => said.push(text), step = 1 << 20;
+  const card = { say, step, stat: fd => ({ blocks: fs.fstatSync(fd).size / 512 }) };
+  const file = tempDisk(t), disk = await openDisk(file, "4M", { ...card, room: () => 5 << 20 });
+  fs.closeSync(disk.fd);
+  assert.deepEqual([disk.size, disk.whole, disk.fresh], [4 << 20, true, true]);
+  assert.match(said[0], /all .* are written now/);
+  const full = tempDisk(t);
+  await assert.rejects(openDisk(full, "4M", { ...card, room: () => 3 << 20 }), /smaller/);
+  assert.equal(fs.existsSync(full), false);
+  // An ordinary folder says nothing, however large the disk is.
+  const usual = tempDisk(t), sparse = await openDisk(usual, "20G", { say: assert.fail });
+  assert.equal(fs.fstatSync(sparse.fd).size, sparse.size);
+  assert.ok(!sparse.whole);
+  fs.closeSync(sparse.fd);
+  await assert.rejects(openDisk(usual, "20G"), /ext4/);
+  assert.equal(process.listenerCount("SIGHUP"), 0);
 });
 
 test("only a newly created file can be formatted", (t) => {
