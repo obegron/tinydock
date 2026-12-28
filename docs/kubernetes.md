@@ -16,6 +16,7 @@ kubectl apply -f app.yaml
 - `KUBECONFIG` is a file of its own; `~/.kube/config` stays as it is. With
   another `--port` or `--bind`, its name ends in those. It disappears
   when the cluster stops.
+- In a shell in VM 1 (`tinydock exec --vm k3s/1`), `kubectl` works too, with the files of that VM.
 - `DOCKER_HOST` works as for the [other type of cluster](cluster.md). Images from
   `docker build` are not in Kubernetes: push them to a registry first.
 - Each VM gets 3 GiB of RAM by default. Leave out `--no-jit`: k3s has time limits

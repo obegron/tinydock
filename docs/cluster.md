@@ -10,11 +10,10 @@ export DOCKER_HOST=tcp://127.0.0.1:2375
 docker compose up -d
 ```
 
-- Without `--disk` or `--share`, the first start prepares a snapshot in
+- Without `--disk`, the first start prepares a snapshot in
   `~/.cache/tinydock/cluster` (about 45 s). Later starts take about 2 s.
-- With `--disk DIR` or `--share DIR` the VMs boot, which takes about 30 s.
-  `DIR` for `--disk` holds one image per VM. Images, containers, volumes and
-  networks are still there after a restart. A cluster can grow with `--nodes`,
+- With `--disk DIR` the VMs boot, which takes about 30 s. `DIR` holds one image per VM.
+  Images, containers, volumes and networks are still there after a restart. A cluster can grow with `--nodes`,
   but not shrink. Keep the images together: they belong to one cluster.
 - With `--disk`, the cluster [goes to sleep](#sleep) when you stop it, and the
   next start goes on from there in about 2 s.
