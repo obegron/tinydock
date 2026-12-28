@@ -8,7 +8,7 @@ import path from "node:path";
 import { once } from "node:events";
 import { clusterType } from "../lib/cluster/cluster.mjs";
 import { findBackend, startIngress } from "../lib/cluster/ingress.mjs";
-import { hashPassword, Kubernetes, ready } from "../lib/cluster/k3s.mjs";
+import { hashPassword, Kubernetes, pullForPods, ready, steps } from "../lib/cluster/k3s.mjs";
 
 const to = (name, number = 80) => ({ service: { name, port: { number } } });
 const ingress = (namespace, rules, defaultBackend) => ({ metadata: { namespace, name: "web", uid: namespace }, spec: { defaultBackend, rules: rules.map(([host, ...paths]) =>
@@ -190,4 +190,24 @@ test("the ingress asks again when a pod stops, but only if that is safe", async 
   assert.deepEqual([page.status, await page.text(), connections], [200, "ok", 3]);
   assert.equal((await fetch(url, { method: "POST", body: "order" })).status, 502);
   assert.equal(connections, 4);
+});
+
+test("what takes minutes tells how far it is", () => {
+  const said = [], step = steps(2, text => said.push(text));
+  step("Booting");
+  step("Joining");
+  assert.deepEqual(said, ["Step 1 of 2: Booting", "Step 2 of 2: Joining"]);
+});
+
+test("images for pods go to every node, and a wrong name to none", async () => {
+  const ran = [], members = [1, 3].map(number => ({ number, vm: { run: async script => { ran.push([number, script]); return /missing/.test(script)
+    ? { rc: 1, output: 'time="x" level=error msg="pulling image: rpc error: code = NotFound desc = failed to resolve reference \\"docker.io/library/missing:1\\": docker.io/library/missing:1: not found"\n' } : { rc: 0, output: "" }; } } }));
+  await pullForPods(members, ["redis:7-alpine", "ghcr.io/a/b@sha256:12"]);
+  assert.deepEqual(ran.map(([number]) => number).sort(), [1, 1, 3, 3]);
+  assert.ok(ran.some(([, script]) => script.startsWith("docker exec k3s-3 crictl pull ghcr.io/a/b@sha256:12")));
+  ran.length = 0;
+  await assert.rejects(pullForPods(members, ["redis", "a;b"]), /"a;b" is not the name of an image/);
+  await assert.rejects(pullForPods(members, ["-x"]), /not the name/);
+  assert.equal(ran.length, 0);
+  await assert.rejects(pullForPods(members, ["missing:1"]), { message: /^VM [13] cannot get missing:1: docker\.io\/library\/missing:1: not found$/ });
 });

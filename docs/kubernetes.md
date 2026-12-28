@@ -12,7 +12,8 @@ kubectl apply -f app.yaml
 - VM 1 runs the Kubernetes server, and pods like the other VMs. There is only
   ever one server. `--nodes 1` works too.
 - The first start prepares a snapshot, which took 3 to 7 minutes on a laptop. Later
-  starts take about 20 s.
+  starts take about 20 s. `tinydock cluster --type k3s --prepare` only makes the snapshot, and with
+  `--dry-run` it only tells whether it is there. Each `--nodes` and `--mem` has its own.
 - `KUBECONFIG` is a file of its own; `~/.kube/config` stays as it is. With
   another `--port` or `--bind`, its name ends in those. It disappears
   when the cluster stops.
@@ -103,6 +104,14 @@ volumes:
 
 Changes on either side show up on the other within about a second.
 
+## Get images before pods need them
+
+```sh
+tinydock cluster pull node:24-alpine redis:7-alpine
+```
+
+It gets them on all VMs that run. This also works after [`tinydock clock`](agents.md#move-the-clock).
+
 ## Find out what is wrong
 
 ```sh
@@ -118,6 +127,12 @@ tinydock checkpoint                  # and tinydock reset, for the whole cluster
   with short limits can fail. A `PodDisruptionBudget` lets them move one at a time.
 - A pod that a service lists is not always one that answers. Without a `readinessProbe`, it gets requests as
   soon as it runs, which can be long before its program listens.
+
+- The name server of the cluster runs in VM 1. While other programs keep that VM's core busy, looking up a name can take
+  seconds: up to 10 s in a test with one such program, and less than 0.4 s without it. Give clients more time than
+  that, or keep heavy pods off VM 1.
+- A pod that ends at once can lose requests that are on their way to it. In one test, 11 of 12 releases lost 1 to 3 of
+  about 170 requests. With `preStop: { sleep: { seconds: 15 } }`, none of 12 did.
 
 ## How it works
 
