@@ -118,6 +118,10 @@ Some things differ from Docker on the host:
   in Compose. It turns off Java's second compiler, which costs more than it gives during
   a start. Kafka 3.9 started in 57 s instead of 92 s, and Keycloak 26 in
   about 9 minutes instead of 15. A server that runs for long under load is slower with it.
+- **Tests in Node.js are faster in one process.** The first request of each Node program, with `fetch` or `node:http`,
+  takes 1.5 to 2 s, and the next ones 0.1 s or less. `node --test` starts a program for each file. With
+  `--test-isolation=none`, five small files took 4 s instead of 13 to 17 s. The files then share their global
+  state. In Node 22 the option is `--experimental-test-isolation=none`.
 - **Python starts faster with compiled libraries.** The official `python` images leave
   Python's own library uncompiled, so each new container compiles what it imports. Add
   `RUN python -m compileall -q /usr/local/lib/python3.13` to your Dockerfile, after
