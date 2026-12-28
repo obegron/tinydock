@@ -25,14 +25,14 @@ test("a disk on a card that cannot leave empty space out", async (t) => {
   const file = tempDisk(t), disk = await openDisk(file, "4M", { ...card, room: () => 5 << 20 });
   fs.closeSync(disk.fd);
   assert.deepEqual([disk.size, disk.whole, disk.fresh], [4 << 20, true, true]);
-  assert.match(said[0], /all .* are written now/);
+  assert.match(said[0], /takes all .* now/);
   const full = tempDisk(t);
   await assert.rejects(openDisk(full, "4M", { ...card, room: () => 3 << 20 }), /smaller/);
   assert.equal(fs.existsSync(full), false);
-  // An ordinary folder says nothing, however large the disk is.
-  const usual = tempDisk(t), sparse = await openDisk(usual, "20G", { say: assert.fail });
+  // An ordinary folder says nothing, however large the disk is. Windows takes the room.
+  const usual = tempDisk(t), sparse = await openDisk(usual, "20G", { say: process.platform === "win32" ? say : assert.fail });
   assert.equal(fs.fstatSync(sparse.fd).size, sparse.size);
-  assert.ok(!sparse.whole);
+  if (process.platform !== "win32") assert.ok(!sparse.whole);
   fs.closeSync(sparse.fd);
   await assert.rejects(openDisk(usual, "20G"), /ext4/);
   assert.equal(process.listenerCount("SIGHUP"), 0);
