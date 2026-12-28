@@ -29,6 +29,10 @@ seconds from then on.
 
 New to this? `npx tinydock learn` has five short lessons on real machines. Each step shows a command, and Enter runs it.
 
+**On an Android phone,** it works in [Termux](https://termux.dev), without root: `pkg install nodejs`, then `npx tinydock`. On a
+Samsung Galaxy A52 from 2021, plain Linux was ready in 6.6 seconds, and the phone's browser showed a website from a container.
+Android can end Termux in the background. *Acquire wakelock* in its notification helps against that.
+
 ## What people use it for
 
 - [Docker and Testcontainers](#docker-and-testcontainers) where Docker cannot be installed
