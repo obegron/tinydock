@@ -43,6 +43,10 @@ says what seems most useful now; nothing here is a promise.
 
 - **Load snapshot memory on demand**, with the integrity check before use. Measure
   the first useful answer, later page faults and peak memory with real programs.
+- **One unpacked copy of a snapshot for all processes**, not one per process as with `keepMemory`. With 8 to 16
+  processes that restore all the time, `keepMemory` gave 4 to 8% more work done, for 5 to 10 GB of memory. One
+  copy could give that without the memory. Open: who deletes it, as it holds the guest's memory, and how to
+  keep it unchanged after the check.
 - **Save only changed memory.** Track changes while the VM runs, so that saving does not
   read all memory. Check against a full save, and measure what the tracking costs.
 - **Review of the encrypted snapshot format** by someone outside the project, after the

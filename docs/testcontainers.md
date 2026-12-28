@@ -107,5 +107,7 @@ More about this, with several test files at the same time:
   the server itself. Wait for a line in the log or for a port instead.
 - **Time limits:** a large server can need more than the usual 60 seconds at its first start. Raise the limit
   with `withStartupTimeout`, or save it running.
+- **Many restores of one snapshot** in the same program: `restore` with [`keepMemory: true`](node-api.md) unpacks it
+  only once.
 - `tinydock wait` and `tinydock why` tell what is missing when a server does not come up. See
   [the guide](agents.md).
