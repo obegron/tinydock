@@ -37,6 +37,8 @@ says what seems most useful now; nothing here is a promise.
   Ingress, and trying common Helm charts.
 - **MariaDB 11.4 and newer.** Its start script waits about 30 s for a server that makes a
   large key first. That is often too short; the [Docker guide](docs/docker.md#compose-builds-and-what-differs) has a way around it.
+- **With the next VM image:** `rc-service docker restart`, and a port for `tinydock exec` that does not come from
+  those that programs in the VM can use up. A new image makes old snapshots invalid, so this waits for other reasons.
 - **Finer sleeps.** A program in the VM that sleeps for 1 ms waits up to 10 ms.
 
 ## Ideas to look into

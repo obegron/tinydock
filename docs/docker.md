@@ -265,7 +265,7 @@ tag has changed, which Docker Hub does not count as a download. If the registry 
 its limit, or cannot be reached, you get the image as you last had it, and the pull says so. Use an account
 (`docker login`) for more downloads.
 
-At Docker Hub's limit, official images such as `nginx` or `postgres` that you do not have yet come from
+At Docker Hub's limit, or when it is down, official images such as `nginx` or `postgres` that you do not have yet come from
 `public.ecr.aws` or `mirror.gcr.io`, which have the same ones. The pull says so, and whether Docker Hub confirmed that
 it is the same image. Your account's password is never sent there. `TINYDOCK_MIRRORS` sets other places, such as
 `registry.example.com/library`, separated by commas, and an empty one turns this off.

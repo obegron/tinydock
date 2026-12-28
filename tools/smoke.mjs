@@ -147,6 +147,9 @@ function background() {
       assert.equal(run("exec", "--vm", "sink", "cd /root; echo $(ls one two 2>/dev/null)").trim(), files);
     }
     assert.deepEqual(JSON.parse(run("diff", "one", "two", "--vm", "sink", "--json")).changes.map(({ change, name }) => `${change} ${name}`), ["added /root/two"]);
+    // A program that has all ports does not lock us out.
+    run("exec", "--vm", "sink", "(sleep 1; echo 60000 60000 >/proc/sys/net/ipv4/ip_local_port_range; exec nc -l -p 60000) </dev/null >/dev/null 2>&1 & sleep 3");
+    assert.match(run("exec", "--vm", "sink", "tdio exec 0123456789abcdef 2>&1; cat /proc/sys/net/ipv4/ip_local_port_range"), /Address in use\n60000\s60000/);
   } finally { run("stop", "sink"); }
   // Beside other rules, only the hosts in the file are answered.
   const some = path.join(home, "some.json");

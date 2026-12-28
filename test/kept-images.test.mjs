@@ -126,12 +126,22 @@ test("without the digest from Docker Hub, the tag of the other registry counts",
   assert.doesNotMatch(insteadText("app:1", instead), /same image/);
 });
 
-test("the first problem is reported when no other registry helps, and they are asked only at the limit", async t => {
+test("another registry helps when Docker Hub is down", async t => {
+  const { cacheDir, hub, resolve, store } = setup(t), good = mirror("good", store, hub.tag);
+  for (const [problem, expected] of [[http(503), /HTTP 503/], [new TypeError("fetch failed"), /cannot be reached/]]) {
+    fs.rmSync(path.join(cacheDir, "manifests"), { recursive: true, force: true });
+    hub.problem = problem;
+    const { instead } = await resolve([good]);
+    assert.match(insteadText("app:1", instead), expected);
+  }
+});
+
+test("the first problem is reported when no other registry helps, and they are not asked when the registry says no", async t => {
   const { hub, resolve, store } = setup(t), other = mirror("other", store, hub.tag, http(404));
   hub.problem = http(429);
   await assert.rejects(resolve([other]), hub.problem);
   other.asked.length = 0;
-  for (const problem of [http(401), http(404), http(503)]) {
+  for (const problem of [http(401), http(404)]) {
     hub.problem = problem;
     await assert.rejects(resolve([other]), problem);
   }
