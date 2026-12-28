@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { same } from "../lib/learn/cli.mjs";
+import { same, wrap } from "../lib/learn/cli.mjs";
 import { lessons } from "../lib/learn/lessons.mjs";
 
 test("the commands of a lesson are only for the lesson's own machines", () => {
@@ -21,6 +21,12 @@ test("the commands of a lesson are only for the lesson's own machines", () => {
 test("a typed command is the same with other quotes and spaces", () => {
   assert.ok(same(" tinydock exec  'docker ps'", 'tinydock exec "docker ps"'));
   assert.ok(!same("tinydock exec 'docker ps -a'", 'tinydock exec "docker ps"'));
+});
+
+test("texts fit a narrow screen", () => {
+  assert.equal(wrap("one two three", 7), "one two\nthree");
+  assert.equal(wrap("a-very-long-word b", 5), "a-very-long-word\nb");
+  for (const { steps } of lessons) for (const { text, after = "" } of steps) for (const line of wrap(`${text} ${after}`, 54).split("\n")) assert.ok(line.length <= 54, line);
 });
 
 test("tinydock learn without a terminal says what to do", () => {
