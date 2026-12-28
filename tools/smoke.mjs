@@ -115,8 +115,8 @@ function background() {
     // and no program could start after that.
     for (let i = 0; i < 3; i++) run("exec", "for i in $(seq 300); do echo line $i of a long text; done > /dev/tty1; printf '\\033c\\033[3J' > /dev/tty0");
     assert.match(run("exec", "cat /etc/alpine-release"), /^3\./);
-    // Packets are seen from outside, with what a filter lets through.
-    const packets = run("capture", "--json", "icmp", "-c", "2", "--", process.execPath, "bin/tinydock.mjs", "exec", "ping -c1 10.0.2.2").trim().split("\n").map(JSON.parse);
+    // Packets are seen from outside, with what a filter lets through. Linux looks for IPv6 routers at any time.
+    const packets = run("capture", "--json", "ip and icmp", "-c", "2", "--", process.execPath, "bin/tinydock.mjs", "exec", "ping -c1 10.0.2.2").trim().split("\n").map(JSON.parse);
     assert.deepEqual(packets.map(({ info }) => info), ["ping", "ping answer"]);
   } finally { run("stop", "smoke"); }
   // A kernel that cannot start says why, from outside.
