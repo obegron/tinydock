@@ -44,6 +44,10 @@ test("a command's output, errors and exit code come back", guest, async () => {
   assert.ok(rules.length >= 5);
 });
 
+test("a VM without an address says so", async () => {
+  await assert.rejects(openSession(vm, relay, ""), /no address/);
+});
+
 test("large input and output pass through whole", guest, async () => {
   const input = Buffer.alloc(3 * 2 ** 20, "0123456789abcdef"), from = new PassThrough();
   from.end(input);

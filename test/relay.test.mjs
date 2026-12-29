@@ -163,3 +163,17 @@ test("explicit remaps use one live Docker list for readiness and port checks", a
   reply = new Response("not ready");
   await assert.rejects(probeDocker(1234, new Map(), signal), /ping failed/);
 });
+
+test("the relay is asked without fetch(), and tells when it is gone", async t => {
+  t.mock.method(globalThis, "fetch", () => { throw new Error("no fetch here"); });
+  const relay = new Relay();
+  t.after(() => relay.stop());
+  await relay.start();
+  const rule = await relay.forwardLocal(ip, 80);
+  assert.ok(rule.host_port > 0);
+  await assert.rejects(relay.api("GET", "/api/none"), /relay GET \/api\/none: 404/);
+  await relay.unforward(rule.id);
+  assert.deepEqual(await relay.api("GET", "/api/rules"), []);
+  await relay.stop();
+  await assert.rejects(relay.api("GET", "/api/rules"), /the relay does not answer: .*ECONNREFUSED/);
+});
