@@ -31,6 +31,25 @@ try {
   see it, so you can look into a test that hangs.
 - The first call downloads the VM image and the emulator.
 
+## A terminal in your own page
+
+`openTerminal` opens a shell in a VM that runs already, also one that another process has started. It is a stream:
+read what the terminal shows, and write the keys. Here with xterm.js on the other end of a WebSocket:
+
+```js
+import { openTerminal } from "tinydock";
+
+const terminal = await openTerminal({ vm: "shop", columns: 100, rows: 30 });
+terminal.on("data", data => socket.send(data));   // bytes, for xterm.write(new Uint8Array(data))
+socket.on("message", keys => terminal.write(keys));
+socket.on("close", () => terminal.destroy());     // ends the shell too
+terminal.resize(120, 40);
+await terminal.exited;                            // the exit code
+```
+
+`command` runs something else than a shell. Whoever reaches such a page is root in the VM, so let it listen on
+127.0.0.1 only, and check the `Origin` of its WebSockets: other web pages can open those too.
+
 ## Before you use snapshots
 
 

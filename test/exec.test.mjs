@@ -8,6 +8,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { commandLine, openSession, runSession, sayWhenLockedOut } from "../lib/exec.mjs";
+import { terminalOn } from "../lib/terminal.mjs";
 import { choose, register, request, running } from "../lib/registry.mjs";
 
 // The guest's helper is a usual Linux program, so it can be tested here.
@@ -138,3 +139,39 @@ test("a command that a firewall in the VM keeps out says so", async t => {
   assert.match(text, /tinydock reset/);
   assert.deepEqual(await run(0), ["still runs", ""]); // only slow
 });
+
+test("a program without a terminal can open one", guest, async () => {
+  const until = async (terminal, pattern) => { while (!pattern.test(terminal.text)) await once(terminal, "data", { signal: AbortSignal.timeout(5000) }); };
+  const open = async options => {
+    const terminal = terminalOn(await openSession(vm, relay, "ip"), { cwd: "/", ...options });
+    terminal.text = "";
+    terminal.on("data", data => { terminal.text += data; });
+    return terminal;
+  };
+  const terminal = await open({ command: ["sh"], columns: 100, rows: 30 });
+  terminal.write("stty size; echo T=$TERM; pwd\n");
+  await until(terminal, /30 100\r\n[^]*T=xterm-256color\r\n[^]*\/\r\n/);
+  terminal.resize(120, 40);
+  terminal.write("stty size\n");
+  await until(terminal, /40 120\r\n/);
+  assert.throws(() => terminal.resize(0, 40), /columns must be/);
+  const ended = once(terminal, "end");
+  terminal.write("exit 3\n");
+  assert.equal(await terminal.exited, 3);
+  await ended;
+  if (!terminal.closed) await once(terminal, "close");
+  terminal.write("too late");
+  await new Promise(resolve => setTimeout(resolve, 50));
+  let all = 0;
+  for await (const data of terminalOn(await openSession(vm, relay, "ip"), { command: "head -c 3000000 /dev/zero", cwd: "/" })) all += data.length;
+  assert.equal(all, 3000000);
+  // A page that is closed ends its program, and what was not asked for makes no trouble.
+  const left = await open({ command: "echo pid=$$; exec sleep 60" });
+  await until(left, /pid=\d+\r\n/);
+  const pid = Number(/pid=(\d+)/.exec(left.text)[1]);
+  left.destroy();
+  await assert.rejects(left.exited, /connection to the VM ended/);
+  for (let i = 0; i < 50 && alive(pid); i++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.ok(!alive(pid));
+});
+const alive = pid => { try { return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, "utf8")); } catch { return false; } };

@@ -1,4 +1,6 @@
 /// <reference lib="esnext.disposable" />
+import type { Duplex } from "node:stream";
+
 /** Experimental: names and options can change until version 1.0. */
 
 /** An address on this computer that leads to a port of a container. */
@@ -127,3 +129,27 @@ export function fixture(dir: string, options?: SaveOptions & {
   /** Files whose changes should build it again. */
   files?: string[];
 }): Fixture;
+
+/** What a terminal shows is read from it, and keys are written to it. It ends with its command. */
+export interface Terminal extends Duplex {
+  /** Tells the programs in it the new size. */
+  resize(columns: number, rows: number): void;
+  /** The exit code of the command. Rejects when the connection ends before. */
+  readonly exited: Promise<number>;
+}
+
+/** Opens a terminal in a VM that runs already, also one of another process, as root and outside its containers. */
+export function openTerminal(options?: {
+  /** Its name in tinydock list. "NAME/2" is VM 2 of a cluster. Not needed if only one runs. */
+  vm?: string;
+  /** Default: a shell. A text with spaces is a line for the shell. */
+  command?: string | string[];
+  /** Folder in the VM. Default /root. */
+  cwd?: string;
+  /** Default 80. */
+  columns?: number;
+  /** Default 24. */
+  rows?: number;
+  /** TERM in the VM. Default xterm-256color. */
+  term?: string;
+}): Promise<Terminal>;
