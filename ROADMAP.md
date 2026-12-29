@@ -38,7 +38,10 @@ says what seems most useful now; nothing here is a promise.
 - **MariaDB 11.4 and newer.** Its start script waits about 30 s for a server that makes a
   large key first. That is often too short; the [Docker guide](docs/docker.md#compose-builds-and-what-differs) has a way around it.
 - **With the next VM image:** `rc-service docker restart`, and a port for `tinydock exec` that does not come from
-  those that programs in the VM can use up. A new image makes old snapshots invalid, so this waits for other reasons.
+  those that programs in the VM can use up. Also paths in a shared folder that are too long (from about 960 letters,
+  or 100 Chinese ones, as each takes nine): they give an I/O error, and one far over the limit ends the shared folder
+  for that VM (`request path too long` in `rootfs/tdio.c`). It should say `ENAMETOOLONG`, or take them.
+  A new image makes old snapshots invalid, so this waits for other reasons.
 - **Finer sleeps.** A program in the VM that sleeps for 1 ms waits up to 10 ms.
 
 ## Ideas to look into
