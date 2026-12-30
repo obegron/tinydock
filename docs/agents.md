@@ -55,13 +55,16 @@ tinydock stop lab                                         # at the end
 `--detach` returns when the VM is ready, and prints the line that sets `DOCKER_HOST`. If you have a new
 shell for every command, begin each one that uses Docker with `eval "$(tinydock env lab)";`. If port
 2375 is in use, add `--port 0` for a free one. With several VMs, each command takes `--vm NAME`. Without it, a command is for
-the VM that `DOCKER_HOST` names, or for the only one. It never guesses.
+the VM that `DOCKER_HOST` names, or for the only one. It never guesses. Commands about a whole VM also take the
+name alone: `tinydock inspect lab`.
 
 For one command, this does everything and exits with its result:
 
 ```sh
 tinydock -- npm test
 ```
+
+If port 2375 is in use, the command gets a free one in `DOCKER_HOST`.
 
 For a plain Linux machine, leave Docker out. It is Alpine Linux 3.23, ready after 3 seconds:
 
