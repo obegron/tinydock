@@ -203,6 +203,8 @@ faster. The first start of Kubernetes takes 3 to 10 minutes. With `--disk`, a cl
 you stop it, and goes on in seconds. See [clusters](docs/cluster.md) and
 [Kubernetes](docs/kubernetes.md).
 
+For private IPv6 between cluster guests, see [IPv6 peers](docs/cluster.md#private-ipv6-peers-experimental).
+
 Two machines can also reach each other without being a cluster, over a good, slow or broken line:
 `tinydock link office datacenter`. See [links](docs/link.md).
 

@@ -26,6 +26,57 @@ docker compose up -d
 - `--verbose` shows which VM each container gets.
 - It needs the VM image from v0.3.7 or later.
 
+## Private IPv6 peers (experimental)
+
+With an IPv6-capable RootlessRelay build, start a two-node lab:
+
+```sh
+tinydock cluster --nodes 2 --network none --ipv6-peers tcp/179,udp/5000
+# In another terminal
+tinydock exec --vm cluster/1 'ping -6 -c 2 fd42:7464:6f63:1::2'
+tinydock exec --vm cluster/1 'ip -6 neigh show dev eth0'
+tinydock exec --vm cluster/2 'ping -6 -I eth0 -c 2 fe80::ff:fe00:7701'
+```
+
+Use `--ipv6-peers ping` for neighbor discovery and unicast ping only. A list
+adds the specified TCP and UDP destination ports **in both directions between
+all cluster members**. Check wildcard listeners with `ss -6 -lntu` before
+choosing ports. TinyDock rejects Docker and common cluster control ports,
+1024–1279 and 20000–29999. Replies must match recent traffic to a granted port
+(120 seconds, 4096 tuples). Use a keepalive below that interval for idle sessions.
+
+The flag is off by default and must be given at each start, including with
+`--from` and after disk sleep. Each running cluster has a private segment.
+Member N gets `fd42:7464:6f63:1::N/64` on eth0, stable across starts and
+checkpoint resets. An old address can remain inside a restored guest when
+the flag is omitted, but the relay will not carry IPv6. No guest image
+rebuild is required with the tested v0.36.0 image.
+
+This grants peer access independently of `--network`, which still governs
+external access. IPv4 management and peer behavior remain unchanged. This
+does not enable IPv6 for `tinydock link`, individual VMs, container networks,
+published ports, host services, DNS or Internet access. Only the configured
+ULA and MAC-derived link-local address are carried. BGP sessions and route
+exchange work, but packets for advertised transit prefixes, fragments,
+extension headers, RAs and multicast other than NDP are dropped.
+
+### Testing before a relay release
+
+The pinned relay lacks this feature. With the matching relay checkout next
+to this repo, test the packaged build without editing either dependency file:
+
+```sh
+npm ci
+pkg=$(cd ../rootlessrelay && npm pack --silent)
+npm install --no-save --package-lock=false "../rootlessrelay/$pkg"
+bash tools/ipv6-peers.sh
+npm ci
+```
+
+The smoke test needs x86-64 Linux, a static C compiler, and the normal VM
+assets (downloaded on first use). It boots two real guests with the feature
+off and on, checks IPv4, IPv6, NDP, TCP port grants, UDP replies and reset.
+
 ## Sleep
 
 When you stop a cluster with `--disk`, tinydock saves the memory of the VMs in
