@@ -7,7 +7,7 @@ import path from "node:path";
 import { forgetMachine, machines, rememberMachine } from "../lib/machines.mjs";
 import { register } from "../lib/registry.mjs";
 import { pageToken } from "../lib/ui/cli.mjs";
-import { proof, startArgs, startUI } from "../lib/ui/server.mjs";
+import { againArgs, proof, startArgs, startUI } from "../lib/ui/server.mjs";
 
 function home(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-ui-"));
@@ -129,6 +129,14 @@ test("actions reach the machine that was shown, not another with its name", asyn
   [machine] = (await call("state")).running;
   assert.ok(machine.checkpoint);
   assert.equal(machine.stopping, true);
+});
+
+test("a cluster starts again with its IPv6 peers", () => {
+  const cluster = { type: "docker", disk: path.resolve("/data"), nodes: 2, mem: 1024, network: "none", ipv6Peers: "tcp/179,udp/5000" };
+  assert.ok(againArgs(cluster, { name: "bgp", port: 2375 }).includes("--ipv6-peers=tcp/179,udp/5000"));
+  assert.ok(!againArgs({ ...cluster, ipv6Peers: undefined }, { name: "bgp", port: 2375 }).some(arg => /ipv6/.test(arg)));
+  // A single VM has no such option.
+  assert.ok(!againArgs({ ...cluster, type: "vm" }, { name: "bgp", port: 2375 }).some(arg => /ipv6/.test(arg)));
 });
 
 test("a machine with a disk can be started again, until its disk is gone", async t => {
