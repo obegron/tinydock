@@ -132,6 +132,22 @@ test("processes share one copy, which lives as long as one of them", linux, asyn
   later.release();
 });
 
+test("one that looks just before another has filled it uses that memory, too", linux, async t => {
+  const s = snapshot(t), dist = image(t), a = await other(t, s, dist);
+  await a.fill();
+  // Until it looks for the link of the one that fills, the finished memory was not there yet.
+  const readdir = fs.readdirSync, lstat = fs.lstatSync;
+  let early = true;
+  t.mock.method(fs, "readdirSync", (...args) => readdir(...args).filter(name => !early || !name.endsWith("." + a.pid)));
+  t.mock.method(fs, "lstatSync", (file, ...args) => { if (String(file).endsWith(".fill")) early = false; return lstat(file, ...args); });
+  const mine = await keepMemory(s.manifest, dist);
+  assert.deepEqual([...mine.data.index ?? []], [0, -1, 1, 2]);
+  const names = readdir(`/dev/shm/tinydock-${process.getuid()}`), key = names.find(name => name.endsWith("." + a.pid)).split(".")[0];
+  assert.deepEqual(names.filter(name => name.startsWith(key)).sort(), [`${key}.${a.pid}`, `${key}.${process.pid}`].sort(), "nobody has to wait for it");
+  assert.ok((await restore(s, mine)).equals(s.heap));
+  mine.release();
+});
+
 test("another process takes over when the one that fills it ends", linux, async t => {
   const s = snapshot(t), dist = image(t), a = await other(t, s, dist), waiting = keepMemory(s.manifest, dist);
   await sleep(60);
