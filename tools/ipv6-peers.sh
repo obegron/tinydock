@@ -1,5 +1,6 @@
 #!/bin/bash
-# From the checkout on x86-64 Linux with a static C toolchain and the peer relay installed.
+# Checks --ipv6-peers with real VMs, off and on. Run it from the checkout, on
+# x86-64 Linux with a static C toolchain.
 set -euo pipefail
 td() { node bin/tinydock.mjs "$@"; }
 guest() { td exec --vm "cluster/$1" "$2"; }

@@ -9,7 +9,7 @@ test("only an explicit cluster request enables peers, with a capable relay", () 
   assert.equal(peerNetwork(undefined, 2), undefined);
   assert.ok(Object.hasOwn(RELAY_PROFILE, "IPV6_PEERS"));
   assert.equal(RELAY_PROFILE.IPV6_PEERS, undefined);
-  assert.throws(() => peerNetwork("ping", 2, () => { throw Error(); }), /RootlessRelay/);
+  assert.throws(() => peerNetwork("ping", 2, () => { throw Error(); }), /too old/);
   for (const bad of ["", "*", "tcp/0", "udp/65536", "tcp/179,", "179", "tcp/2375", "udp/7946", "tcp/20000", "tcp/1279"]) {
     assert.throws(() => peerNetwork(bad, 2, () => {}), /reserved|use ping/, bad);
   }
