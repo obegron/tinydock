@@ -45,8 +45,8 @@ choosing ports. TinyDock rejects Docker and common cluster control ports,
 1024–1279 and 20000–29999. Replies must match recent traffic to a granted port
 (120 seconds, 4096 tuples). Use a keepalive below that interval for idle sessions.
 
-The flag is off by default and must be given at each start, including with
-`--from` and after disk sleep. Each running cluster has a private segment.
+The flag is off by default and must be given at each `tinydock cluster`, including
+with `--from` and after disk sleep. `tinydock start NAME` remembers it. Each running cluster has a private segment.
 Member N gets `fd42:7464:6f63:1::N/64` on eth0, stable across starts and
 checkpoint resets. An old address can remain inside a restored guest when
 the flag is omitted, but the relay will not carry IPv6. No guest image

@@ -36,6 +36,9 @@ case ${1:-} in
     guest 1 "/mnt/host/udp $peer"
     wait "$listener"
     echo "UDP echo passed"
+    # A guest that routes stays reachable.
+    guest 2 "sysctl -w net.ipv6.conf.all.forwarding=1"
+    guest 1 "ip -6 neigh flush dev eth0 && ping -6 -c 2 -W 3 $peer"
     td checkpoint v6
     guest 1 'ip -6 addr del fd42:7464:6f63:1::1/64 dev eth0'
     td reset v6
