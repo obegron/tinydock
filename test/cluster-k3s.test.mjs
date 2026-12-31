@@ -8,7 +8,7 @@ import path from "node:path";
 import { once } from "node:events";
 import { clusterType } from "../lib/cluster/cluster.mjs";
 import { findBackend, startIngress } from "../lib/cluster/ingress.mjs";
-import { hashPassword, Kubernetes, pullForPods, ready, steps } from "../lib/cluster/k3s.mjs";
+import { hashPassword, keepRunning, Kubernetes, prepareVM, pullForPods, ready, steps } from "../lib/cluster/k3s.mjs";
 
 const to = (name, number = 80) => ({ service: { name, port: { number } } });
 const ingress = (namespace, rules, defaultBackend) => ({ metadata: { namespace, name: "web", uid: namespace }, spec: { defaultBackend, rules: rules.map(([host, ...paths]) =>
@@ -139,6 +139,21 @@ test("Kubernetes is started again when it ends while starting", async () => {
   await assert.rejects(ready(vm(["false"]), "k3s-server", "VM 1", 1, async () => true, 5, { retries: 2, wait: 0 }),
     error => /stopped 3 times/.test(error.message) && error.log === "last words");
   await assert.rejects(ready(vm(["true"]), "k3s-server", "VM 1", 1, async () => false, 0.01, { wait: 5 }), /not ready after/);
+});
+
+test("Docker starts Kubernetes again when it ends later, but not on its own at the next boot", async () => {
+  const asked = [], docker = status => async (...request) => { asked.push(request); return { status, json: { message: "no such container" } }; };
+  const policy = { RestartPolicy: { Name: "unless-stopped" } };
+  await keepRunning(docker(200), 0);
+  await keepRunning(docker(200), 1);
+  assert.deepEqual(asked, [["POST", "/containers/k3s-server/update", policy], ["POST", "/containers/k3s-1/update", policy], ["POST", "/containers/k3s-2/update", policy]]);
+  await assert.rejects(keepRunning(docker(404), 1), /k3s-2 on VM 2 .*no such container/);
+
+  const ran = [], vm = { run: async script => { ran.push(script); return { rc: 0, output: "" }; } };
+  await prepareVM(undefined, vm, 0);
+  await prepareVM(undefined, vm, 2);
+  assert.match(ran[0], /^docker update --restart no k3s-server k3s-1 .*; docker stop k3s-server k3s-1 /, "the policy goes first");
+  assert.match(ran[2], /^docker update --restart no k3s-3 .*; docker stop k3s-3 /);
 });
 
 test("a node that comes back is ready only once it reports again", async () => {

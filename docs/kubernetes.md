@@ -128,6 +128,10 @@ tinydock checkpoint                  # and tinydock reset, for the whole cluster
 - A pod that a service lists is not always one that answers. Without a `readinessProbe`, it gets requests as
   soon as it runs, which can be long before its program listens.
 
+- When this computer is very busy, Kubernetes can miss its own deadlines and end. Docker in the VM starts it again,
+  as systemd does on a server. Without the server on VM 1, `kubectl` gets no answer for about 1.5 minutes, while pods
+  keep running. When a node ends, its pods start again too, which took half a minute. The containers are `k3s-server`,
+  `k3s-1`, `k3s-2` and so on in the Docker of their VMs, and `docker stop` keeps one stopped.
 - The name server of the cluster runs in VM 1. While other programs keep that VM's core busy, looking up a name can take
   seconds: up to 10 s in a test with one such program, and less than 0.4 s without it. Give clients more time than
   that, or keep heavy pods off VM 1.
