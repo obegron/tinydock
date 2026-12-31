@@ -358,12 +358,18 @@ For two machines with a bad line or a firewall between them, see [links](link.md
 `iptables` and `nft` know limits per address (`connlimit`, `hashlimit`, `recent`) and rules for a user or a cgroup
 (`owner`, `cgroup`). Before a rule that closes `INPUT`,
 run `iptables -I INPUT -s 10.0.2.2 -j ACCEPT`: tinydock comes from this address, and `tinydock exec` and Docker's API
-need it. If you are locked out, `tinydock reset` still works. The same goes for the address, the route or the network
-card of the VM: before you take one away, let the VM repair itself after a while. In VM 2 of a cluster, the address ends in 16.
+need it.
+
+If you lock yourself out, also by taking away the address or the route of the VM, `tinydock exec` still gets in: after
+about 4 seconds without an answer, it takes the VM's console, which needs no network. So you can repair what you broke:
 
 ```sh
-tinydock exec --detach "sleep 60; ip link set eth0 up; ip addr replace 10.0.2.15/24 dev eth0; ip route replace default via 10.0.2.2"
+tinydock exec "ip link set eth0 up; ip addr replace 10.0.2.15/24 dev eth0; ip route replace default via 10.0.2.2"
 ```
+
+That is for single commands: there is no shell or terminal, the output comes at the end (up to 8 MiB), and input has to
+end (up to 256 KiB). A command never runs twice. The one that closed the way has run, but what it said may be lost, with
+exit code 125. In VM 2 of a cluster, the address ends in 16. `tinydock reset` works in any case.
 
 Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
 

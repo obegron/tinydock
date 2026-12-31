@@ -5,9 +5,12 @@ import { once } from "node:events";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
-import { commandLine, openSession, runSession, sayWhenLockedOut } from "../lib/exec.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { commandLine, openSession, runSession } from "../lib/exec.mjs";
+import { frame, Session } from "../lib/session.mjs";
 import { terminalOn } from "../lib/terminal.mjs";
 import { choose, register, request, running } from "../lib/registry.mjs";
 
@@ -126,29 +129,114 @@ test("running VMs have names, and those that ended are forgotten", async () => {
   assert.deepEqual(fs.readdirSync(vms), []);
 });
 
-test("a command that a firewall in the VM keeps out says so", async t => {
-  const server = net.createServer(socket => t.after(() => socket.destroy())).listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => server.close());
-  const run = async (rc, output = "") => {
-    const socket = net.connect(server.address().port, "127.0.0.1"), errors = new PassThrough();
-    t.after(() => socket.destroy());
+// A VM whose network lets nothing in. Its programs are those of this computer, apart from ip and netstat.
+function closedVM(t, missing = "address") {
+  const bin = fs.mkdtempSync(path.join(dir, "bin-")), state = { missing, jobs: [], reached: false };
+  const tool = (name, text) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  tool("ip", `case "$MISSING $*" in
+    "down link "*) echo "2: eth0: <BROADCAST> state DOWN" ;; *" link "*) echo "2: eth0: <BROADCAST,UP,LOWER_UP>" ;;
+    "address "*addr*) ;; *addr*) echo "2: eth0 inet 10.0.2.16/24 scope global" ;;
+    "route "*route*) exit 2 ;; *) echo "10.0.2.2 dev eth0 src 10.0.2.16" ;; esac`);
+  // Its connections are over this computer's loopback, where a wrong caller could be, too.
+  tool("netstat", `want=$([ "$1" = -tln ] && echo 0A || echo 01)
+cat /proc/net/tcp | while read -r n here there st rest; do [ "$st" = "$want" ] || continue
+  port=$(printf %d "0x\${here##*:}"); [ "$want" = 01 ] && echo "tcp 0 0 h:$port x ESTABLISHED" || echo "tcp 0 0 h:$port x LISTEN"
+done`);
+  tool("usleep", "sleep 0.01");
+    const run = script => new Promise(resolve => {
+    const child = spawn("sh", ["-c", script.replaceAll("/run/tinydock-console", path.join(dir, "console"))], { env: { ...process.env, MISSING: state.missing, PATH: `${bin}:${process.env.PATH}` }, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    state.jobs.push(script);
+    child.stdout.on("data", data => { output += data; });
+    child.stderr.on("data", data => { output += data; });
+    child.on("exit", () => {}).on("close", rc => resolve({ rc: rc ?? 1, output }));
+  });
+  // The launcher's end of the connection is open, as with the relay, and nothing passes.
+  const deaf = net.createServer(socket => { socket.on("error", () => {}).resume(); });
+  t.after(() => deaf.close());
+  const open = async ({ through } = {}) => {
+    if (!deaf.listening) await once(deaf.listen(0, "127.0.0.1"), "listening");
+    const token = Math.random().toString(16).slice(2).padEnd(48, "0"), port = Number(execFileSync(tdio, ["exec", token], { encoding: "utf8", argv0: "tdio" }));
+    const socket = net.connect(through ? port : deaf.address().port, "127.0.0.1");
     await once(socket, "connect");
-    sayWhenLockedOut({ run: async () => ({ rc, output }) }, socket, { ip: "10.0.2.16", port: 4711, patience: 20 });
-    const code = await Promise.race([runSession(socket, { args: ["true"], errors, output: new PassThrough() }), new Promise(resolve => setTimeout(resolve, 200, "still runs"))]);
-    return [code, String(errors.read() ?? "")];
+    socket.write(token);
+    return Object.assign(new Session({ run, lockedOut: false }, socket, { ip: "10.0.2.16", port, token }, 100), { port, token });
   };
-  const [code, text] = await run(1);
-  assert.equal(code, 125);
-  assert.match(text, /firewall[^]*tinydock reset/);
-  for (const [missing, reason] of [["down", /eth0 is switched off/], ["address", /no longer has the address 10\.0\.2\.16/], ["route", /no route to 10\.0\.2\.2/]]) {
-    const [code, text] = await run(1, missing + "\n");
-    assert.equal(code, 125);
-    assert.match(text, reason);
-    assert.match(text, /tinydock reset[^]*--detach "sleep 60;.* 10\.0\.2\.16\/24 /);
-    assert.doesNotMatch(text, /firewall/);
+  return Object.assign(state, { run, open });
+}
+async function over(session, args, { input, tty = false, act } = {}) {
+  const output = Object.assign(new PassThrough(), { columns: 80, rows: 24 }), errors = new PassThrough(), text = ["", ""];
+  output.on("data", data => { text[0] += data; });
+  errors.on("data", data => { text[1] += data; act?.(text[1]); });
+  const code = await runSession(session, { args, cwd: "/", input: tty ? Object.assign(new PassThrough(), { setRawMode() {} }) : input, output, errors, tty, term: "xterm" });
+  return { code, output: text[0], errors: text[1] };
+}
+
+test("without a network, a command goes over the console", guest, async t => {
+  const vm = closedVM(t);
+  const { code, output, errors } = await over(await vm.open(), ["sh", "-c", "pwd; printf '%s|' \"$@\"; echo wrong >&2; exit 7", "sh", "it's", "", "ä b"], { });
+  assert.deepEqual([code, output], [7, "/\nit's||ä b|"]);
+  assert.match(errors, /eth0 no longer has the address 10\.0\.2\.16[^]*over the VM's console instead[^]*wrong\n$/);
+  const from = new PassThrough(), input = Buffer.from([...Array(70000).keys()].map(i => i % 256));
+  from.end(input);
+  assert.equal((await over(await vm.open(), ["sh", "-c", "md5sum | cut -c1-32"], { input: from })).output.trim(), createHash("md5").update(input).digest("hex"));
+  for (const [missing, reason] of [["down", /eth0 is switched off/], ["route", /no route to 10\.0\.2\.2/], ["none", /perhaps because of a firewall/]]) {
+    vm.missing = missing;
+    const { code, output, errors } = await over(await vm.open(), ["echo", "here"], { tty: true });
+    assert.equal(code, 0, output + errors);
+    assert.match(output + errors, reason);
+    assert.match(output, /here\r\n/);
   }
-  assert.deepEqual(await run(0), ["still runs", ""]); // only slow
+});
+
+test("a command that has begun does not begin again over the console", guest, async t => {
+  const vm = closedVM(t), file = path.join(dir, "once"), add = `echo x >> ${file}`;
+  // It came in, and nothing comes back: the connection from here is a deaf one, another did it.
+  const session = await vm.open(), other = net.connect(session.port, "127.0.0.1");
+  await once(other, "connect");
+  other.write(session.token);
+  const done = runSession(other, { args: ["sh", "-c", add], cwd: "/", output: new PassThrough(), errors: new PassThrough(), tty: false });
+  await done;
+  const { code, errors } = await over(session, ["sh", "-c", add]);
+  assert.equal(code, 125);
+  assert.match(errors, /has begun, but its answer cannot leave the VM[^]*To repair it:\n {2}tinydock exec "ip link set eth0 up; ip addr replace 10\.0\.2\.16\/24 /);
+  assert.equal(fs.readFileSync(file, "utf8"), "x\n");
+  // And after the console took it, nobody else can bring it in, also with the right token.
+  const second = await vm.open(), slow = over(second, ["sh", "-c", `${add}; sleep 0.5`]);
+  while (fs.readFileSync(file, "utf8") !== "x\nx\n") await sleep(20);
+  await assert.rejects(once(net.connect(second.port, "127.0.0.1"), "connect"), /ECONNREFUSED/);
+  assert.equal((await slow).code, 0);
+  assert.equal(fs.readFileSync(file, "utf8"), "x\nx\n");
+});
+
+test("a command that is only slow stays where it is", guest, async t => {
+  const vm = closedVM(t, "none"), { code, output, errors } = await over(await vm.open({ through: true }), ["sh", "-c", "sleep 0.6; echo late"]);
+  assert.deepEqual([code, output, errors], [0, "late\n", ""]);
+  assert.equal(vm.jobs.length, 1);
+});
+
+test("what cannot pass over the console is not begun", guest, async t => {
+  const vm = closedVM(t), file = path.join(dir, "not"), much = new PassThrough(), open = new PassThrough();
+  const shell = await over(await vm.open(), [], { tty: true });
+  assert.equal(shell.code, 125);
+  assert.match(shell.output + shell.errors, /a shell needs the network. Single commands can/);
+  much.end(Buffer.alloc(2 ** 20));
+  assert.match((await over(await vm.open(), ["sh", "-c", `cat > ${file}`], { input: much })).errors, /more than 256 KiB of input/);
+  open.write("half");
+  assert.match((await over(await vm.open(), ["sh", "-c", `cat > ${file}`], { input: open })).errors, /input has not ended/);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test("Ctrl-C and a lost connection end a command on the console", guest, async t => {
+  const vm = closedVM(t), session = await vm.open(), started = Date.now();
+  const { code, output, errors } = await over(session, ["sh", "-c", "echo first; sleep 20"], { act: text => { if (/console instead/.test(text)) setTimeout(() => session.write(frame("K", Buffer.from([2]))), 400); } });
+  assert.deepEqual([code, output], [143, "first\n"], errors);
+  const file = path.join(dir, "gone"), left = await vm.open();
+  over(left, ["sh", "-c", `trap 'echo hup > ${file}; exit' HUP; echo up > ${file}; sleep 20 & wait`]).catch(() => {});
+  while (!fs.existsSync(file) || !fs.readFileSync(file, "utf8")) await sleep(20);
+  left.destroy();
+  while (!/hup/.test(fs.readFileSync(file, "utf8"))) await sleep(20);
+  assert.ok(Date.now() - started < 10000);
 });
 
 test("a program without a terminal can open one", guest, async () => {
