@@ -130,17 +130,24 @@ test("a command that a firewall in the VM keeps out says so", async t => {
   const server = net.createServer(socket => t.after(() => socket.destroy())).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const run = async rc => {
+  const run = async (rc, output = "") => {
     const socket = net.connect(server.address().port, "127.0.0.1"), errors = new PassThrough();
     t.after(() => socket.destroy());
     await once(socket, "connect");
-    sayWhenLockedOut({ run: async () => ({ rc, output: "" }) }, socket, 4711, 20);
+    sayWhenLockedOut({ run: async () => ({ rc, output }) }, socket, { ip: "10.0.2.16", port: 4711, patience: 20 });
     const code = await Promise.race([runSession(socket, { args: ["true"], errors, output: new PassThrough() }), new Promise(resolve => setTimeout(resolve, 200, "still runs"))]);
     return [code, String(errors.read() ?? "")];
   };
   const [code, text] = await run(1);
   assert.equal(code, 125);
-  assert.match(text, /tinydock reset/);
+  assert.match(text, /firewall[^]*tinydock reset/);
+  for (const [missing, reason] of [["down", /eth0 is switched off/], ["address", /no longer has the address 10\.0\.2\.16/], ["route", /no route to 10\.0\.2\.2/]]) {
+    const [code, text] = await run(1, missing + "\n");
+    assert.equal(code, 125);
+    assert.match(text, reason);
+    assert.match(text, /tinydock reset[^]*--detach "sleep 60;.* 10\.0\.2\.16\/24 /);
+    assert.doesNotMatch(text, /firewall/);
+  }
   assert.deepEqual(await run(0), ["still runs", ""]); // only slow
 });
 

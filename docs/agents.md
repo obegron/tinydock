@@ -358,7 +358,14 @@ For two machines with a bad line or a firewall between them, see [links](link.md
 `iptables` and `nft` know limits per address (`connlimit`, `hashlimit`, `recent`) and rules for a user or a cgroup
 (`owner`, `cgroup`). Before a rule that closes `INPUT`,
 run `iptables -I INPUT -s 10.0.2.2 -j ACCEPT`: tinydock comes from this address, and `tinydock exec` and Docker's API
-need it. If you are locked out, `tinydock reset` still works. Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
+need it. If you are locked out, `tinydock reset` still works. The same goes for the address, the route or the network
+card of the VM: before you take one away, let the VM repair itself after a while. In VM 2 of a cluster, the address ends in 16.
+
+```sh
+tinydock exec --detach "sleep 60; ip link set eth0 up; ip addr replace 10.0.2.15/24 dev eth0; ip route replace default via 10.0.2.2"
+```
+
+Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
 
 For visitors with other addresses, make a small internet in the VM: a network namespace, with a cable to it.
 
