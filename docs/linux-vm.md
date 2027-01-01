@@ -47,8 +47,10 @@ Hard links and named pipes do not work in it: programs like Git copy instead.
 
 The guest side is a FUSE filesystem (`tdio share`). Each file operation is one
 request over the `.fscmd` channel, and the launcher performs it inside the share
-directory; paths can't escape it. Files created from the guest belong to the
-user running tinydock. Attribute caching is 1 second, so host-side changes show
+directory; paths can't escape it, and the directory itself can't be replaced. On a Mac and on
+Windows, don't give the same folder to two VMs that run programs you don't trust: together they
+could swap a folder for a link at the right moment. Files created from the guest belong to the
+user running tinydock, and are never set-user-ID. Attribute caching is 1 second, so host-side changes show
 up almost immediately. Large-file throughput is a few MB/s, limited by the guest CPU.
 
 ## Compress with the speed of your computer

@@ -75,6 +75,26 @@ test("a link is never followed out of the folder, even when the VM asks past its
   assert.equal(read("a"), "y");
 });
 
+test("the folder itself stays where it is, as a folder", { skip: process.platform === "win32" }, t => {
+  const { call, file } = setup(t), outside = fs.mkdtempSync(path.join(os.tmpdir(), "td-outside-")), root = path.dirname(file("x"));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  for (const name of ["", "/", ".", "a/.."]) {
+    for (const [op, options] of [["rmdir"], ["unlink"], ["symlink", { target: outside }], ["rename", { to: "/elsewhere" }], ["mkdir", { mode: "755" }], ["chmod", { mode: "777" }], ["create", { mode: "644" }], ["truncate", { size: 0 }]]) {
+      assert.equal(call(op, name, options).code, errno("EBUSY"), `${op} ${name}`);
+    }
+  }
+  fs.mkdirSync(file("sub"));
+  assert.equal(call("rename", "sub", { to: "/" }).code, errno("EBUSY"));
+  assert.ok(fs.lstatSync(root).isDirectory());
+  assert.equal(call("getattr", "").code, 0);
+  // Nor set-user-ID programs
+  assert.equal(call("create", "tool", { mode: "4755" }).code, 0);
+  assert.equal(call("chmod", "tool", { mode: "6755" }).code, 0);
+  assert.equal(fs.statSync(file("tool")).mode & 0o7777, 0o755);
+  assert.equal(call("mkdir", "shared", { mode: "3777" }).code, 0);
+  assert.equal(fs.statSync(file("shared")).mode & 0o7000, 0o1000);
+});
+
 test("a pipe in the folder does not keep the VM waiting", { skip: process.platform === "win32", timeout: 10_000 }, t => {
   const { call, file } = setup(t);
   execFileSync("mkfifo", [file("pipe")]);
