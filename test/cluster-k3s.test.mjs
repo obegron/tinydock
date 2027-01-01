@@ -240,7 +240,9 @@ test("images for pods go to every node, and a wrong name to none", async () => {
 
 test("while the server is away, one question is asked for all lists", { timeout: 20000 }, async t => {
   const asked = [], kube = new Kubernetes({ relay: {} });
-  t.after(() => { kube.stopped = true; kube.retry.abort(); });
+  // Its pauses do not keep the process alive. In a cluster, the relay does.
+  const alive = setInterval(() => {}, 1000);
+  t.after(() => { clearInterval(alive); kube.stopped = true; kube.retry.abort(); });
   let up = false;
   kube.request = async (method, url) => { asked.push(url); if (!up) throw new Error("refused"); return { statusCode: 200, resume() {} }; };
   const all = Promise.all(Array.from({ length: 8 }, () => kube.answers()));
