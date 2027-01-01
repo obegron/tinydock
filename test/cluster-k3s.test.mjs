@@ -5,10 +5,11 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { clusterType } from "../lib/cluster/cluster.mjs";
 import { findBackend, startIngress } from "../lib/cluster/ingress.mjs";
-import { hashPassword, keepRunning, Kubernetes, prepareVM, pullForPods, ready, steps } from "../lib/cluster/k3s.mjs";
+import { hashPassword, dropBrokenLogs, keepRunning, Kubernetes, prepareVM, pullForPods, ready, steps } from "../lib/cluster/k3s.mjs";
 
 const to = (name, number = 80) => ({ service: { name, port: { number } } });
 const ingress = (namespace, rules, defaultBackend) => ({ metadata: { namespace, name: "web", uid: namespace }, spec: { defaultBackend, rules: rules.map(([host, ...paths]) =>
@@ -247,4 +248,16 @@ test("while the server is away, one question is asked for all lists", { timeout:
   up = true;
   await all;
   assert.deepEqual(asked, ["/readyz", "/readyz"]);
+});
+
+test("a container whose log was broken by a crash is made again", { skip: process.platform === "win32" }, t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-logs-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const line = text => `${JSON.stringify({ log: `${text}\n`, stream: "stderr", time: "2027-01-01T17:59:38Z" })}\n`;
+  const logs = { good: line("one") + line('says {"log":"x"}') + line("zero \0"), empty: "", zeros: line("one") + "\0".repeat(3000) + line("two"), half: line("one") + line("two").slice(0, 15) + line("three") };
+  for (const [name, text] of Object.entries(logs)) fs.writeFileSync(path.join(dir, name), text);
+  fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\ncase "$1" in inspect) [ "$4" != none ] && echo "${dir}/$4" ;; rm) echo "$3" >> "${dir}/removed" ;; esac\n`, { mode: 0o755 });
+  const { status, stderr } = spawnSync("sh", ["-c", dropBrokenLogs("good empty zeros none half")], { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.equal(fs.readFileSync(path.join(dir, "removed"), "utf8"), "zeros\nhalf\n");
 });
