@@ -92,7 +92,8 @@ test("the folder itself stays where it is, as a folder", { skip: process.platfor
   assert.equal(call("chmod", "tool", { mode: "6755" }).code, 0);
   assert.equal(fs.statSync(file("tool")).mode & 0o7777, 0o755);
   assert.equal(call("mkdir", "shared", { mode: "3777" }).code, 0);
-  assert.equal(fs.statSync(file("shared")).mode & 0o7000, 0o1000);
+  assert.equal(fs.statSync(file("shared")).mode & 0o6000, 0);
+  if (process.platform === "linux") assert.equal(fs.statSync(file("shared")).mode & 0o7000, 0o1000); // mkdir on a Mac leaves this bit out
 });
 
 test("a pipe in the folder does not keep the VM waiting", { skip: process.platform === "win32", timeout: 10_000 }, t => {
