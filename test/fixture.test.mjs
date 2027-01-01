@@ -108,6 +108,24 @@ test("a new build leaves one that is in use, and begins with nothing of an older
   assert.ok(fs.existsSync(disk));
 });
 
+test("a build removes only its own disks, also when the user's are in the same folder", async t => {
+  const dist = environment(t), root = path.join(dist, "fixture"), seen = [];
+  const vms = { async save(dir, { disk }) { seen.push(disk); fs.writeFileSync(disk, "x"); throw new Error("setup failed"); } };
+  const build = disk => fixture(root, { dist, disk, log() {} }, vms).ready();
+  fs.mkdirSync(path.join(root, ".tinydock-build-abcdef"), { recursive: true }); // of one that was killed
+  for (const name of ["disk.img", "disk.img.backup"]) fs.writeFileSync(path.join(root, name), "of the user");
+  await assert.rejects(build(path.join(root, "disk.img")), /setup failed/);
+  assert.equal(seen[0], path.join(root, "disk.img"));
+  await assert.rejects(build(path.join(root, "new.img")), /setup failed/);
+  assert.equal(path.dirname(path.dirname(seen[1])), root);
+  assert.deepEqual(fs.readdirSync(root).sort(), [".gitignore", "disk.img", "disk.img.backup", "lock"]);
+  const reserved = path.join(root, ".tinydock-build-abcdef", "mine.img");
+  fs.mkdirSync(path.dirname(reserved));
+  fs.writeFileSync(reserved, "of the user");
+  await assert.rejects(build(reserved), /Keep it elsewhere/);
+  assert.ok(fs.existsSync(reserved));
+});
+
 test("a build stays while a long test uses it", async t => {
   const dist = environment(t), root = path.join(dist, "fixture"), started = Promise.withResolvers(), end = Promise.withResolvers(), closed = Promise.withResolvers();
   const vms = {
