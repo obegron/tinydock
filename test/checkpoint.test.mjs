@@ -133,6 +133,7 @@ test("an interrupted reset belongs to the disk, whatever its name is", async t =
     fs.copyFileSync(one.file, one.backup);
     reset.mark();
     failing(t, "writeSync", 3, () => assert.throws(() => reset.apply(), { code: "EIO" }));
+    reset.close(); // as when the process ends. Windows renames no folder with an open file.
     disk.close();
     return one;
   };
