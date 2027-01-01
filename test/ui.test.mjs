@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { forgetMachine, machines, rememberMachine } from "../lib/machines.mjs";
+import { forgetMachine, machines, rememberMachine, moreOf } from "../lib/machines.mjs";
 import { register } from "../lib/registry.mjs";
 import { pageToken } from "../lib/ui/cli.mjs";
 import { againArgs, proof, startArgs, startUI } from "../lib/ui/server.mjs";
@@ -140,6 +140,19 @@ test("a cluster starts again with its IPv6 peers", () => {
   assert.ok(!againArgs({ ...cluster, ipv6Peers: undefined }, { name: "bgp", port: 2375 }).some(arg => /ipv6/.test(arg)));
   // A single VM has no such option.
   assert.ok(!againArgs({ ...cluster, type: "vm" }, { name: "bgp", port: 2375 }).some(arg => /ipv6/.test(arg)));
+});
+
+test("a machine starts again with the options that the form does not show", () => {
+  const given = { mock: "answers.json", "port-range": "30000-30099", "relay-env": ["A=1", "B=2"], "no-autoforward": true, "no-fast-pull": false, dns: undefined, disk: "x", network: "none" };
+  const machine = { type: "vm", disk: path.resolve("/data.img"), docker: true, more: JSON.parse(JSON.stringify(moreOf(given))) };
+  const args = againArgs(machine, { name: "web", port: 2375 });
+  assert.deepEqual(args.slice(args.indexOf("--port=2375") + 1), [`--mock=${path.resolve("answers.json")}`, "--port-range=30000-30099", "--relay-env=A=1", "--relay-env=B=2", "--no-autoforward"]);
+  const cluster = againArgs({ type: "k3s", disk: path.resolve("/data"), nodes: 2, more: { "ingress-port": "8081", mock: "/a.json", other: "--x" } }, { name: "web", port: 2375 });
+  assert.deepEqual(cluster.slice(-2), ["--mock=/a.json", "--ingress-port=8081"]);
+  // Each of them is an option of the command line.
+  const known = ["main.mjs", "cluster/cli.mjs"].map(file => fs.readFileSync(new URL("../lib/" + file, import.meta.url), "utf8")).join("");
+  const all = Object.keys(moreOf(new Proxy({}, { get: () => "x" })));
+  for (const name of all) assert.match(known, new RegExp(`\\b"?${name}"?: { type: `), name);
 });
 
 test("a machine with a disk can be started again, until its disk is gone", async t => {

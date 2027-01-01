@@ -194,7 +194,7 @@ time.
   see what `exec` prints.
 - The directory holds guest memory with its secrets. It gets a `.gitignore`.
 - `fixture.restore(options)` takes the options of `restore`, with `autoForward`
-  off unless you pass `publish`.
+  off unless you pass `map`.
 - `vm.endpoint(container, port)` returns `{ host, port }` on this computer for
   a TCP port inside a running container. The container must publish the port.
   Each VM gets a free port, so tests do not have to agree on one.
@@ -510,7 +510,7 @@ settings that could select another Docker daemon.
 
 Options include `cwd`, extra `env` variables and the restore options above.
 Port forwarding must stay enabled. Use `container.getHost()` and
-`container.getMappedPort(port)` for new containers. The `publish` option
+`container.getMappedPort(port)` for new containers. The `map` option
 only remaps ports that were already published in the saved guest.
 
 A failed test returns a nonzero exit code. Startup errors, VM failure and
@@ -547,7 +547,7 @@ process.exitCode = await runTests("@tests", [process.execPath, "--test"], {
 - Each VM has its own loopback address, so files can publish the same ports.
   Connect to the host in `DOCKER_HOST`, or `container.getHost()`, and not to
   `localhost`. Where only `127.0.0.1` works, as on macOS, the files run one
-  after another. `--bind` and `-p` cannot be combined with `--each`.
+  after another. `--bind` and `--map` cannot be combined with `--each`.
 - A file's output is printed when it ends. The exit code is 1 if any file
   failed. The other files still run.
 

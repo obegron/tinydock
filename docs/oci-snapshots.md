@@ -1,6 +1,7 @@
 # Snapshot storage, OCI and S3
 
-Experimental. Only use trusted, disposable RAM-only guests. Anyone with
+Experimental. Only use trusted, disposable guests. A snapshot with a disk (`--disk`) cannot
+be packed, encrypted or sent from here: copy its directory instead. Anyone with
 plaintext snapshot access can read guest memory, application data, keys and passwords.
 Restores reuse kernel identity, credentials and random state. Avoid concurrent
 clones, production workloads and public registries. A digest verifies bytes.
@@ -39,7 +40,7 @@ Inspection reads metadata only and reports local compatibility separately.
 Copy, inspection and verification work even if the emulator is absent.
 
 Use `snapshot verify REF` to stream both format 3 payloads and check their
-sizes and SHA-256 digests against the index. It accepts a native directory,
+sizes and SHA-256 digests against the index. It accepts a native directory, the folder of a fixture,
 OCI layout, cached digest or a pinned OCI or S3 reference. Remote
 verification downloads all payloads without caching them. The reported byte
 count covers compressed payloads only. This check does not deserialize guest
@@ -248,8 +249,8 @@ SnapshotVM → Bochs adapter → native codec → native directory
 Capture and restore always use the local runtime and native codec. The
 worker runs between callbacks, waits for an idle guest agent poll, and
 refuses capture with outstanding jobs or shared image files. Capture ends
-the VM. Ensure applications are idle before capture. External disks, mounts,
-live sockets, and application-level consistency are outside this contract.
+the VM. Ensure applications are idle before capture. Mounts, live sockets and
+application-level consistency are outside this contract.
 
 The transfer coordinator binds a reader or writer to one reference. A
 reader resolves bounded index bytes and an immutable revision, then streams
