@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import net from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { once } from "node:events";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { followPulls } from "../lib/web/images.mjs";
-import { pullAnswer, startDockerProxy } from "../lib/docker-proxy.mjs";
+import { dockerServer, pullAnswer, startDockerProxy } from "../lib/docker-proxy.mjs";
+import { requestGate } from "../lib/gate.mjs";
 
 // `docker run --rm` waits on /containers/ID/wait: headers come at once, the
 // body only when the container exits. If the VM connection breaks first,
@@ -139,3 +142,33 @@ test("the dashboard can follow pulls made by other clients", { timeout: 15000 },
   await pull("redis", { "X-Tinydock-Dashboard": "1" });
   assert.equal(seen.length, before, "its own pulls are not reported twice");
 });
+
+test("a request that is broken, or a client that leaves, does not end tinydock", { timeout: 15000 }, async t => {
+  const gate = requestGate(), { url } = await proxyTo(t, (req, res) => { req.resume(); res.end("{}"); }, { gate, checkPorts: async () => null });
+  const open = async text => { const socket = net.connect(Number(new URL(url).port), "127.0.0.1").on("error", () => {}); await once(socket, "connect"); socket.write(text.replaceAll("\n", "\r\n")); return socket; };
+  const status = async text => String(await once(await open(text), "data")).split(" ")[1];
+  assert.equal(await status("GET // HTTP/1.1\nHost: localhost\n\n"), "400");
+  assert.equal(await status("POST /containers/%zz/start HTTP/1.1\nHost: localhost\nContent-Length: 0\n\n"), "400");
+  const half = await open("POST /v1.47/containers/create HTTP/1.1\nHost: localhost\nContent-Length: 500\n\n{");
+  await sleep(50);
+  half.destroy();
+  const closed = await gate.close(0), raw = await open("POST /v1.47/exec/a/start HTTP/1.1\nHost: localhost\nConnection: Upgrade\nUpgrade: tcp\n\n");
+  await sleep(50);
+  raw.resetAndDestroy();
+  await sleep(50);
+  closed();
+  await sleep(50);
+  assert.equal((await fetch(`${url}/version`)).status, 200);
+});
+
+test("Ctrl-C also ends a pull that the VM does itself", { timeout: 15000 }, async t => {
+  const begun = Promise.withResolvers(), ended = Promise.withResolvers();
+  const { url } = await proxyTo(t, (req, res) => { res.writeHead(200).write("{}\r\n"); res.on("close", ended.resolve); begun.resolve(); }, { fastPullEnabled: true });
+  const leave = new AbortController();
+  const pull = fetch(`${url}/images/create?fromImage=alpine&tag=sha256:${"0".repeat(64)}`, { method: "POST", signal: leave.signal }).then(answer => answer.text()).catch(() => {});
+  await begun.promise;
+  leave.abort();
+  await Promise.all([pull, ended.promise]);
+});
+
+test("an upload may take as long as it needs", () => assert.equal(dockerServer(() => {}).requestTimeout, 0));

@@ -79,6 +79,13 @@ test("a line lets through what it should", async () => {
   assert.equal(passes(web, udp(B, A, 80, 4000), 1), true);
   assert.equal(passes(new Line({ cut: true }), tcp(A, B, 1, 2, 16), 0), false);
   assert.equal(passes(new Line({ loss: "100%" }), tcp(A, B, 1, 2), 0), false);
+  // In parts, so that no rule sees which port it opens
+  const part = (data, from, to, field) => { const one = Buffer.concat([data.subarray(0, 20), data.subarray(20 + from, 20 + to)]); one.writeUInt16BE(one.length, 2); one.writeUInt16BE(field, 6); return one; };
+  const whole = Buffer.concat([tcp(A, B, 4000, 22), Buffer.alloc(40)]);
+  whole.writeUInt16BE(whole.length, 2);
+  for (const [from, to, field] of [[0, 8, 0x2000], [0, 16, 0x2000], [8, 60, 1], [16, 60, 2]]) assert.equal(passes(new Line({ loss: "0%" }), part(whole, from, to, field), 0), false, `${from}`);
+  assert.equal(passes(web, part(whole, 0, 24, 0x2000), 0), false, "the port is closed");
+  assert.equal(passes(web, part(whole, 24, 60, 3), 0), true);
   const slow = new Line({ network: "60ms", rate: "8kbit" }), begin = performance.now(), times = [];
   for (let i = 0; i < 3; i++) slow.send(tcp(A, B, 1, 2), 0, () => times.push(performance.now() - begin));
   await sleep(250);

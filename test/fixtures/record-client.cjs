@@ -20,7 +20,7 @@ tls.connect = (options, ...rest) => connectTls({ ca: real.ca, ...options }, ...r
 
 const answer = (req, res) => {
   let body = "";
-  req.on("data", data => { body += data; }).on("end", () => { res.statusCode = req.method === "POST" ? 201 : 200; res.end(req.method === "POST" ? `POST ${body}` : `GET ${req.url} ${req.headers["accept-encoding"] === undefined && req.headers["x-asked"] ? "identity" : "none"}`); });
+  req.on("data", data => { body += data; }).on("end", () => { res.statusCode = req.method === "POST" ? 201 : 200; res.end(/POST|DELETE/.test(req.method) ? `${req.method} ${body}` : `GET ${req.url} ${req.headers["accept-encoding"] === undefined && req.headers["x-asked"] ? "identity" : "none"}`); });
 };
 const get = (host, address, path, { secure, method, body, trust, headers } = {}) => new Promise(resolve => {
   const req = (secure ? https : http).request({ agent: false, host: address, port: secure ? 443 : 80, servername: host, ca: trust, method, path, headers: { Host: host, ...headers } }, res => {
@@ -43,6 +43,7 @@ const listen = (server, address) => new Promise(resolve => server.listen(0, "127
   const asked = { headers: { "Accept-Encoding": "gzip", "X-Asked": "1" } }, results = {};
   results.http = await get("wanted.example", "203.0.113.1", "/a", asked);
   results.post = await get("wanted.example", "203.0.113.1", "/up", { method: "POST", body: "body" });
+  results.chunked = await get("wanted.example", "203.0.113.1", "/gone", { method: "DELETE", body: "these", headers: { "Transfer-Encoding": "chunked" } });
   results.secure = await get("wanted.example", "203.0.113.2", "/s", { ...asked, secure: true, trust: ca });
   results.unwanted = await get("other.example", "203.0.113.1", "/other");
   results.unwantedTls = await get("other.example", "203.0.113.2", "/t", { secure: true, trust: real.ca });

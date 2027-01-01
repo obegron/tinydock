@@ -75,6 +75,12 @@ test("a damaged file is fetched again, and without a kept image the problem is r
   assert.equal(text(await resolve()), "first");
 });
 
+test("an image of a digest is that image", async t => {
+  const { hub, store, resolve } = setup(t), [{ digest }] = JSON.parse(store.get(hub.tag)).manifests;
+  store.set(digest, Buffer.from(JSON.stringify({ ...JSON.parse(store.get(digest)), layers: ["other"] })));
+  await assert.rejects(resolve(), /something else/);
+});
+
 test("only manifests that nobody has used for long are removed", async t => {
   const { cacheDir, resolve } = setup(t);
   await removeOldManifests(cacheDir);

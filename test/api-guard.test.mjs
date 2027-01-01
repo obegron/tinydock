@@ -25,7 +25,7 @@ test("an API that is open to other computers answers to their name for it", () =
   assert.equal(openWarning("127.0.0.1"), undefined);
 });
 
-test("the check covers raw streams, and leaves the containers' own way open", async t => {
+test("the check covers raw streams, and lets containers use any name", async t => {
   const server = http.createServer((req, res) => res.end("ok"));
   server.on("upgrade", (req, socket) => socket.end("HTTP/1.1 101 OK\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"));
   guard(server, "127.0.0.1").listen(0, "127.0.0.1");
@@ -42,4 +42,5 @@ test("the check covers raw streams, and leaves the containers' own way open", as
   assert.equal(await status(own, upgrade), 101);
   assert.equal(await status(own, { ...upgrade, Origin: "http://evil.example" }), 403);
   assert.equal(await status(gate.address().port, { Host: "docker" }), 200);
+  assert.equal(await status(gate.address().port, { Host: "docker", Origin: "http://evil.example" }), 403);
 });

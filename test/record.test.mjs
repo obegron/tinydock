@@ -60,8 +60,8 @@ test("requests go to the real host and back, and only wanted ones are kept", { t
     child.on("message", ({ type, answer, results }) => { if (type === "recorded") answers.push(answer); if (results) resolve(results); });
     child.on("exit", code => reject(new Error(`ended with ${code}`)));
   });
-  assert.deepEqual(results, { http: "200 GET /a identity", post: "201 POST body", secure: "200 GET /s identity", unwanted: "200 GET /other none", unwantedTls: "200 GET /t none", raw: "hello from the server", echo: "you said hi", socket: "101 ping", down: "502", after: "200 GET /late none" });
+  assert.deepEqual(results, { http: "200 GET /a identity", post: "201 POST body", chunked: "200 DELETE these", secure: "200 GET /s identity", unwanted: "200 GET /other none", unwantedTls: "200 GET /t none", raw: "hello from the server", echo: "you said hi", socket: "101 ping", down: "502", after: "200 GET /late none" });
   assert.deepEqual(answers.map(({ method, secure, host, path, status, problem }) => `${method} ${secure ? "https" : "http"} ${host}${path} ${status ?? problem.split(":")[0]}`),
-    ["GET http wanted.example/a 200", "POST http wanted.example/up 201", "GET https wanted.example/s 200", "GET http wanted.example/down cannot be reached"]);
+    ["GET http wanted.example/a 200", "POST http wanted.example/up 201", "DELETE http wanted.example/gone 200", "GET https wanted.example/s 200", "GET http wanted.example/down cannot be reached"]);
   assert.equal(Buffer.from(answers[1].body, "base64").toString(), "POST body");
 });

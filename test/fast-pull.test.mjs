@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fetchLayer, removeOldImages, removeOldLayers, retry } from "../lib/fast-pull.mjs";
+import { fastPull, fetchLayer, removeOldImages, removeOldLayers, retry } from "../lib/fast-pull.mjs";
 
 test("a download survives short network problems, but not a permanent one", async () => {
   let calls = 0;
@@ -18,6 +18,10 @@ test("a download survives short network problems, but not a permanent one", asyn
   const cancel = new AbortController();
   setTimeout(() => cancel.abort(), 20);
   await assert.rejects(retry(async () => { throw new Error("down"); }, cancel.signal, 60000), { name: "AbortError" });
+});
+
+test("a name with a tag and a digest means the digest", async () => {
+  for (const [name, tag] of [[`app:1@sha256:${"0".repeat(64)}`], ["app", `sha256:${"0".repeat(64)}`]]) await assert.rejects(fastPull({ fromImage: name, tag, emit() {} }), /by digest/);
 });
 
 test("a pull removes what a killed one has left behind, and nothing else", async t => {

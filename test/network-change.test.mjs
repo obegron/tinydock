@@ -18,7 +18,7 @@ test("the network rules change while the relay runs, and what they do not allow 
   const actions = relay.actions(vm);
   try {
     await say("learn");
-    assert.equal(await ask(), "111111", "no limits");
+    assert.equal(await ask(), "111011", "no limits, but the programs on this computer have their servers for themselves");
     await say("open");
     assert.throws(() => actions.sink({}), /no fake internet/);
 
@@ -53,6 +53,7 @@ test("the network rules change while the relay runs, and what they do not allow 
     await actions.network({ rules: "none" });
     assert.equal(await ask(), "000000");
     assert.equal((await actions.network({ clear: "1" })).network, null);
-    assert.equal(await ask(), "111111");
+    assert.equal(await ask(), "111011");
+    assert.deepEqual((await say("udp", "udp")).udp, ["before"], "a program that had sent before the sink came");
   } finally { relay.child.kill(); fs.rmSync(folder, { recursive: true }); }
 });
