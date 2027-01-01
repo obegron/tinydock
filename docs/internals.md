@@ -186,6 +186,14 @@ third-party sources (Linux, Alpine package versions in `packages.txt`).
 
 ## Tests
 
+`npm run check` runs everything that needs nothing but this computer: the unit
+tests, the fuzzer, and the checks with real VMs, snapshots, Testcontainers, a
+cluster and Kubernetes, several at a time. Run it before a release. It takes 3
+to 5 minutes, and the first time 3 to 10 more, for a Kubernetes cluster that it
+keeps in `~/.cache/tinydock/check`. With `-- --host-docker`, it also starts a
+registry and S3 servers in this computer's own Docker. `npm run check -- smoke`
+runs only one.
+
 Run `npm test` for the disk, worker and snapshot tests. After building the image,
 run `npm run smoke` to boot Docker, check its API, reboot into Alpine, and
 verify disk persistence and locking. To test a different image, use
