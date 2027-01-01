@@ -2,7 +2,7 @@
 // It needs the docker or kubectl command, and pulls small images. The first start of Kubernetes
 // takes minutes, so that cluster stays in ~/.cache/tinydock/check, asleep, for the next time.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -36,6 +36,23 @@ const checks = {
     docker("rm", "-f", short);
     assert.deepEqual(docker("ps", "--format", "{{.Names}}", "--filter", "name=first", "--filter", "name=second").split("\n").sort(), ["first", "second"]);
     assert.match(run("docker", "rename", "first", "second").all, /already in use/);
+    // At the same moment: one volume for both, and one container for a name
+    const together = (...lists) => Promise.all(lists.map(args => new Promise(resolve => execFile("docker", args, { env, timeout: 180000 }, error => resolve(!error)))));
+    const user = one => ["run", "-d", "--name", one, "-v", "both:/d", "alpine", "sleep", "9999"];
+    assert.deepEqual(await together(user("left"), user("right")), [true, true]);
+    docker("exec", "left", "sh", "-c", "echo one >/d/file");
+    assert.equal(docker("exec", "right", "cat", "/d/file"), "one");
+    assert.equal(docker("volume", "ls", "-q", "--filter", "name=both"), "both");
+    assert.deepEqual((await together(user("same"), user("same"))).sort(), [false, true]);
+    docker("rm", "-f", "left", "right", "same");
+    // The name of a container on a VM that is paused, and the beginning of an ID on VM 1
+    const on = JSON.parse(await page(`http://127.0.0.1:${port}/containers/json`)), of = number => on.find(({ VM, Names }) => VM === number && /^\/(first|second)$/.test(Names[0]));
+    const name2 = of(2).Names[0].slice(1), beginning = of(1).Id.slice(0, 5);
+    docker("rename", name2, beginning);
+    tinydock("pause", `${name}/2`);
+    try { assert.match(run("docker", "rm", "-f", beginning).all, /VM 2, which is paused/); } finally { tinydock("resume", `${name}/2`); }
+    docker("rename", beginning, name2);
+    assert.match(docker("system", "df", "--format", "{{.Type}} {{.TotalCount}}"), /Containers [4-9]/);
     docker("volume", "create", "data");
     docker("run", "--rm", "-v", "data:/d", "alpine", "sh", "-c", "echo kept >/d/file");
     return async () => {

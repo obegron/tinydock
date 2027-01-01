@@ -22,9 +22,16 @@ async function fakeDocker(t, number, containers = []) {
     if (target === "POST /containers/create") {
       const name = new URL(req.url, "http://x").searchParams.get("name"), Id = `${number}-${name}`;
       created.push({ name, ...JSON.parse(text) });
+      // Docker makes the volumes, and takes its time.
+      await new Promise(resolve => setTimeout(resolve, 30));
+      for (const bind of created.at(-1).HostConfig?.Binds ?? []) {
+        const [Name] = bind.split(":");
+        if (!Name.startsWith("/") && !volumes.has(Name)) volumes.set(Name, { Name, Driver: "local" });
+      }
       containers.push({ Id, Names: ["/" + name], Created: containers.length, HostConfig: created.at(-1).HostConfig });
       return reply(201, { Id });
     }
+    if (target === "GET /system/df") return reply(200, { LayersSize: 10 * number, Images: [{ Id: "app" }], Volumes: [...volumes.values()], BuildCache: null, ImageUsage: { TotalCount: 1, Items: number === 1 ? null : [{ Id: "app" }] } });
     const [, kind, id, action] = pathname.split("/");
     if (kind === "commit") return reply(201, { Id: `from ${number}` });
     if (kind === "containers") {
@@ -322,4 +329,52 @@ test("names on a paused VM are not free, and one that is lost can still be taken
   await proxy.removeNode(nodes[1], { keep: true });
   assert.match((await create("db")).json.message, /VM 2, which is shut down/);
   assert.equal((await docker("GET", "/containers/json")).status, 200);
+});
+
+test("containers that are created at the same moment share a new volume, and no name", async t => {
+  const { vms, docker, create } = await cluster(t);
+  // Different numbers of containers, so that the next ones would go to different VMs.
+  const made = await Promise.all([create("a", { HostConfig: { Binds: ["data:/data"] } }), create("b", { HostConfig: { Binds: ["data:/data"] } }), create("c"), create("d"),
+    docker("POST", "/volumes/create", { Name: "data" })]);
+  assert.deepEqual(made.map(({ status }) => status), [201, 201, 201, 201, 201]);
+  assert.equal(vms.filter(({ volumes }) => volumes.has("data")).length, 1);
+  assert.equal((await docker("GET", "/volumes")).json.Volumes.length, 1);
+  const [a, b] = ["a", "b"].map(one => vms.findIndex(({ created }) => created.some(({ name }) => name === one)));
+  assert.equal(a, b);
+
+  const same = await Promise.all([create("x"), create("/x"), create("y")]);
+  assert.deepEqual(same.map(({ status }) => status).sort(), [201, 201, 409]);
+  assert.match(same.find(({ status }) => status === 409).json.message, /"\/x" is already in use/);
+  const renamed = await Promise.all([docker("POST", "/containers/c/rename?name=z"), docker("POST", "/containers/d/rename?name=z"), create("z")]);
+  assert.equal(renamed.filter(({ status }) => status === 409).length, 2, JSON.stringify(renamed));
+  // The names are free again.
+  await docker("DELETE", "/containers/x");
+  assert.equal((await create("x")).status, 201);
+});
+
+test("the disk use and the images of all VMs", async t => {
+  const { vms, docker } = await cluster(t);
+  vms[1].volumes.set("data", { Name: "data", Labels: { "tinydock.unplaced": "1" } });
+  const { json } = await docker("GET", "/system/df");
+  assert.deepEqual([json.LayersSize, json.Images.length, json.Volumes.length, json.BuildCache, json.ImageUsage], [30, 2, 1, null, { TotalCount: 2, Items: [{ Id: "app" }] }]);
+  vms[1].images.add("app:two"); vms[1].ids["app:two"] = "app";
+  const images = (await docker("GET", "/images/json")).json;
+  assert.deepEqual(images.map(({ Id, RepoTags }) => [Id, RepoTags]), [["app", ["app", "app:two"]]]);
+});
+
+test("a name on a paused VM is not the beginning of an ID elsewhere", async t => {
+  const one = (Id, name) => ({ Id, Names: ["/" + name], Created: 1 }), saved = [[one("c7090ab", "web")], [one("fe2", "c7090")]];
+  const vms = [await fakeDocker(t, 1, saved[0]), await fakeDocker(t, 2, saved[1])];
+  const nodes = vms.map(({ port }) => ({ port, vm: { paused: false, run: async () => ({ output: "" }) } })), proxy = await startClusterProxy({ nodes });
+  t.after(() => { proxy.closeAllConnections(); proxy.close(); });
+  const docker = dockerClient(proxy.address().port);
+  await proxy.remember([nodes[1]]);
+  nodes[1].vm.paused = true;
+  const refused = await docker("DELETE", "/containers/c7090");
+  assert.match(refused.json.message, /VM 2, which is paused/);
+  assert.equal(saved[0].length, 1);
+  assert.equal((await docker("DELETE", "/containers/web")).status, 204);
+  nodes[1].vm.paused = false;
+  assert.equal((await docker("DELETE", "/containers/c7090")).status, 204);
+  assert.deepEqual(saved, [[], []]);
 });
