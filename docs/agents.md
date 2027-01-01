@@ -512,6 +512,9 @@ tinydock exec "strace -f -e trace=execve,connect sh /root/install.sh"
 `tinydock share .` shows a folder of your computer to a machine that runs, at `/mnt/host`. `docker run -v` and Compose
 then find it under the same path as on your computer. `tinydock share --off` takes it away.
 
+A file that the VM has just read and you then change on your computer can show its old text in the VM for up to a second.
+So after an edit, wait a second before you run what depends on it, or copy the file with `tinydock exec` instead.
+
 ## Move the clock
 
 ```sh
