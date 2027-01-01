@@ -36,7 +36,8 @@ try {
   const { version } = JSON.parse(fs.readFileSync(path.join(pkg, "package.json")));
   const bundle = "tinydock-dist-" + IMAGE.version + ".tar.zst";
   const files = new Map();
-  for (const file of [bundle, bundle + ".sha256"]) {
+  // A release that uses the image of an older one knows its checksum.
+  for (const file of IMAGE.sha256 ? [bundle] : [bundle, bundle + ".sha256"]) {
     files.set(RELEASE_URL + "/v" + IMAGE.version + "/" + file, path.join(out, file));
   }
   // Seed only the isolated emulator cache from the build step.

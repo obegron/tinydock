@@ -63,3 +63,24 @@ jobs:
         run: bash tools/garage-test.sh
       - name: Test signed S3 transfers against RustFS
         run: bash tools/rustfs-test.sh
+
+  # What release.yml asks of the package before it releases, so that it does not fail only there.
+  release:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - run: npm ci
+      - name: Check the package with the published VM image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image=$(node --input-type=module -e 'import { IMAGE } from "./lib/dist.mjs"; console.log(IMAGE.version)')
+          if [ "$image" = "$(node -p 'require("./package.json").version')" ]; then echo "the release builds its own image"; exit; fi
+          gh release download "v$image" -D out
+          node --input-type=module -e 'import { resolveBochs } from "./lib/dist.mjs"; await resolveBochs({ say: console.log })'
+          npm run smoke:release
