@@ -53,6 +53,19 @@ const checks = {
     try { assert.match(run("docker", "rm", "-f", beginning).all, /VM 2, which is paused/); } finally { tinydock("resume", `${name}/2`); }
     docker("rename", beginning, name2);
     assert.match(docker("system", "df", "--format", "{{.Type}} {{.TotalCount}}"), /Containers [4-9]/);
+    // Its first container must be on VM 1, where the volume is already. Later ones find what it has written.
+    docker("volume", "create", "stays");
+    docker("run", "--rm", "-v", "stays:/d", "--volumes-from", of(1).Id, "alpine", "sh", "-c", "echo here >/d/file");
+    for (let i = 0; i < 2; i++) assert.equal(docker("run", "--rm", "-v", "stays:/d", "alpine", "cat", "/d/file"), "here");
+    docker("volume", "rm", "stays");
+    // Both disks go back together.
+    const marker = text => [1, 2].map(n => tinydock("exec", "--vm", `${name}/${n}`, text ? `echo ${text} >/mnt/data/marker; sync` : "cat /mnt/data/marker").trim());
+    marker("before");
+    tinydock("checkpoint", "--vm", name);
+    marker("after");
+    tinydock("reset", "--vm", name);
+    assert.deepEqual(marker(), ["before", "before"]);
+    assert.deepEqual(fs.readdirSync(disk).filter(file => /reset/.test(file)), []);
     docker("volume", "create", "data");
     docker("run", "--rm", "-v", "data:/d", "alpine", "sh", "-c", "echo kept >/d/file");
     return async () => {
