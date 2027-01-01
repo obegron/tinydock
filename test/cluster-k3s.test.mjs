@@ -236,3 +236,15 @@ test("images for pods go to every node, and a wrong name to none", async () => {
   assert.equal(ran.length, 0);
   await assert.rejects(pullForPods(members, ["missing:1"]), { message: /^VM [13] cannot get missing:1: docker\.io\/library\/missing:1: not found$/ });
 });
+
+test("while the server is away, one question is asked for all lists", { timeout: 20000 }, async t => {
+  const asked = [], kube = new Kubernetes({ relay: {} });
+  t.after(() => { kube.stopped = true; kube.retry.abort(); });
+  let up = false;
+  kube.request = async (method, url) => { asked.push(url); if (!up) throw new Error("refused"); return { statusCode: 200, resume() {} }; };
+  const all = Promise.all(Array.from({ length: 8 }, () => kube.answers()));
+  while (!asked.length) await new Promise(resolve => setTimeout(resolve, 50));
+  up = true;
+  await all;
+  assert.deepEqual(asked, ["/readyz", "/readyz"]);
+});
