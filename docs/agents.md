@@ -371,6 +371,9 @@ That is for single commands: there is no shell or terminal, the output comes at 
 end (up to 256 KiB). A command never runs twice. The one that closed the way has run, but what it said may be lost, with
 exit code 125. In VM 2 of a cluster, the address ends in 16. `tinydock reset` works in any case.
 
+A script that wants to know whether the network lets it in can say `tinydock exec --no-console COMMAND`: then the command
+does not run, and the exit code is 125.
+
 Published ports of containers do not pass `INPUT`: put rules for them into `DOCKER-USER`.
 
 For visitors with other addresses, make a small internet in the VM: a network namespace, with a cable to it.

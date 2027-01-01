@@ -182,13 +182,13 @@ done`);
   // The launcher's end of the connection is open, as with the relay, and nothing passes.
   const deaf = net.createServer(socket => { socket.on("error", () => {}).resume(); });
   t.after(() => deaf.close());
-  const open = async ({ through } = {}) => {
+  const open = async ({ through, console } = {}) => {
     if (!deaf.listening) await once(deaf.listen(0, "127.0.0.1"), "listening");
     const token = Math.random().toString(16).slice(2).padEnd(48, "0"), port = Number(execFileSync(tdio, ["exec", token], { encoding: "utf8", argv0: "tdio" }));
     const socket = net.connect(through ? port : deaf.address().port, "127.0.0.1");
     await once(socket, "connect");
     socket.write(token);
-    return Object.assign(new Session({ run, lockedOut: false }, socket, { ip: "10.0.2.16", port, token }, 100), { port, token });
+    return Object.assign(new Session({ run, lockedOut: false }, socket, { ip: "10.0.2.16", port, token, console }, 100), { port, token });
   };
   return Object.assign(state, { run, open });
 }
@@ -217,7 +217,7 @@ test("without a network, a command goes over the console", guest, async t => {
   const vm = closedVM(t);
   const { code, output, errors } = await over(await vm.open(), ["sh", "-c", "pwd; printf '%s|' \"$@\"; echo wrong >&2; exit 7", "sh", "it's", "", "ä b"], { });
   assert.deepEqual([code, output], [7, "/\nit's||ä b|"]);
-  assert.match(errors, /eth0 no longer has the address 10\.0\.2\.16[^]*over the VM's console instead[^]*wrong\n$/);
+  assert.match(errors, /eth0 no longer has the address 10\.0\.2\.16[^]*over the VM's console instead[^]*\nTo repair it:\n {2}tinydock exec "ip link set eth0 up[^]*wrong\n$/);
   const from = new PassThrough(), input = Buffer.from([...Array(70000).keys()].map(i => i % 256));
   from.end(input);
   assert.equal((await over(await vm.open(), ["sh", "-c", "md5sum | cut -c1-32"], { input: from })).output.trim(), createHash("md5").update(input).digest("hex"));
@@ -228,6 +228,18 @@ test("without a network, a command goes over the console", guest, async t => {
     assert.match(output + errors, reason);
     assert.match(output, /here\r\n/);
   }
+});
+
+test("without a network, a command can fail instead of going over the console", guest, async t => {
+  const vm = closedVM(t), file = path.join(dir, "never");
+  const { code, output, errors } = await over(await vm.open({ console: false }), ["sh", "-c", `echo x > ${file}`]);
+  assert.deepEqual([code, output], [125, ""]);
+  assert.match(errors, /no longer has the address 10\.0\.2\.16\. The command has not begun\.\nTo repair it:/);
+  assert.doesNotMatch(errors, /console/);
+  await sleep(100);
+  assert.equal(fs.existsSync(file), false);
+  // One that gets through is not affected.
+  assert.deepEqual(await over(await vm.open({ through: true, console: false }), ["echo", "fine"]), { code: 0, output: "fine\n", errors: "" });
 });
 
 test("a command that has begun does not begin again over the console", guest, async t => {
