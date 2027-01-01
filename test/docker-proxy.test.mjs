@@ -37,6 +37,18 @@ test("a VM connection that breaks after the headers ends the client's response",
   assert.notEqual(outcome, "end");
 });
 
+// Root in the VM can answer in place of Docker.
+test("an answer that Node would not write does not end tinydock", { timeout: 15000 }, async t => {
+  for (const [line, status] of [["200 a\x01b", 200], ["099 low", 502], ["200 \xff", 200]]) {
+    const upstream = net.createServer(socket => socket.on("error", () => {}).once("data", () => socket.end(Buffer.from(`HTTP/1.1 ${line}\r\nContent-Length: 2\r\n\r\nok`, "latin1")))).listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    const proxy = await startDockerProxy({ listenPort: 0, listenHost: "127.0.0.1", upstreamPort: upstream.address().port, fastPullEnabled: false });
+    t.after(() => { proxy.close(); proxy.closeAllConnections(); upstream.close(); });
+    const answer = await fetch(`http://127.0.0.1:${proxy.address().port}/info`);
+    assert.deepEqual([answer.status, await answer.text()], [status, "ok"]);
+  }
+});
+
 async function proxyTo(t, handler, options = {}) {
   const upstream = http.createServer(handler);
   upstream.listen(0, "127.0.0.1");

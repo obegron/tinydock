@@ -29,7 +29,7 @@ describe("one VM per test", { concurrency: true }, () => {
     }
     assert.equal(reply, name + "\n");
     await assert.rejects(vm.endpoint("web", 81), /does not publish port 81/);
-    await assert.rejects(vm.endpoint("other", 80), /No container named other/);
+    await assert.rejects(vm.endpoint("other", 80), /there is no container other/);
   });
 });
 
@@ -49,7 +49,7 @@ test("a fixture is built once, and again after a change", async t => {
   assert.equal(builds, 1);
   assert.equal(await read("echo two >/tmp/word"), "two");
   assert.equal(builds, 2);
-  assert.equal(fs.readdirSync(dir).filter(name => /^[a-f0-9]{16}$/.test(name)).length, 1);
+  assert.equal(fs.readdirSync(dir).filter(name => /^[a-f0-9]{16}$/.test(name)).length, 2, "another process could still use the first one");
   await assert.rejects(read("exit 3"), { exitCode: 3 });
   assert.equal(await read("echo two >/tmp/word"), "two");
 });

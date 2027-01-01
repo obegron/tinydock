@@ -141,6 +141,7 @@ test("Docker unpacks what an image cannot hold", async t => {
   for (const [reason, parts] of Object.entries({
     "a link to a file of another layer": [header("a", { type: "1", link: "missing" })],
     "a path outside the layer": [file("../a", "1")],
+    "a root that is not a folder": [file("a", "1"), header("./", { type: "1", link: "a" })],
     "a path through something that is not a folder": [header("a", { type: "2", link: "b" }), file("a/c", "1")],
     "the same name twice": [file("a/b", "1"), header("a")],
     "files of aufs": [header(".wh..wh.plnk")],

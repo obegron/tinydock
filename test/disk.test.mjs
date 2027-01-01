@@ -54,7 +54,7 @@ test("only a newly created file can be formatted", (t) => {
   assert.throws(() => prepareDisk(file, "20G"), /ext4/);
 });
 
-test("a new disk that was never formatted is not in the way later", (t) => {
+test("a new disk that was never formatted is not in the way later", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-disk-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "new.img"), disk = prepareDisk(file, "8M");
@@ -69,11 +69,32 @@ test("a new disk that was never formatted is not in the way later", (t) => {
   const other = path.join(dir, "other.img");
   fs.writeFileSync(other, Buffer.alloc(2 << 20));
   assert.throws(() => prepareDisk(other, "8M"), /not a recognized ext4 image/);
-  fs.closeSync(disk.fd);
+  const lock = await lockDisk(disk);
   dropUnused({ ...disk, used: true });
   assert.ok(fs.existsSync(file));
   dropUnused(disk);
   assert.equal(fs.existsSync(file), false);
+  fs.closeSync(disk.fd);
+  lock.close();
+});
+
+test("a second start leaves the new disk of the first alone", { skip: process.platform === "win32" }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-disk-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "new.img"), first = prepareDisk(file, "8M"), lock = await lockDisk(first);
+  const second = prepareDisk(file, "8M"), third = prepareDisk(file, "8M");
+  t.after(() => [first, second, third].forEach(({ fd }) => fs.closeSync(fd)));
+  await assert.rejects(lockDisk(second), { code: "EBUSY" });
+  dropUnused(second);
+  assert.ok(fs.existsSync(file));
+  // The first one formats it and ends. Who saw it empty before must not format it again.
+  fs.writeSync(first.fd, Buffer.from([1]), 0, 1, 1024);
+  lock.close();
+  const now = await lockDisk(third);
+  t.after(() => now.close());
+  assert.equal(third.fresh, false);
+  dropUnused(third);
+  assert.ok(fs.existsSync(file));
 });
 
 test("rejects unrelated files and directories without changing them", (t) => {

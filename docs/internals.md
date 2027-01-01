@@ -191,6 +191,11 @@ run `npm run smoke` to boot Docker, check its API, reboot into Alpine, and
 verify disk persistence and locking. To test a different image, use
 `npm run smoke -- /path/to/dist`. The test uses a temporary disk.
 
+`node tools/fuzz.mjs` feeds random and broken input to what reads from a VM, a
+registry or a web page, for 50 seconds. It prints the seed of a failure, which
+repeats it. With `bwrap` on Linux it cannot change files or reach the internet;
+without it, the shared folder is left out.
+
 After `./build.sh` and `./build.sh bundle`, run `npm run smoke:release`
 to check the release locally. It unpacks the npm tarball outside the
 checkout, reuses installed dependencies, copies the installed Bochs build

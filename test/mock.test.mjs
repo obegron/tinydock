@@ -52,7 +52,7 @@ test("mistakes in the file are said with their address", () => {
   assert.throws(() => read("{"), /is not valid JSON/);
   assert.throws(() => read([]), /must be an object/);
   for (const [value, message] of [[{ stauts: 1 }, /"a\.example" has stauts, which is none of .*Did you mean status/], [{ status: 99 }, /200 to 599/], [{ json: 1, text: "" }, /only one of/], [{ delay: "soon" }, /500ms/], [{ fail: "x" }, /"reset"/],
-    [{ headers: { "a b": "1" } }, /header a b/], [{ file: "none.json" }, /cannot read none\.json: ENOENT/], [[], /has no answer/], [5, /needs an answer/], [{ match: "" }, /text in the request/], [{ same: "a b" }, /name of a header/]]) assert.throws(() => read({ "a.example": value }), message);
+    [{ headers: { "a b": "1" } }, /header a b/], [{ file: "none.json" }, /cannot read none\.json: ENOENT/], [[], /has no answer/], [5, /needs an answer/], [{ match: "" }, /text in the request/], [{ same: "a b" }, /name of a header/], [{ delay: { toString: null } }, /needs a delay/]]) assert.throws(() => read({ "a.example": value }), message);
   assert.throws(() => read({ "get a b c": {} }), /is not an address/);
   assert.throws(() => readMocks(path.join(folder, "gone.json")), /cannot read .*ENOENT/);
   assert.equal(mocksText(read({ "a.example": [{ status: 500 }, { delay: "2s" }, { fail: "hang" }] })), "a.example  500, then after 2 s 200, then no answer");

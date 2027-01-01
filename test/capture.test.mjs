@@ -21,6 +21,16 @@ function frame({ from = "10.0.2.15", to = "93.184.216.34", source = 40000, port 
 const label = name => Buffer.concat([...name.split(".").map(part => Buffer.concat([Buffer.from([part.length]), Buffer.from(part)])), Buffer.from([0])]);
 const answer = (name, address) => Buffer.concat([Buffer.from([0, 1, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]), label(name), Buffer.from([0, 1, 0, 1, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]), ip(address)]);
 
+test("what a server sends cannot control the terminal, and may be cut off", () => {
+  const decode = decoder(), text = packetText(decode({ time: 0, data: frame({ data: "HTTP/1.1 200 \x1b]0;title\x07\x9b31m\r\n\r\n" }) }));
+  assert.match(text, /HTTP\/1\.1 200 \.\]0;title/);
+  assert.doesNotMatch(text, /[\x00-\x1f\x7f-\x9f]/);
+  const cut = decode({ time: 0, data: frame({ udp: true, port: 53, data: answer("a.example", "1.2.3.4").subarray(0, 20) }) });
+  assert.equal(cut.info, "cut off");
+  assert.equal(typeof payloadText(cut), "string");
+  assert.equal(JSON.parse(packetJson(cut, true)).data.length, 20);
+});
+
 test("a file of packets survives being cut into pieces", () => {
   const packets = [{ time: 1766750000123.456, data: frame({}) }, { time: 1766750001000, data: frame({ data: "hello" }) }], seen = [];
   const file = Buffer.concat([pcapHeader(), ...packets.map(pcapRecord)]), read = pcapReader(packet => seen.push(packet));
