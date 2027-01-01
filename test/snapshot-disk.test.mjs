@@ -74,7 +74,8 @@ test("a damaged disk is reported for the damaged block only", async t => {
   assert.throws(() => openSavedDisk(saved, disk), /checksums/);
 });
 
-test("a disk that was replaced meanwhile is not saved", async t => {
+// Windows does not let anybody replace an open file.
+test("a disk that was replaced meanwhile is not saved", { skip: process.platform === "win32" }, async t => {
   const { source, saved } = await fixture(t), fd = fs.openSync(source, "r+"), dir = path.join(saved, "again");
   t.after(() => fs.closeSync(fd));
   fs.mkdirSync(dir);
