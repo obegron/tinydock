@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -132,4 +133,34 @@ test("diskless guests omit the block device", async (t) => {
     ${hello}
   `);
   await vm.ready;
+});
+
+// Any program of root in the VM can send such a request through /.fscmd.
+test("the VM cannot ask this computer for other addresses", async t => {
+  const asked = [], server = http.createServer((req, res) => { asked.push(req.url); res.end("secret"); });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const vm = startWorker(t, `const { parentPort } = require("node:worker_threads"), x = new XMLHttpRequest();
+    x.open("GET", "http://127.0.0.1:${server.address().port}/");
+    x.onload = x.onerror = () => parentPort.postMessage({ type: "agent-hello", info: { status: x.status, size: x.response.byteLength } });
+    x.send(null);`), said = [];
+  vm.on("log", text => said.push(text));
+  assert.deepEqual(await vm.ready, { status: 403, size: 0 });
+  assert.deepEqual(asked, []);
+  assert.match(said.join("\n"), /refused a request of the VM to http:\/\/127\.0\.0\.1/);
+});
+
+// A new disk would be formatted again, with all that is on it by then.
+test("a VM that restarts itself ends, before it reads its kernel again", async t => {
+  const vm = startWorker(t, hello + `
+    const first = Module.tdKernel;
+    require("node:worker_threads").parentPort.once("message", () => {
+      require("node:worker_threads").parentPort.postMessage({ type: "console", data: Buffer.from(String(!!first) + String(Module.tdKernel)) });
+    });`);
+  await vm.ready;
+  const halt = once(vm, "halt"), seen = once(vm, "console");
+  await assert.rejects(vm.run("reboot -f"), /restarted itself/);
+  await halt;
+  assert.equal(String((await seen)[0]), "trueundefined");
+  await assert.rejects(vm.run("more"), /restarted itself/);
 });

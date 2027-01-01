@@ -38,7 +38,7 @@ So it is also the place for what a container cannot do or should not: an install
 firewall rules, a full disk, little memory, or a kernel setting that may not start.
 
 **It does not start like a server.** Its first program is a small script of tinydock, not OpenRC or systemd. It ignores
-`/etc/fstab` and services, and `reboot` does nothing: use `tinydock stop` and a new start. Without `--disk`,
+`/etc/fstab` and services, and `reboot` does nothing (`reboot -f` ends the VM, like a power cut): use `tinydock stop` and a new start. Without `--disk`,
 `/` is not an ordinary file system either. For tests of locks or `fsync`, use `--disk FILE` and a folder in `/mnt/data`, which is ext4.
 To try how a certain distribution boots, with its own kernel or disk image, a full VM such as QEMU is the better tool.
 For services of systemd, see [below](#services-with-systemd).

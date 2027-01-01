@@ -62,6 +62,34 @@ test("large input and output pass through whole", guest, async () => {
   assert.equal((await exec(["true"], { input: unread })).code, 0);
 });
 
+test("a slow reader gets the whole output, although the connection has ended", guest, async () => {
+  for (let i = 0; i < 5; i++) {
+    const socket = await openSession(vm, relay, "ip"), output = new PassThrough({ highWaterMark: 1000 }), errors = new PassThrough();
+    let size = 0;
+    const done = (async () => { for await (const chunk of output) { size += chunk.length; await sleep(15); } })();
+    assert.equal(await runSession(socket, { args: ["head", "-c", "1000000", "/dev/zero"], output, errors, tty: false }), 0);
+    output.end();
+    await done;
+    assert.equal(size, 1000000);
+  }
+});
+
+test("a command line that the VM would cut off is refused", guest, async () => {
+  const many = Array.from({ length: 1000 }, (_, i) => String(i));
+  assert.equal((await exec(["sh", "-c", "echo $#", ...many.slice(4)])).output, "995\n");
+  await assert.rejects(exec(["echo", ...many]), /1000 arguments/);
+});
+
+test("tinydock waits for the reader of its output before it ends", async () => {
+  const cli = JSON.stringify(new URL("../lib/cli.mjs", import.meta.url).href);
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `import { exit } from ${cli}; process.stdout.write("x".repeat(3000000)); await exit(3);`], { stdio: ["ignore", "pipe", "inherit"] });
+  await sleep(300);
+  let size = 0;
+  child.stdout.on("data", data => { size += data.length; });
+  assert.deepEqual(await once(child, "close"), [3, null]);
+  assert.equal(size, 3000000);
+});
+
 test("a terminal has a size, line editing and Ctrl-C", guest, async () => {
   let step = 0;
   const { output, code } = await exec(["sh"], { tty: true, act(text, socket, from) {
@@ -171,6 +199,19 @@ async function over(session, args, { input, tty = false, act } = {}) {
   const code = await runSession(session, { args, cwd: "/", input: tty ? Object.assign(new PassThrough(), { setRawMode() {} }) : input, output, errors, tty, term: "xterm" });
   return { code, output: text[0], errors: text[1] };
 }
+
+test("the name of one that crashed is free, also when its process number lives on", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-reg-")), file = path.join(dir, "db.json");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const info = () => ({ vms: [] }), socket = process.platform === "win32" ? "\\\\.\\pipe\\tinydock-nobody" : path.join(dir, "nobody.sock");
+  fs.writeFileSync(file, JSON.stringify({ name: "db", pid: process.pid, socket }));
+  const entry = await register({ name: "db", info, dir });
+  await assert.rejects(register({ name: "db", info, dir }), /already running/);
+  entry.close();
+  fs.writeFileSync(file, JSON.stringify({ name: "db", pid: process.pid, socket }));
+  assert.deepEqual(await running(dir), []);
+  assert.equal(fs.existsSync(file), false);
+});
 
 test("without a network, a command goes over the console", guest, async t => {
   const vm = closedVM(t);

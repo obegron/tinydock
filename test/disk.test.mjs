@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { openDisk, prepareDisk, lockDisk, diskIO, DiskFlushes } from "../lib/disk.mjs";
+import { dropUnused, openDisk, prepareDisk, lockDisk, diskIO, DiskFlushes } from "../lib/disk.mjs";
 
 function tempDisk(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-"));
@@ -33,6 +34,7 @@ test("a disk on a card that cannot leave empty space out", async (t) => {
   const usual = tempDisk(t), sparse = await openDisk(usual, "20G", { say: process.platform === "win32" ? say : assert.fail });
   assert.equal(fs.fstatSync(sparse.fd).size, sparse.size);
   if (process.platform !== "win32") assert.ok(!sparse.whole);
+  fs.writeSync(sparse.fd, "x", 1 << 30);
   fs.closeSync(sparse.fd);
   await assert.rejects(openDisk(usual, "20G"), /ext4/);
   assert.equal(process.listenerCount("SIGHUP"), 0);
@@ -45,10 +47,33 @@ test("only a newly created file can be formatted", (t) => {
     assert.equal(disk.fresh, true);
     assert.equal(disk.size, 1572864);
     assert.equal(fs.fstatSync(disk.fd).size, disk.size);
+    fs.writeSync(disk.fd, "somebody's data", 1 << 20);
   } finally {
     fs.closeSync(disk.fd);
   }
   assert.throws(() => prepareDisk(file, "20G"), /ext4/);
+});
+
+test("a new disk that was never formatted is not in the way later", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-disk-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "new.img"), disk = prepareDisk(file, "8M");
+  // After a crash the file stays, and holds nothing.
+  if (process.platform !== "win32") {
+    const again = prepareDisk(file, "8M");
+    fs.closeSync(again.fd);
+    assert.equal(again.fresh, true);
+    assert.throws(() => prepareDisk(file, "8M", { readOnly: true }), /not a recognized ext4 image/);
+  }
+  // Only zeros, but somebody wrote them: perhaps a disk with partitions.
+  const other = path.join(dir, "other.img");
+  fs.writeFileSync(other, Buffer.alloc(2 << 20));
+  assert.throws(() => prepareDisk(other, "8M"), /not a recognized ext4 image/);
+  fs.closeSync(disk.fd);
+  dropUnused({ ...disk, used: true });
+  assert.ok(fs.existsSync(file));
+  dropUnused(disk);
+  assert.equal(fs.existsSync(file), false);
 });
 
 test("rejects unrelated files and directories without changing them", (t) => {
@@ -181,4 +206,27 @@ test("a flush is answered by a write that began after it arrived", async () => {
   await waiting;
   flushes.add(4);
   assert.equal(writes.length, 3);
+});
+
+// As on macOS, where the sockets are files. Several start after a crash.
+test("only one gets a disk that a crashed process had locked", { skip: process.platform === "win32" }, async t => {
+  const file = tempDisk(t), before = Object.getOwnPropertyDescriptor(process, "platform");
+  fs.writeFileSync(file, "x");
+  t.after(() => Object.defineProperty(process, "platform", before));
+  Object.defineProperty(process, "platform", { ...before, value: "darwin" });
+  for (let round = 0; round < 20; round++) {
+    const disks = Array.from({ length: 4 }, () => ({ path: file, fd: fs.openSync(file, "r+") }));
+    const { dev, ino } = fs.fstatSync(disks[0].fd, { bigint: true }), socket = path.join(os.tmpdir(), `tinydock-${dev}-${ino}.sock`);
+    // Node removes the file of a server that it closes, so this one is renamed for that moment.
+    const crashed = net.createServer();
+    await new Promise(resolve => crashed.listen(socket, resolve));
+    fs.renameSync(socket, socket + ".kept");
+    await new Promise(resolve => crashed.close(resolve));
+    fs.renameSync(socket + ".kept", socket);
+    const results = await Promise.allSettled(disks.map(disk => lockDisk(disk))), held = results.filter(({ status }) => status === "fulfilled");
+    assert.equal(held.length, 1, `round ${round}`);
+    for (const { value } of held) value.close();
+    for (const { fd } of disks) fs.closeSync(fd);
+    assert.deepEqual(fs.readdirSync(os.tmpdir()).filter(name => name.startsWith(path.basename(socket))), []);
+  }
 });
