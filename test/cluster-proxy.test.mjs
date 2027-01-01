@@ -26,12 +26,15 @@ async function fakeDocker(t, number, containers = []) {
       return reply(201, { Id });
     }
     const [, kind, id, action] = pathname.split("/");
+    if (kind === "commit") return reply(201, { Id: `from ${number}` });
     if (kind === "containers") {
-      const found = containers.find(({ Id, Names }) => Id === id || Names[0] === "/" + id);
+      if (id === "prune") return reply(200, { ContainersDeleted: number === 1 ? ["abc"] : null, SpaceReclaimed: number });
+      const found = containers.find(({ Id }) => Id === id) ?? containers.find(({ Names }) => Names[0] === "/" + id) ?? containers.find(({ Id }) => Id.startsWith(id));
       if (!found) return reply(404, { message: "No such container" });
       if (req.method === "DELETE") { containers.splice(containers.indexOf(found), 1); return reply(204); }
       if (action === "start") return reply(204);
-      return action === "exec" ? reply(201, { Id: "exec" + number }) : reply(200, { Id: found.Id, vm: number, HostConfig: found.HostConfig });
+      if (action === "rename") { found.Names = ["/" + new URL(req.url, "http://x").searchParams.get("name")]; return reply(204); }
+      return action === "exec" ? reply(201, { Id: "exec" + number }) : reply(200, { Id: found.Id, Name: found.Names[0], vm: number, HostConfig: found.HostConfig });
     }
     if (kind === "exec") return reply(200, { vm: number });
     if (kind === "images") {
@@ -285,4 +288,38 @@ test("VMs join and leave while the cluster runs", async t => {
   // Data in RAM is gone, so its names are free.
   await proxy.removeNode(added, { keep: false });
   assert.equal((await create("c")).status, 201);
+});
+
+test("a name is never taken for the beginning of another container's ID", async t => {
+  const one = (Id, name) => ({ Id, Names: ["/" + name], Created: 1 }), saved = [[one("db01", "web"), one("fe1", "x")], [one("77", "db"), one("fe2", "y")]];
+  const { docker } = await cluster(t, { saved });
+  assert.equal((await docker("DELETE", "/containers/db?force=1")).status, 204);
+  assert.deepEqual(saved.map(list => list.map(({ Names }) => Names[0])), [["/web", "/x"], ["/y"]]);
+  const both = await docker("DELETE", "/containers/fe");
+  assert.equal(both.status, 400);
+  assert.match(both.json.message, /multiple IDs/);
+  assert.equal((await docker("DELETE", "/containers/db0")).status, 204, "the beginning of an ID");
+
+  assert.equal((await docker("GET", "/containers/json?limit=-1")).json.length, 2, "docker ps -a asks so");
+  assert.equal((await docker("POST", "/commit?container=y&repo=x")).json.Id, "from 2");
+  assert.equal((await docker("POST", "/containers/y/rename?name=x")).status, 409);
+  assert.equal((await docker("POST", "/containers/y/rename?name=z")).status, 204);
+  assert.deepEqual((await docker("POST", "/containers/prune")).json, { ContainersDeleted: ["abc"], SpaceReclaimed: 3 });
+});
+
+test("names on a paused VM are not free, and one that is lost can still be taken out", async t => {
+  const vms = [await fakeDocker(t, 1), await fakeDocker(t, 2, [{ Id: "1", Names: ["/db"], Created: 1 }])];
+  vms[1].volumes.set("data", { Name: "data" });
+  const nodes = vms.map(({ port }) => ({ port, vm: { paused: false, run: async () => ({ output: "" }) } })), proxy = await startClusterProxy({ nodes });
+  t.after(() => { proxy.closeAllConnections(); proxy.close(); });
+  const docker = dockerClient(proxy.address().port), create = (name, HostConfig) => docker("POST", `/containers/create?name=${name}`, { Image: "app", HostConfig });
+  await proxy.remember([nodes[1]]);
+  nodes[1].vm.paused = true;
+  assert.match((await create("db")).json.message, /VM 2, which is paused/);
+  assert.match((await create("other", { Binds: ["data:/data"] })).json.message, /volume data is on VM 2, which is paused/);
+  nodes[1].vm.paused = false;
+  nodes[1].docker = async () => { throw new Error("no answer"); };
+  await proxy.removeNode(nodes[1], { keep: true });
+  assert.match((await create("db")).json.message, /VM 2, which is shut down/);
+  assert.equal((await docker("GET", "/containers/json")).status, 200);
 });

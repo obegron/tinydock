@@ -103,6 +103,16 @@ test("an ingress does not send requests to another cluster that has the port", a
   assert.match(warnings[0], /the port is in use/);
 });
 
+test("a service without ports does not end the cluster", async t => {
+  const kube = new Kubernetes({ relay: {} });
+  kube.api = async () => {};
+  await kube.setService({ metadata: { namespace: "default", name: "ext", uid: "s" }, spec: { type: "ExternalName", externalName: "example.com", selector: { a: "b" } } });
+  await kube.setIngress(ingress("default", [["app.localhost", ["/", "ext"]]]));
+  const server = await startIngress({ port: 0, lookup: (host, url) => { if (url === "/broken") throw new TypeError("odd"); return kube.lookup(host, url); } });
+  t.after(() => server.close());
+  for (const path of ["/", "/broken"]) assert.equal(await new Promise(resolve => http.get({ host: "127.0.0.1", port: server.address().port, path, agent: false, headers: { Host: "app.localhost" } }, res => { res.resume(); resolve(res.statusCode); })), 503);
+});
+
 test("the ingress takes another port when its own is in use", async t => {
   const first = await startIngress({ port: 0, lookup: () => undefined }), { port } = first.address();
   const second = await startIngress({ port, lookup: () => undefined });

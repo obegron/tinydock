@@ -42,6 +42,9 @@ test("the page needs its key and its own address", async t => {
   assert.equal((await call("constructor", {})).status, 404);
   const foreign = await new Promise((resolve, reject) => http.get(origin + "/api/state", { headers: { Host: "evil.example", Authorization: "Bearer " + token } }, res => resolve(res.statusCode)).on("error", reject));
   assert.equal(foreign, 403);
+  // Its path is not a valid address. Nothing ends because of it.
+  const odd = await new Promise((resolve, reject) => http.get({ host: "127.0.0.1", port: new URL(origin).port, path: "//", agent: false }, res => resolve(res.statusCode)).on("error", reject));
+  assert.equal(odd, 409);
   // Another tinydock ui can ask who is there, and does not learn the key.
   const hello = await call("hello?q=abc", undefined, {});
   assert.equal(hello.proof, proof(token, "abc"));
