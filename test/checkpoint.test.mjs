@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { DiskUndo, SavedMemory } from "../lib/checkpoint.mjs";
-import { beginReset, finishReset } from "../lib/disk-reset.mjs";
+import { commitReset, DiskReset, forgetRecords, newRecord, resetIsOpen } from "../lib/disk-reset.mjs";
 import { openDisk } from "../lib/disk.mjs";
 import { checkpoints } from "../lib/checkpoints.mjs";
 
@@ -62,50 +62,142 @@ test("a second checkpoint of memory keeps only what is different, and both go ba
   assert.ok(grown.subarray(two.length).every(byte => byte === 0));
 });
 
-test("a reset that ends halfway is finished at the next start", async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-undo-")), file = path.join(dir, "a.img"), size = 6 * page + 4096;
-  t.after(() => fs.rmSync(dir, { recursive: true }));
-  const before = Buffer.alloc(size);
+// A disk with its state at a checkpoint, and another one since. What is different: blocks 0, 2 and 4, and the end.
+const size = 6 * page + 4096;
+async function changedDisk(t, name = "a.img") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-undo-")), file = path.join(dir, name), before = Buffer.alloc(size);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (let i = 0; i < size; i++) before[i] = i % 251;
   before.writeUInt16LE(0xef53, 1024 + 0x38); before.writeUInt32LE(0x40, 1024 + 0x60); before.writeUInt32LE(2, 1024 + 0x18);
-  const names = () => fs.readdirSync(dir).filter(name => name !== "undo");
-  // It fails at each of its writes, and then before it has begun.
-  for (let fail = 1; fail <= 6; fail++) {
-    fs.writeFileSync(file, before);
-    const disk = await openDisk(file), write = (bytes, offset) => fs.writeSync(disk.fd, bytes, 0, bytes.length, offset);
-    let writes = 0;
-    const undo = new DiskUndo({ size, open: () => fs.openSync(path.join(dir, "undo"), "w+"), read: (bytes, offset) => fs.readSync(disk.fd, bytes, 0, bytes.length, offset),
-      write: (bytes, offset) => { if (++writes === fail) throw new Error("no space left"); write(bytes, offset); } });
-    for (const [offset, length] of [[0, 4096], [2 * page - 5, 10], [4 * page, page], [size - 4, 4]]) { undo.before(offset, length); write(Buffer.alloc(length, 255), offset); }
-    write(before.subarray(1024 + 0x68, 1024 + 0x78), 1024 + 0x68); // the file system stays the same one
-    const changed = fs.readFileSync(file);
-    const done = beginReset(disk, undo.places(), undo.old());
-    assert.deepEqual(names(), ["a.img", "a.img.tinydock-reset"]);
-    if (fail === 6) { undo.restore(); done(); assert.ok(fs.readFileSync(file).equals(before)); }
-    else {
-      assert.throws(() => undo.restore(), /no space/);
-      assert.ok(!fs.readFileSync(file).equals(before));
-      assert.ok(fail === 1 || !fs.readFileSync(file).equals(changed));
-    }
-    undo.close();
+  const after = Buffer.from(before), places = [[2 * page, page], [0, page], [4 * page, page], [6 * page, 4096]];
+  for (const [offset, length] of [[100, 600], [2 * page - 5, 10], [4 * page, page], [size - 4, 4]]) after.fill(255, offset, offset + length);
+  after.copy(before, page, page, 2 * page); // the write before block 2 began there
+  fs.writeFileSync(file, after);
+  const blocks = () => places.map(([offset, length]) => before.subarray(offset, offset + length));
+  return { dir, file, before, after, places, blocks, now: () => fs.readFileSync(file), names: () => fs.readdirSync(dir).map(one => one.replace(/-[a-f0-9]{8}-.*/, "-ID")).sort() };
+}
+const isSame = (one, other, message) => assert.ok(one.equals(other), message);
+// Lets one of the next calls fail. Returns how many there were.
+function failing(t, name, number, run, error = Object.assign(new Error("I/O error"), { code: "EIO" })) {
+  const real = fs[name];
+  let calls = 0;
+  const mock = t.mock.method(fs, name, (...args) => { if (++calls === number) throw error; return real(...args); });
+  try { run(); } finally { mock.mock.restore(); }
+  return calls;
+}
+
+test("a reset that ends halfway is finished at the next start", async t => {
+  // It fails at each of its writes and each time it waits for the disk.
+  for (const what of ["writeSync", "fsyncSync"]) for (let fail = 1, done = false; !done; fail++) {
+    const { file, before, blocks, places, now, names } = await changedDisk(t), disk = await openDisk(file), reset = DiskReset.prepare(disk, places, blocks());
+    assert.deepEqual(names(), ["a.img", "a.img.tinydock-reset-ID"]);
+    reset.mark();
+    if (failing(t, what, fail, () => { try { reset.apply(); done = true; } catch (error) { assert.equal(error.code, "EIO"); } }) < fail) assert.ok(done);
+    const whole = !resetIsOpen(disk); // also when only the last wait for the disk fails
+    assert.ok(whole || !done);
     disk.close();
-    if (fail < 6) await assert.rejects(openDisk(file, undefined, { readOnly: true }), /halfway back/);
-    const said = [], again = await openDisk(file, undefined, { say: text => said.push(text) });
-    assert.equal(said.length, fail < 6 ? 1 : 0);
-    assert.ok(fs.readFileSync(file).equals(before), `${fail}`);
+    if (!whole) await assert.rejects(openDisk(file, undefined, { readOnly: true }), /halfway back/);
+    const said = [];
+    (await openDisk(file, undefined, { say: text => said.push(text) })).close();
+    assert.match(said.join(), whole ? /^$/ : /is back at its checkpoint/);
+    isSame(now(), before, `${what} ${fail}`);
     assert.deepEqual(names(), ["a.img"]);
-    again.close();
   }
-  // Notes that are not complete, and those of another disk, change nothing.
-  const disk = await openDisk(file);
-  t.after(() => disk.close());
-  assert.throws(() => beginReset(disk, [[0, page]], (function* () { throw new Error("no space left"); })()), /no space/);
+});
+
+test("a reset that cannot begin leaves the disk as it is", async t => {
+  const { file, after, blocks, places, now, names } = await changedDisk(t), disk = await openDisk(file);
+  assert.throws(() => DiskReset.prepare(disk, places, (function* () { yield blocks()[0]; throw new Error("no space left"); })()), /no space/);
   assert.deepEqual(names(), ["a.img"]);
-  beginReset(disk, [[0, page]], [Buffer.alloc(page)]);
-  fs.writeSync(disk.fd, Buffer.alloc(16, 7), 0, 16, 1024 + 0x68);
-  const other = fs.readFileSync(file);
-  assert.equal(finishReset(disk), false);
-  assert.ok(fs.readFileSync(file).equals(other));
+  // The folder is the second that it waits for.
+  if (process.platform !== "win32") failing(t, "fsyncSync", 2, () => assert.throws(() => DiskReset.prepare(disk, places, blocks()), { code: "EIO" }));
+  assert.deepEqual(names(), ["a.img"]);
+  const reset = DiskReset.prepare(disk, places, blocks());
+  reset.mark();
+  assert.ok(!now().equals(after));
+  reset.cancel();
+  isSame(now(), after);
+  assert.deepEqual(names(), ["a.img"]);
+  // Killed before the mark was there
+  DiskReset.prepare(disk, places, blocks());
+  disk.close();
+  (await openDisk(file)).close();
+  isSame(now(), after);
+  assert.deepEqual(names(), ["a.img"]);
+});
+
+test("an interrupted reset belongs to the disk, whatever its name is", async t => {
+  const halfway = async name => {
+    const one = await changedDisk(t, name), disk = await openDisk(one.file), reset = DiskReset.prepare(disk, one.places, one.blocks());
+    one.backup = path.join(one.dir, "backup.img");
+    fs.copyFileSync(one.file, one.backup);
+    reset.mark();
+    failing(t, "writeSync", 3, () => assert.throws(() => reset.apply(), { code: "EIO" }));
+    disk.close();
+    return one;
+  };
+  // Another name of the same file, in another folder
+  const linked = await halfway(), elsewhere = path.join(linked.dir, "x"), alias = path.join(elsewhere, "b.img");
+  fs.mkdirSync(elsewhere);
+  fs.linkSync(linked.file, alias);
+  const disk = await openDisk(alias);
+  isSame(linked.now(), linked.before);
+  fs.writeSync(disk.fd, "newer", 2 * page);
+  disk.close();
+  (await openDisk(linked.file)).close();
+  assert.equal(linked.now().toString("latin1", 2 * page, 2 * page + 5), "newer");
+
+  // A backup from before takes its place, and the old one gets another name.
+  const restored = await halfway(), old = path.join(restored.dir, "old.img");
+  fs.renameSync(restored.file, old);
+  fs.renameSync(restored.backup, restored.file);
+  (await openDisk(restored.file)).close();
+  isSame(restored.now(), restored.after);
+  (await openDisk(old)).close();
+  isSame(fs.readFileSync(old), restored.before);
+
+  // A copy of both files, and the folder with another name
+  const copied = await halfway(), copy = path.join(copied.dir, "copy.img");
+  fs.copyFileSync(copied.file, copy);
+  const moved = copied.dir + "-moved";
+  fs.renameSync(copied.dir, moved);
+  t.after(() => fs.rmSync(moved, { recursive: true, force: true }));
+  for (const name of ["copy.img", "a.img"]) {
+    (await openDisk(path.join(moved, name))).close();
+    isSame(fs.readFileSync(path.join(moved, name)), copied.before, name);
+  }
+
+  // A name that is too long for the mark
+  const long = await halfway("l".repeat(200));
+  (await openDisk(long.file)).close();
+  isSame(long.now(), long.before);
+
+  const lost = await halfway();
+  for (const name of fs.readdirSync(lost.dir)) if (/reset/.test(name)) fs.rmSync(path.join(lost.dir, name));
+  await assert.rejects(openDisk(lost.file), /halfway back to a checkpoint, and the rest is in .* missing/);
+});
+
+test("the disks of a cluster go back together or not at all", async t => {
+  for (const decided of [false, true]) {
+    const all = [await changedDisk(t), await changedDisk(t)], record = newRecord(all[0].dir);
+    const disks = await Promise.all(all.map(({ file }) => openDisk(file))), resets = disks.map((disk, i) => DiskReset.prepare(disk, all[i].places, all[i].blocks(), record));
+    resets[0].mark();
+    if (decided) {
+      resets[1].mark();
+      commitReset(record);
+      resets[0].apply(); // and then the computer is switched off
+    }
+    for (const disk of disks) disk.close();
+    const said = [];
+    for (const { file } of all) (await openDisk(file, undefined, { say: text => said.push(text) })).close();
+    for (const { now, before, after } of all) isSame(now(), decided ? before : after);
+    assert.match(said.join(), decided ? /^\S+ is back at its checkpoint/ : /^\S+ is as it was before a reset/);
+    assert.equal(fs.existsSync(record), decided);
+    const own = path.join(all[0].dir, ".tinydock-reset-notes");
+    fs.writeFileSync(own, "of the user");
+    forgetRecords(all[0].dir);
+    assert.deepEqual(all[0].names(), [".tinydock-reset-notes", "a.img"]);
+  }
 });
 
 test("several checkpoints of a disk, from each to each", t => {
@@ -203,6 +295,36 @@ test("the VMs of a cluster are saved and go back together", async () => {
   await steps.reset("clean"); // and it can be shut down again
   all[1] = { ...all[1], vm: { ...all[1].vm, paused: true } };
   await assert.rejects(steps.checkpoint(), /VMs are paused/);
+});
+
+test("a reset that finds no room for its notes ends nothing", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-undo-")), did = [], records = () => fs.readdirSync(dir).length;
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  let full = true, stuck = false, broken = false;
+  const machine = number => ({ number, ip: "10.0.2.15", disk: { path: path.join(dir, `vm${number}.img`) }, vm: { jobs: new Map(), run: async () => ({ rc: 0, output: "" }),
+    checkpoint: async () => ({ bytes: 1 }), release: async () => {}, forget: async () => {}, leave: async () => did.push(`leave ${number}`),
+    prepareReset: async (id, record) => { assert.equal(path.dirname(record), dir); did.push(`prepare ${number}`); if (full && number === 2) throw new Error("no space left"); },
+    cancelReset: async () => { did.push(`cancel ${number}`); if (stuck) throw new Error("I/O error"); }, fail: async () => { did.push(`end ${number}`); },
+    revert: async () => { did.push(`revert ${number} with ${records()} record`); if (broken && number === 2) throw new Error("I/O error"); return { changed: 1 }; } } });
+  const all = [machine(1), machine(2)], steps = checkpoints({ members: () => all });
+  await steps.checkpoint();
+  await assert.rejects(steps.reset(), /did not begin, and the VMs run on as before: VM 2: no space left/);
+  assert.deepEqual(did.splice(0), ["prepare 1", "prepare 2", "cancel 1", "cancel 2"]);
+  full = false;
+  await steps.reset();
+  assert.deepEqual(did.splice(0), ["prepare 1", "prepare 2", "leave 1", "leave 2", "revert 1 with 1 record", "revert 2 with 1 record"]);
+  assert.equal(records(), 0);
+  // The next start finds the record and finishes VM 2.
+  broken = true;
+  await assert.rejects(steps.reset(), /ends the cluster: VM 2: I\/O error/);
+  assert.deepEqual([did.splice(-2), records()], [["end 1", "end 2"], 1]);
+  await assert.rejects(steps.reset(), /Start the cluster again/);
+
+  full = stuck = true;
+  const other = checkpoints({ members: () => all });
+  await other.checkpoint();
+  await assert.rejects(other.reset(), /ends the cluster: VM 1: I\/O error/);
+  assert.deepEqual(did.slice(-2), ["end 1", "end 2"]);
 });
 
 test("after a reset, ports of new containers open at once", async t => {

@@ -121,6 +121,19 @@ test("a start that is killed while it makes the disk leaves no smaller one", { s
   disk.close();
 });
 
+test("a file beside a new disk that is not an unfinished one stays", async t => {
+  const file = tempDisk(t), other = file + ".tinydock-new";
+  for (const data of [Buffer.alloc(8192, 42), Buffer.concat([Buffer.alloc(9 << 20), Buffer.from("x")])]) {
+    fs.writeFileSync(other, data);
+    await assert.rejects(openDisk(file, "8M"), /data\.img\.tinydock-new is in the way/);
+    assert.ok(fs.readFileSync(other).equals(data));
+    assert.equal(fs.existsSync(file), false);
+  }
+  fs.writeFileSync(other, Buffer.alloc(9 << 20)); // unfinished, on a card
+  (await openDisk(file, "8M")).close();
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), []);
+});
+
 test("a small disk is refused where its blocks are too small", async t => {
   const file = tempDisk(t), small = await openDisk(file, "8M");
   format(small, { log: 0 });

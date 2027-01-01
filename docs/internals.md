@@ -50,9 +50,18 @@ path still leads to that file, and what is in it. A new disk that no VM has
 formatted is removed while it is still locked.
 
 A reset of a VM with a disk first writes the old blocks to
-`FILE.tinydock-reset`, and then to the disk. If it ends halfway, the next start
-of that disk finishes it (`lib/disk-reset.mjs`). So it needs as much free room as
-has changed since the checkpoint.
+`FILE.tinydock-reset-ID`, and then to the disk (`lib/disk-reset.mjs`). So it needs
+as much free room as has changed since the checkpoint. Without that room it does
+not begin, and the VM runs on. Meanwhile the first 512 bytes of the disk, which
+ext4 does not use, name that file. If the reset ends halfway, the next start finds
+this mark and finishes it, also through a hard link. A backup from before has no
+mark, so the file never changes it. Keep the file with a disk that you move in
+this state: without it, the disk is refused.
+
+The disks of a cluster go back together. Each gets its file and its mark first.
+Then one small file, `.tinydock-reset-ID` in the folder of the disks, decides for
+all of them. A start after a crash finishes the reset of every disk if it is there,
+and else leaves every disk as it was.
 
 The launcher checks the emulator and the guest image before creating a
 disk. An explicit `--disk-driver virtio` fails on builds without
