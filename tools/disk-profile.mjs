@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
-import { prepareDisk } from "../lib/disk.mjs";
+import { openDisk } from "../lib/disk.mjs";
 import { diskStats } from "./disk-stats.mjs";
 import { VM } from "../lib/vm.mjs";
 
@@ -15,7 +15,7 @@ if (isMainThread) {
   let disk, vm;
   const timeout = setTimeout(() => vm?.terminate(), 180000);
   try {
-    disk = prepareDisk(path.join(dir, "test.img"), "1G");
+    disk = await openDisk(path.join(dir, "test.img"), "1G");
     disk.virtio = process.argv.includes("--virtio");
     vm = new VM({
       distDir: path.resolve(process.argv.slice(2).find(a => !a.startsWith("--")) || "dist"), mem: 1536, disk,
@@ -79,7 +79,7 @@ if (isMainThread) {
   } finally {
     clearTimeout(timeout);
     await vm?.terminate();
-    if (disk) fs.closeSync(disk.fd);
+    if (disk) disk.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 } else {

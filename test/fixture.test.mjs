@@ -34,10 +34,11 @@ test("a fixture is rebuilt when something that shapes it changes", t => {
   assert.match(key, /^[a-f0-9]{16}$/);
   assert.equal(fixtureKey({ exec: "true", pull: "redis", docker: true, dist, mem: undefined }), key);
   assert.equal(fixtureKey({ ...base, log() {}, onSetupOutput() {}, signal: AbortSignal.timeout(1000) }), key);
-  for (const change of [{ exec: "false" }, { pull: "redis:7" }, { mem: 2048 }, { key: 2 }, { prepare: () => 1 }, { prepare: ["node", "a.js"] }, { files: [path.join(dist, "tinydock.cfg")] }]) {
+  for (const change of [{ exec: "false" }, { pull: "redis:7" }, { mem: 2048 }, { key: 2 }, { prepare: () => 1 }, { prepare: ["node", "a.js"] }, { prepare: ["node,a.js"] }, { files: [path.join(dist, "tinydock.cfg")] }]) {
     assert.notEqual(fixtureKey({ ...base, ...change }), key, JSON.stringify(change));
   }
   assert.notEqual(fixtureKey({ ...base, prepare: () => 1 }), fixtureKey({ ...base, prepare: () => 2 }));
+  assert.notEqual(fixtureKey({ ...base, prepare: ["node", "a,b"] }), fixtureKey({ ...base, prepare: ["node", "a", "b"] }));
   fs.appendFileSync(path.join(dist, "rootfs/files/1"), "new");
   const newImage = fixtureKey(base);
   assert.notEqual(newImage, key);
@@ -69,10 +70,13 @@ test("the folder of a fixture stands for the snapshot in it", t => {
 });
 
 test("a new build leaves one that is in use, and begins with nothing of an older one", async t => {
-  const dist = environment(t), root = path.join(dist, "fixture"), disk = path.join(dist, "data.img"), disks = [];
+  const dist = environment(t), root = path.join(dist, "fixture"), disk = path.join(dist, "data.img"), theirs = disk, disks = [], places = [];
   const vms = {
     async save(dir, { exec, disk }) {
       disks.push(fs.existsSync(disk));
+      places.push(disk);
+      // Another job makes the disk of that name meanwhile.
+      if (exec === "second") fs.writeFileSync(theirs, "of another job");
       fs.writeFileSync(disk, exec);
       if (exec === "killed") { fs.mkdirSync(dir + ".partial-abc"); throw new Error("no time to clean up"); }
       fs.mkdirSync(dir);
@@ -85,6 +89,8 @@ test("a new build leaves one that is in use, and begins with nothing of an older
   await assert.rejects(of("killed").ready(), /no time/);
   assert.equal(builds(), 2, "with what the killed one has left");
   const second = of("second"), other = await second.restore();
+  assert.equal(fs.readFileSync(disk, "utf8"), "of another job");
+  fs.rmSync(disk);
   assert.notEqual(other, dir);
   assert.equal(builds(), 2);
   assert.equal(await first.restore(), dir, "a test run that goes on with the older recipe");
@@ -94,9 +100,35 @@ test("a new build leaves one that is in use, and begins with nothing of an older
   assert.equal(fs.existsSync(dir), false);
   assert.equal(await first.restore(), dir, "it is built again when it is missing");
   assert.ok(disks.every(there => !there), "each build has a new disk");
+  assert.ok(!places.includes(disk) && !fs.existsSync(places[0]));
 
   fs.writeFileSync(disk, "of the user");
   await of("fourth").ready();
-  assert.equal(disks.at(-1), true);
+  assert.equal(places.at(-1), disk);
   assert.ok(fs.existsSync(disk));
+});
+
+test("a build stays while a long test uses it", async t => {
+  const dist = environment(t), root = path.join(dist, "fixture"), started = Promise.withResolvers(), end = Promise.withResolvers(), closed = Promise.withResolvers();
+  const vms = {
+    async save(dir) { fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, "manifest.json"), "{}"); },
+    async restore(dir) { started.resolve(dir); await end.promise; return { dir, closed: closed.promise }; },
+  };
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const of = exec => fixture(root, { dist, exec, log() {} }, vms), long = of("long").restore(), dir = await started.promise;
+  const hours = () => { fs.utimesSync(dir, 1, 1); t.mock.timers.tick(700000); };
+  hours();
+  await of("other").ready();
+  assert.ok(fs.existsSync(dir));
+  end.resolve();
+  const vm = await long;
+  hours();
+  await of("third").ready();
+  assert.ok(fs.existsSync(dir), "the VM runs");
+  closed.resolve();
+  await vm.closed;
+  await new Promise(resolve => setImmediate(resolve));
+  hours();
+  await of("fourth").ready();
+  assert.equal(fs.existsSync(dir), false);
 });

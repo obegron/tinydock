@@ -117,7 +117,7 @@ test("guest changes are disposable", async t => {
 - `save` with `disk: FILE` keeps Docker's data on a disk
   image instead of in RAM, for data that does not fit there. The file is
   created if new (`diskSize`, default `"20G"`), or continues from an earlier
-  `--disk` run. A `fixture` removes one that it has created, as the snapshot has its own copy. See [Snapshots with a disk](#snapshots-with-a-disk).
+  `--disk` run. For a `fixture`, a file that does not exist only means "with a disk": it makes that in its own folder and removes it afterwards, as the snapshot has its own copy. See [Snapshots with a disk](#snapshots-with-a-disk).
 - `save` with `prepare` runs a host function against the VM's Docker before the
   capture. See [Start with the containers already running](#start-with-the-containers-already-running).
 - `restore(ref, options)` accepts a directory, `@name`, or a full cached

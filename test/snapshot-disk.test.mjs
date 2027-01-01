@@ -15,7 +15,10 @@ async function fixture(t) {
   for (const [at, length] of [[0, 5000], [diskBlock * 3 + 77, 300000], [size - 100, 100]]) data.fill("tinydock!", at, at + length);
   fs.writeFileSync(source, Buffer.concat([data, Buffer.alloc(100)])); // an odd tail is not part of the disk
   fs.mkdirSync(saved);
-  return { data, source, saved, disk: await saveDisk({ path: source, size }, saved) };
+  const fd = fs.openSync(source, "r+");
+  try {
+    return { data, source, saved, disk: await saveDisk({ path: source, fd, size }, saved) };
+  } finally { fs.closeSync(fd); }
 }
 function open(t, saved, disk) {
   const d = openSavedDisk(saved, disk);
@@ -69,4 +72,13 @@ test("a damaged disk is reported for the damaged block only", async t => {
   assert.throws(() => openSavedDisk(saved, disk), /wrong size/);
   fs.appendFileSync(path.join(saved, "disk.sums"), "x");
   assert.throws(() => openSavedDisk(saved, disk), /checksums/);
+});
+
+test("a disk that was replaced meanwhile is not saved", async t => {
+  const { source, saved } = await fixture(t), fd = fs.openSync(source, "r+"), dir = path.join(saved, "again");
+  t.after(() => fs.closeSync(fd));
+  fs.mkdirSync(dir);
+  fs.copyFileSync(source, source + ".new");
+  fs.renameSync(source + ".new", source);
+  await assert.rejects(saveDisk({ path: source, fd, size }, dir), /was replaced while the VM used it/);
 });

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { prepareDisk } from "../lib/disk.mjs";
+import { openDisk } from "../lib/disk.mjs";
 import { diskStats } from "./disk-stats.mjs";
 import { VM } from "../lib/vm.mjs";
 import { Relay } from "../lib/relay.mjs";
@@ -21,7 +21,7 @@ async function bench(mode) {
   const log = (phase, data) => console.log(JSON.stringify({ mode, phase, ...data }));
   let disk, vm;
   try {
-    disk = prepareDisk(path.join(dir, "test.img"), "5G");
+    disk = await openDisk(path.join(dir, "test.img"), "5G");
     disk.virtio = mode === "virtio";
     await relay.start(signal);
     vm = new VM({ distDir: path.resolve(dist), mem: 1536, disk, netUrl: relay.wsUrl,
@@ -65,7 +65,7 @@ async function bench(mode) {
   } finally {
     await vm?.terminate();
     await relay.stop();
-    if (disk) fs.closeSync(disk.fd);
+    if (disk) disk.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }

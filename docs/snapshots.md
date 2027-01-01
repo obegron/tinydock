@@ -37,7 +37,8 @@ tinydock reset           # as after the checkpoint, in about 0.2 s
   compares two. They last until tinydock ends. Without a name, `reset` and `diff` use the one last made or gone back to.
 - It needs memory on your computer: 0.3 to 0.6 GB with a small PostgreSQL, and up to
   the VM's own memory after much work, because Linux keeps files that it has read. With `--disk`, the
-  old content of blocks that change is kept in a file without a name beside the image.
+  old content of blocks that change is kept in a file without a name beside the image. A reset needs the same
+  room once more for a moment. If it is interrupted, by a power cut for example, the next start of that disk finishes it.
 - Files of a `--share` folder are on your computer and do not go back.
 - With several VMs, `--vm NAME` says which one. Without it, a command is for the VM that `DOCKER_HOST`
   names, or for the only one.

@@ -39,7 +39,20 @@ privileges. Random 4 KiB I/O is about 10x faster than NBD (see
 the guest's NBD driver over the `.fscmd` channel. Both drivers use the same
 ext4 image, so a disk can move between them. Shut down cleanly before
 switching. `node tools/disk-switch.mjs` checks that images, containers and
-volumes survive switching in both directions.
+volumes survive switching in both directions. Disks below 512 MiB are an
+exception: `mkfs` gives them blocks of 1 KiB, which NBD cannot read here. They
+work with virtio only, and a start with `--disk-driver nbd` says so.
+
+A disk belongs to one process, from `openDisk()` to `close()` (`lib/disk.mjs`).
+A new one is made as `FILE.tinydock-new`, and gets its name when it has its
+whole size and is locked. Whoever waited for a lock looks again whether the
+path still leads to that file, and what is in it. A new disk that no VM has
+formatted is removed while it is still locked.
+
+A reset of a VM with a disk first writes the old blocks to
+`FILE.tinydock-reset`, and then to the disk. If it ends halfway, the next start
+of that disk finishes it (`lib/disk-reset.mjs`). So it needs as much free room as
+has changed since the checkpoint.
 
 The launcher checks the emulator and the guest image before creating a
 disk. An explicit `--disk-driver virtio` fails on builds without

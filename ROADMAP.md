@@ -42,7 +42,8 @@ says what seems most useful now; nothing here is a promise.
   or 100 Chinese ones, as each takes nine): they give an I/O error, and one far over the limit ends the shared folder
   for that VM (`request path too long` in `rootfs/tdio.c`). It should say `ENAMETOOLONG`, or take them.
   Also: Ctrl-C reaches a command of `tinydock exec` while its input waits, a command may have more than 1000
-  arguments, and a new disk is formatted only if `blkid` finds nothing on it. `build.sh` prepares the kernel's
+  arguments, and a new disk is formatted only if `blkid` finds nothing on it, with `mkfs.ext4 -b 4096`, so that
+  small ones work with NBD, too. `build.sh` prepares the kernel's
   sources in a folder of their own, so that a patch that fails does not leave half of them.
   A new image makes old snapshots invalid, so this waits for other reasons.
 - **Finer sleeps.** A program in the VM that sleeps for 1 ms waits up to 10 ms.

@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { AutoForward } from "../lib/autoforward.mjs";
 import { DiskUndo, SavedMemory } from "../lib/checkpoint.mjs";
+import { beginReset, finishReset } from "../lib/disk-reset.mjs";
+import { openDisk } from "../lib/disk.mjs";
 import { checkpoints } from "../lib/checkpoints.mjs";
 
 const page = 64 << 10;
@@ -58,6 +60,52 @@ test("a second checkpoint of memory keeps only what is different, and both go ba
   second.restore(grown);
   assert.ok(Buffer.from(grown.buffer, 0, two.length).equals(two));
   assert.ok(grown.subarray(two.length).every(byte => byte === 0));
+});
+
+test("a reset that ends halfway is finished at the next start", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tinydock-undo-")), file = path.join(dir, "a.img"), size = 6 * page + 4096;
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const before = Buffer.alloc(size);
+  for (let i = 0; i < size; i++) before[i] = i % 251;
+  before.writeUInt16LE(0xef53, 1024 + 0x38); before.writeUInt32LE(0x40, 1024 + 0x60); before.writeUInt32LE(2, 1024 + 0x18);
+  const names = () => fs.readdirSync(dir).filter(name => name !== "undo");
+  // It fails at each of its writes, and then before it has begun.
+  for (let fail = 1; fail <= 6; fail++) {
+    fs.writeFileSync(file, before);
+    const disk = await openDisk(file), write = (bytes, offset) => fs.writeSync(disk.fd, bytes, 0, bytes.length, offset);
+    let writes = 0;
+    const undo = new DiskUndo({ size, open: () => fs.openSync(path.join(dir, "undo"), "w+"), read: (bytes, offset) => fs.readSync(disk.fd, bytes, 0, bytes.length, offset),
+      write: (bytes, offset) => { if (++writes === fail) throw new Error("no space left"); write(bytes, offset); } });
+    for (const [offset, length] of [[0, 4096], [2 * page - 5, 10], [4 * page, page], [size - 4, 4]]) { undo.before(offset, length); write(Buffer.alloc(length, 255), offset); }
+    write(before.subarray(1024 + 0x68, 1024 + 0x78), 1024 + 0x68); // the file system stays the same one
+    const changed = fs.readFileSync(file);
+    const done = beginReset(disk, undo.places(), undo.old());
+    assert.deepEqual(names(), ["a.img", "a.img.tinydock-reset"]);
+    if (fail === 6) { undo.restore(); done(); assert.ok(fs.readFileSync(file).equals(before)); }
+    else {
+      assert.throws(() => undo.restore(), /no space/);
+      assert.ok(!fs.readFileSync(file).equals(before));
+      assert.ok(fail === 1 || !fs.readFileSync(file).equals(changed));
+    }
+    undo.close();
+    disk.close();
+    if (fail < 6) await assert.rejects(openDisk(file, undefined, { readOnly: true }), /halfway back/);
+    const said = [], again = await openDisk(file, undefined, { say: text => said.push(text) });
+    assert.equal(said.length, fail < 6 ? 1 : 0);
+    assert.ok(fs.readFileSync(file).equals(before), `${fail}`);
+    assert.deepEqual(names(), ["a.img"]);
+    again.close();
+  }
+  // Notes that are not complete, and those of another disk, change nothing.
+  const disk = await openDisk(file);
+  t.after(() => disk.close());
+  assert.throws(() => beginReset(disk, [[0, page]], (function* () { throw new Error("no space left"); })()), /no space/);
+  assert.deepEqual(names(), ["a.img"]);
+  beginReset(disk, [[0, page]], [Buffer.alloc(page)]);
+  fs.writeSync(disk.fd, Buffer.alloc(16, 7), 0, 16, 1024 + 0x68);
+  const other = fs.readFileSync(file);
+  assert.equal(finishReset(disk), false);
+  assert.ok(fs.readFileSync(file).equals(other));
 });
 
 test("several checkpoints of a disk, from each to each", t => {
