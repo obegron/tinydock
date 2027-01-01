@@ -3,9 +3,11 @@ import type { RestoreOptions } from "../index.js";
 export { save, restore, fixture } from "../index.js";
 
 export interface Alias { name: string; kind?: "cache" | "pack"; dir: string; revision: string }
+/** An alias whose file cannot be read. It can still be removed. */
+export interface DamagedAlias { name: string; problem: string; dir?: undefined; revision?: undefined }
 export function alias(name: string, source: string, options?: { packDigest?: string }): Promise<Alias>;
-export function aliases(): Promise<Alias[]>;
-export function unalias(name: string): Promise<Alias>;
+export function aliases(): Promise<(Alias | DamagedAlias)[]>;
+export function unalias(name: string): Promise<Alias | DamagedAlias>;
 
 export interface SavedSnapshot {
   dir: string;

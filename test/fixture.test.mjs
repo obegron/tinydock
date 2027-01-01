@@ -63,5 +63,40 @@ test("the folder of a fixture stands for the snapshot in it", t => {
   assert.equal(snapshotIn(one), one);
   fs.mkdirSync(two);
   fs.writeFileSync(path.join(two, "manifest.json"), "{}");
-  assert.equal(snapshotIn(dir), dir);
+  assert.equal(snapshotIn(dir), two, "the one that was built last");
+  fs.utimesSync(path.join(two, "manifest.json"), 1, 1);
+  assert.equal(snapshotIn(dir), one);
+});
+
+test("a new build leaves one that is in use, and begins with nothing of an older one", async t => {
+  const dist = environment(t), root = path.join(dist, "fixture"), disk = path.join(dist, "data.img"), disks = [];
+  const vms = {
+    async save(dir, { exec, disk }) {
+      disks.push(fs.existsSync(disk));
+      fs.writeFileSync(disk, exec);
+      if (exec === "killed") { fs.mkdirSync(dir + ".partial-abc"); throw new Error("no time to clean up"); }
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, "manifest.json"), "{}");
+    },
+    async restore(dir) { assert.ok(fs.existsSync(path.join(dir, "manifest.json"))); return dir; },
+  };
+  const of = exec => fixture(root, { dist, exec, disk, log() {} }, vms), builds = () => fs.readdirSync(root).filter(name => /^[a-f0-9]{16}/.test(name)).length;
+  const first = of("first"), dir = await first.restore();
+  await assert.rejects(of("killed").ready(), /no time/);
+  assert.equal(builds(), 2, "with what the killed one has left");
+  const second = of("second"), other = await second.restore();
+  assert.notEqual(other, dir);
+  assert.equal(builds(), 2);
+  assert.equal(await first.restore(), dir, "a test run that goes on with the older recipe");
+  // Nobody has used it for long.
+  fs.utimesSync(dir, 1, 1);
+  await of("third").ready();
+  assert.equal(fs.existsSync(dir), false);
+  assert.equal(await first.restore(), dir, "it is built again when it is missing");
+  assert.ok(disks.every(there => !there), "each build has a new disk");
+
+  fs.writeFileSync(disk, "of the user");
+  await of("fourth").ready();
+  assert.equal(disks.at(-1), true);
+  assert.ok(fs.existsSync(disk));
 });

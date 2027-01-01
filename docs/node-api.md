@@ -117,7 +117,7 @@ test("guest changes are disposable", async t => {
 - `save` with `disk: FILE` keeps Docker's data on a disk
   image instead of in RAM, for data that does not fit there. The file is
   created if new (`diskSize`, default `"20G"`), or continues from an earlier
-  `--disk` run. See [Snapshots with a disk](#snapshots-with-a-disk).
+  `--disk` run. A `fixture` removes one that it has created, as the snapshot has its own copy. See [Snapshots with a disk](#snapshots-with-a-disk).
 - `save` with `prepare` runs a host function against the VM's Docker before the
   capture. See [Start with the containers already running](#start-with-the-containers-already-running).
 - `restore(ref, options)` accepts a directory, `@name`, or a full cached
@@ -180,7 +180,7 @@ time.
 
 - `fixture(dir, options)` takes the options of `save`. It builds again when they
   change, or the Node version, the VM image or the emulator, and then removes
-  the old build. Values that a `prepare` function uses from outside are not
+  older builds that no test has used for an hour. Values that a `prepare` function uses from outside are not
   seen: list them in `key`, or files in `files`. A newer image behind the same tag is not seen
   either: delete the directory to build again.
 - The first build can take minutes, longer than many test timeouts. Call

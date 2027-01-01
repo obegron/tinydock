@@ -851,3 +851,32 @@ test("parallel V2 verification preserves sparse frame order and the short final 
     } finally { await actual.close(); }
   }
 });
+
+test("two processes can pull the same snapshot at once", t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "td-pulls-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const text = execFileSync(process.execPath, ["test/fixtures/two-pulls.mjs", home], { encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home } });
+  assert.deepEqual(JSON.parse(text), [true, true]);
+});
+
+test("a damaged alias does not hide the others, and the folder of a fixture can be checked", async t => {
+  const { dir, m } = fixture(t), { alias, aliases, unalias } = await import("tinydock/snapshot");
+  const { storageCommand } = await import("../lib/snapshot/transfer.mjs");
+  t.mock.method(os, "homedir", () => dir);
+  await alias("good", dir);
+  await alias("bad", dir);
+  fs.writeFileSync(path.join(dir, ".tinydock/aliases/bad.json"), "");
+  const [bad, good] = await aliases();
+  assert.match(bad.problem, /damaged/);
+  assert.equal(good.dir, dir);
+  await assert.rejects(alias("bad", dir), /unalias bad/);
+  await unalias("bad");
+  assert.deepEqual((await aliases()).map(({ name }) => name), ["good"]);
+  await assert.rejects(unalias("bad"), /no alias @bad/);
+
+  const root = path.join(dir, "fixture"), build = path.join(root, "0123456789abcdef");
+  fs.mkdirSync(build, { recursive: true });
+  for (const name of ["manifest.json", ...m.blobs.map(({ role }) => role)]) fs.copyFileSync(path.join(dir, name), path.join(build, name));
+  assert.equal((await storageCommand(["verify", root], "", new AbortController().signal)).id, m.id);
+  assert.equal((await alias("tests", root)).dir, build);
+});
