@@ -35,6 +35,12 @@ test("web pages reach neither the network of a VM nor its Docker API", { timeout
   setTimeout(() => slow.write("gin: http://evil.example\r\n\r\n"), 100);
   assert.match(String((await once(slow, "data"))[0]), /^HTTP\/1.1 403 /);
 
+  // Its own API, which could open another way to Docker's
+  assert.equal(await status(relay.adminPort, page, "/api/rules"), 403);
+  assert.equal(await status(relay.adminPort, { Host: "evil.example" }, "/api/rules"), 403);
+  assert.equal(await status(relay.proxyPort, page), 403);
+  assert.ok(Array.isArray(await relay.api("GET", "/api/rules")));
+
   // Also after a reset, which opens all ports again
   await (await relay.closeConnections())();
   assert.equal(await status(docker.host_port, page), 403);

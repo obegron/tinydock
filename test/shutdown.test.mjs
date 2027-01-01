@@ -21,6 +21,22 @@ test("a VM marks the disk of its owner as used", () => {
   const vm = new SnapshotVM({ distDir: "/dist", netUrl: "ws://x", disk, manifest: { docker: true, mem: 512 } });
   vm._onMessage({ type: "agent-hello", info: { data: "disk" } });
   assert.equal(disk.used, true);
+  // A guest that says so without a disk
+  const alone = new SnapshotVM({ distDir: "/dist", netUrl: "ws://x", manifest: { docker: true, mem: 512 } });
+  alone._onMessage({ type: "agent-hello", info: { data: "disk" } });
+});
+
+test("logs are for this user, and do not grow without end", async () => {
+  const { openLog } = await import("../lib/relay.mjs"), fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-log-")), file = path.join(dir, "relay.log");
+  try {
+    fs.writeFileSync(file, "x".repeat(100), { mode: 0o644 });
+    fs.closeSync(openLog(file, 1000));
+    if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(file).size, 100);
+    fs.closeSync(openLog(file, 50));
+    assert.deepEqual([fs.statSync(file).size, fs.statSync(file + ".old").size], [0, 100]);
+  } finally { fs.rmSync(dir, { recursive: true }); }
 });
 
 test("a slow reader gets everything, with one listener", async () => {

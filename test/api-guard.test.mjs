@@ -21,6 +21,11 @@ test("programs on this computer can use the Docker API, and web pages cannot", (
 test("an API that is open to other computers answers to their name for it", () => {
   assert.equal(refused({ host: "build-server:2375" }, "0.0.0.0"), false);
   assert.equal(refused({ host: "build-server:2375", origin: "http://evil.example" }, "0.0.0.0"), true);
+  // A page whose own name leads to the address, which is all that a browser says about it
+  const browser = { "accept-language": "" };
+  assert.equal(refused({ host: "evil.example:2375", ...browser }, "0.0.0.0"), true);
+  assert.equal(refused({ host: "docker.company.example:2375" }, "0.0.0.0"), false);
+  for (const host of ["192.168.1.5:2375", "[fd00::1]:2375", "build-server:2375", "localhost"]) assert.equal(refused({ host, ...browser }, "0.0.0.0"), false, host);
   assert.match(openWarning("0.0.0.0"), /no password/);
   assert.equal(openWarning("127.0.0.1"), undefined);
 });

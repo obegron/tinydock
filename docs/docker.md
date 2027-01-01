@@ -234,7 +234,7 @@ control the VM, and can read and change the `--share` folder. Your other files a
 On a computer that you share with others, keep that in mind.
 
 - Web pages cannot use the API: tinydock refuses requests that come from a page or use
-  another name than `localhost` or an address. This also holds for VMs that a program restores
+  another name than `localhost` or an address. With `--bind`, other programs can use any name. This also holds for VMs that a program restores
   with `restore()` in Node.js.
 - `--bind ADDR` opens the API and the published ports on another address, for example for
   other computers. Then everybody who can reach that address controls the VM.
