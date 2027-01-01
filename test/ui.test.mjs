@@ -149,6 +149,8 @@ test("a machine starts again with the options that the form does not show", () =
   assert.deepEqual(args.slice(args.indexOf("--port=2375") + 1), [`--mock=${path.resolve("answers.json")}`, "--port-range=30000-30099", "--relay-env=A=1", "--relay-env=B=2", "--no-autoforward"]);
   const cluster = againArgs({ type: "k3s", disk: path.resolve("/data"), nodes: 2, more: { "ingress-port": "8081", mock: "/a.json", other: "--x" } }, { name: "web", port: 2375 });
   assert.deepEqual(cluster.slice(-2), ["--mock=/a.json", "--ingress-port=8081"]);
+  const large = againArgs({ type: "docker", disk: path.resolve("/data"), nodes: 2, more: moreOf({ dist: "my/build", "disk-size": "512M" }) }, { name: "web", port: 2375 });
+  assert.deepEqual(large.slice(-2), [`--dist=${path.resolve("my/build")}`, "--disk-size=512M"]);
   // Each of them is an option of the command line.
   const known = ["main.mjs", "cluster/cli.mjs"].map(file => fs.readFileSync(new URL("../lib/" + file, import.meta.url), "utf8")).join("");
   const all = Object.keys(moreOf(new Proxy({}, { get: () => "x" })));
