@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fastPull, fetchLayer, removeOldImages, removeOldLayers, retry } from "../lib/fast-pull.mjs";
+import { fastPull, fetchLayer, keepRoom, removeOldImages, removeOldLayers, retry } from "../lib/fast-pull.mjs";
 
 test("a download survives short network problems, but not a permanent one", async () => {
   let calls = 0;
@@ -56,4 +56,25 @@ test("the layer cache stays below its limit, without the layers used last", asyn
   await removeOldLayers(dir, 0);
   assert.deepEqual(left(), [1], "another tinydock can still read it");
   assert.ok(fs.existsSync(path.join(dir, "notes.txt")));
+});
+
+test("a layer that would fill this computer's disk stops before", async () => {
+  const MiB = 2 ** 20, pass = async (free, blocks, chunks = 10) => {
+    const room = keepRoom("/cache", 2 * MiB, async () => ({ bavail: free-- , blocks, bsize: MiB }));
+    let size = 0;
+    for (let i = 0; i < chunks; i++) room.write(Buffer.alloc(MiB));
+    room.end();
+    for await (const part of room) size += part.length;
+    return size / MiB;
+  };
+  assert.equal(await pass(5000, 100000), 10);
+  await assert.rejects(pass(1027, 100000), error => /does not fit: only 102\d MiB are free in \/cache/.test(error.message) && error.permanent);
+  assert.equal(await pass(100, 1000), 10, "a small disk keeps a twentieth");
+  await assert.rejects(pass(51, 1000), /does not fit/);
+  // A file system that cannot say
+  const unknown = keepRoom("/cache", MiB, async () => { throw new Error("ENOSYS"); });
+  unknown.end(Buffer.alloc(3 * MiB));
+  let size = 0;
+  for await (const part of unknown) size += part.length;
+  assert.equal(size, 3 * MiB);
 });
