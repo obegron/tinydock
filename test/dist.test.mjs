@@ -45,6 +45,20 @@ test("a changed VM image gets the version of the coming release", () => {
   // Git on Windows can change the line ends.
   for (const file of files) hash.update(JSON.stringify([file, fs.readFileSync(path.join(root, file), "utf8").replaceAll("\r\n", "\n")]));
   assert.equal(hash.digest("hex"), IMAGE.inputs, "The VM image has changed. Update IMAGE in lib/dist.mjs");
+  // Only the release that builds an image cannot know its checksum.
+  const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json")));
+  if (IMAGE.version !== version) assert.match(IMAGE.sha256 ?? "", /^[0-9a-f]{64}$/, `Set IMAGE.sha256 to the checksum of the image of v${IMAGE.version}`);
+});
+
+test("the VM image must have the checksum that this version knows", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "td-pin-")), asked = [], { fetch } = globalThis, { TINYDOCK_RELEASE_URL: url } = process.env;
+  delete process.env.TINYDOCK_RELEASE_URL;
+  t.after(() => { globalThis.fetch = fetch; if (url !== undefined) process.env.TINYDOCK_RELEASE_URL = url; fs.rmSync(root, { recursive: true, force: true }); });
+  const bytes = Buffer.from("another image"), sum = createHash("sha256").update(bytes).digest("hex");
+  globalThis.fetch = async address => { asked.push(String(address)); return new Response(/sha256$/.test(address) ? sum : bytes); };
+  if (!IMAGE.sha256) return t.skip("this release builds its image");
+  await assert.rejects(resolveDist({ packageRoot: root, version: IMAGE.version, cacheBase: path.join(root, "cache") }), new RegExp(`checksum mismatch .got ${sum}, want ${IMAGE.sha256}`));
+  assert.deepEqual(asked.map(address => address.split("/").at(-1)), [`tinydock-dist-${IMAGE.version}.tar.zst`]);
 });
 
 test("snapshot --dist overrides TINYDOCK_DIST and reports a missing image", () => {
