@@ -29,6 +29,10 @@ test("the sink answers and records every connection, and none leaves the process
 test("what the sink has is shown in a line, or whole", () => {
   const entry = { id: 1, time: 0, protocol: "https", host: "a.example", address: "198.18.0.1", port: 443, method: "POST", path: "/x", headers: ["Host", "a.example", "X", "\x1b[31m"], bytes: 3, data: Buffer.from("k=1").toString("base64") };
   assert.equal(sinkText(entry).slice(10), "https  POST https://a.example/x  3 bytes");
+  // A name from the VM cannot talk to the terminal.
+  const dns = { ...entry, protocol: "dns", method: undefined, host: "a\x1b]0;title\x07.example", query: "A", data: "" };
+  assert.equal(sinkText(dns).slice(10), "dns    a.]0;title..example A");
+  assert.doesNotMatch(sinkHosts([dns]), /[\x1b\x07]/);
   assert.equal(sinkText(entry, true).split("\n").slice(1).join("|"), "    Host: a.example|    X: .[31m|    k=1");
   const binary = { id: 2, time: 0, protocol: "tcp", host: "1.2.3.4", port: 9, bytes: 2, data: Buffer.from([0, 255]).toString("base64") };
   assert.equal(sinkText(binary).slice(10), "tcp    1.2.3.4:9  2 bytes");
