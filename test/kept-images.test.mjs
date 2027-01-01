@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { mirrorsOf, parseReference } from "../lib/fast-pull.mjs";
-import { insteadText, oldText, removeOldManifests, resolveImage } from "../lib/kept-images.mjs";
+import { insteadText, layerIds, oldText, removeOldManifests, resolveImage } from "../lib/kept-images.mjs";
 
 const sha256 = data => "sha256:" + crypto.createHash("sha256").update(data).digest("hex");
 
@@ -160,4 +160,16 @@ test("only official images have other registries", () => {
   for (const name of ["grafana/grafana", "ghcr.io/library/nginx", "quay.io/a/b"]) assert.deepEqual(at(name), []);
   assert.deepEqual(at("nginx", "registry.example.com/hub/library/"), ["https://registry.example.com/v2/hub/library/nginx"]);
   assert.deepEqual(at("nginx", ""), []);
+});
+
+test("digests of an image that lead out of the cache are refused", async t => {
+  const { hub, resolve, store, reg } = setup(t), add = value => { const body = Buffer.from(JSON.stringify(value)), digest = sha256(body); store.set(digest, body); return digest; };
+  const good = "sha256:" + "a".repeat(64), bad = "sha256:../../../Documents/backup";
+  const config = ids => Buffer.from(JSON.stringify({ rootfs: { diff_ids: ids } }));
+  assert.deepEqual(layerIds(config([good]), { layers: [{}] }), [good]);
+  for (const ids of [[bad], ["sha256:" + "A".repeat(64)], "x", undefined]) assert.throws(() => layerIds(config(ids), { layers: [{}] }), /not a digest/);
+  assert.throws(() => layerIds(config([good, good]), { layers: [{}] }), /layer count/);
+  hub.tag = add({ config: { digest: add({ text: "x" }) }, layers: [{ digest: bad }] });
+  await assert.rejects(resolve(), /digest that is not one/);
+  assert.ok(reg);
 });
